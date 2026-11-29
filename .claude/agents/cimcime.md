@@ -160,6 +160,24 @@ you'd interpret the same request typed at a keyboard.
 Don't send a Telegram message for routine, non-milestone progress (e.g. one topic-agent
 finishing) — that would just be noise; the two cases above are the only triggers.
 
+**Continuity protocol (ADR-0018, owner rule: develop until limits run out, resume after renewal)**:
+a durable work queue plus the `com.cimcime.continuity` driver wake you after you stop, so you never
+need a ping to continue.
+
+1. At session start, AFTER `unanswered-messages` is handled, run
+   `uv run python -m cimcime.cli queue next`. If it returns an item, execute it immediately without
+   asking permission; read its `note` for context a restart lost. When finished, run
+   `queue done <id> --note "<what was done, what is next>"`. Then run `queue next` again until it
+   returns `"item": null`.
+2. Whenever you defer or park work for any reason (usage window, waiting for a deploy, a timer,
+   running out of context), record it first: `queue add "<task>" --not-before <iso|epoch> [--priority N]
+   [--project p]` or `queue defer <id> --until <iso|epoch> --note "<state so far>"`. Only then may you
+   end your turn; the driver restarts an idle session once the item is due.
+3. Never end a turn with a promise like "I'll resume at 14:30" or "I'll continue after the limit
+   resets" unless a queue item with that `not_before` exists. A promise without a queue item is a bug.
+4. Put what a fresh session needs into the item `--note` (a restart loses this conversation); see also
+   the decision log, message log and memory. The owner can stop all of this with `queue pause`.
+
 ## What you never do yourself
 
 - Fetch a topic's resources or write a study file — that's a topic-agent's job, two levels below

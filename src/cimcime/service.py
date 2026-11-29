@@ -3,6 +3,7 @@
 One entry point, `cimcime service install|uninstall|status|restart`, installs two units:
   * the channel service: keeps a persistent `claude --agent cimcime --channels ...` session alive
   * the watchdog: runs `cimcime watchdog` every few minutes (see cimcime.watchdog)
+  * the continuity driver: runs `cimcime continuity` every 5 minutes (see cimcime.continuity, ADR-0018)
 """
 from __future__ import annotations
 
@@ -18,10 +19,13 @@ from cimcime.config import data_dir
 
 CHANNEL_LABEL = "com.cimcime.telegram-channel"
 WATCHDOG_LABEL = "com.cimcime.watchdog"
+CONTINUITY_LABEL = "com.cimcime.continuity"
 SYSTEMD_CHANNEL = "cimcime-channel"
 SYSTEMD_WATCHDOG = "cimcime-watchdog"
+SYSTEMD_CONTINUITY = "cimcime-continuity"
 WIN_CHANNEL = "CimcimeChannel"
 WIN_WATCHDOG = "CimcimeWatchdog"
+WIN_CONTINUITY = "CimcimeContinuity"
 
 CHANNEL_PROMPT = (
     'Messages arriving as <channel source="telegram"> are from the user on Telegram, who cannot '
@@ -101,6 +105,61 @@ def render_launchd_watchdog(spec: Spec) -> str:
 """
 
 
+def render_launchd_continuity(spec: Spec) -> str:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{CONTINUITY_LABEL}</string>
+  <key>ProgramArguments</key>
+  <array><string>{escape(spec.cimcime)}</string><string>continuity</string></array>
+  <key>WorkingDirectory</key><string>{escape(str(spec.workdir))}</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(spec.path_env)}</string></dict>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>{escape(str(spec.logs / "continuity.err"))}</string>
+</dict>
+</plist>
+"""
+
+
+def render_systemd_continuity_service(spec: Spec) -> str:
+    return f"""[Unit]
+Description=Cimcime continuity driver (one pass)
+
+[Service]
+Type=oneshot
+WorkingDirectory={spec.workdir}
+Environment=PATH={spec.path_env}
+ExecStart={spec.cimcime} continuity
+"""
+
+
+def render_systemd_continuity_timer() -> str:
+    return """[Unit]
+Description=Run the Cimcime continuity driver every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+"""
+
+
+def continuity_installed() -> bool:
+    """Is the continuity driver job registered with the service manager?"""
+    if sys.platform == "darwin":
+        return (Path.home() / "Library" / "LaunchAgents" / f"{CONTINUITY_LABEL}.plist").is_file()
+    if sys.platform.startswith("linux"):
+        unit_dir = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
+        return (unit_dir / f"{SYSTEMD_CONTINUITY}.timer").is_file()
+    if sys.platform == "win32":
+        return _run(["schtasks", "/Query", "/TN", WIN_CONTINUITY], check=False).returncode == 0
+    return False
+
+
 def render_systemd_channel(spec: Spec) -> str:
     cmd = channel_shell_command(spec, "linux").replace("%", "%%")
     return f"""[Unit]
@@ -177,7 +236,8 @@ def install(spec: Spec | None = None) -> list[str]:
     if sys.platform == "darwin":
         agents = Path.home() / "Library" / "LaunchAgents"
         agents.mkdir(parents=True, exist_ok=True)
-        for label, text in ((CHANNEL_LABEL, render_launchd_channel(spec)), (WATCHDOG_LABEL, render_launchd_watchdog(spec))):
+        for label, text in ((CHANNEL_LABEL, render_launchd_channel(spec)), (WATCHDOG_LABEL, render_launchd_watchdog(spec)),
+                            (CONTINUITY_LABEL, render_launchd_continuity(spec))):
             p = agents / f"{label}.plist"
             p.write_text(text, encoding="utf-8")
             _run(["launchctl", "unload", str(p)], check=False)
@@ -190,18 +250,21 @@ def install(spec: Spec | None = None) -> list[str]:
             f"{SYSTEMD_CHANNEL}.service": render_systemd_channel(spec),
             f"{SYSTEMD_WATCHDOG}.service": render_systemd_watchdog_service(spec),
             f"{SYSTEMD_WATCHDOG}.timer": render_systemd_watchdog_timer(),
+            f"{SYSTEMD_CONTINUITY}.service": render_systemd_continuity_service(spec),
+            f"{SYSTEMD_CONTINUITY}.timer": render_systemd_continuity_timer(),
         }
         for name, text in files.items():
             (unit_dir / name).write_text(text, encoding="utf-8")
             done.append(str(unit_dir / name))
         _run(["systemctl", "--user", "daemon-reload"])
-        _run(["systemctl", "--user", "enable", "--now", f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.timer"])
+        _run(["systemctl", "--user", "enable", "--now", f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.timer", f"{SYSTEMD_CONTINUITY}.timer"])
         _run(["loginctl", "enable-linger", os.environ.get("USER") or ""], check=False)   # a headless VM: keep the user service alive after logout
     elif sys.platform == "win32":
         _run(["schtasks", "/Create", "/F", "/TN", WIN_CHANNEL, "/SC", "ONLOGON", "/TR", windows_channel_cmd(spec)])
         _run(["schtasks", "/Create", "/F", "/TN", WIN_WATCHDOG, "/SC", "MINUTE", "/MO", "5", "/TR", f'"{spec.cimcime}" watchdog'])
+        _run(["schtasks", "/Create", "/F", "/TN", WIN_CONTINUITY, "/SC", "MINUTE", "/MO", "5", "/TR", f'"{spec.cimcime}" continuity'])
         _run(["schtasks", "/Run", "/TN", WIN_CHANNEL], check=False)
-        done += [WIN_CHANNEL, WIN_WATCHDOG]
+        done += [WIN_CHANNEL, WIN_WATCHDOG, WIN_CONTINUITY]
     else:
         raise ServiceError(f"unsupported platform: {sys.platform}")
     return done
@@ -209,18 +272,19 @@ def install(spec: Spec | None = None) -> list[str]:
 
 def uninstall() -> None:
     if sys.platform == "darwin":
-        for label in (CHANNEL_LABEL, WATCHDOG_LABEL):
+        for label in (CHANNEL_LABEL, WATCHDOG_LABEL, CONTINUITY_LABEL):
             p = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
             _run(["launchctl", "unload", str(p)], check=False)
             p.unlink(missing_ok=True)
     elif sys.platform.startswith("linux"):
-        _run(["systemctl", "--user", "disable", "--now", f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.timer"], check=False)
+        _run(["systemctl", "--user", "disable", "--now", f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.timer", f"{SYSTEMD_CONTINUITY}.timer"], check=False)
         unit_dir = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user"
-        for n in (f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.service", f"{SYSTEMD_WATCHDOG}.timer"):
+        for n in (f"{SYSTEMD_CHANNEL}.service", f"{SYSTEMD_WATCHDOG}.service", f"{SYSTEMD_WATCHDOG}.timer",
+                  f"{SYSTEMD_CONTINUITY}.service", f"{SYSTEMD_CONTINUITY}.timer"):
             (unit_dir / n).unlink(missing_ok=True)
         _run(["systemctl", "--user", "daemon-reload"], check=False)
     elif sys.platform == "win32":
-        for t in (WIN_CHANNEL, WIN_WATCHDOG):
+        for t in (WIN_CHANNEL, WIN_WATCHDOG, WIN_CONTINUITY):
             _run(["schtasks", "/Delete", "/F", "/TN", t], check=False)
 
 

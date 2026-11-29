@@ -47,6 +47,7 @@ def run_checks() -> list[Check]:
             ok = False
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
+    checks.append(continuity_check())
     checks += data_protection_checks()
     checks += backup_checks()
     if sys.platform.startswith("linux"):
@@ -73,6 +74,21 @@ def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Ch
         "not installed: agent Bash calls are not gated. See docs/approval-hook.md (guard against model mistakes, not a security boundary)",
         required=False,
     )
+
+
+def continuity_check(due: int | None = None, installed: bool | None = None) -> Check:
+    """Warn if the work queue has due items but nothing will ever wake the session (ADR-0018)."""
+    if due is None:
+        from cimcime.workqueue import WorkQueue
+
+        due = len(WorkQueue().due())
+    if installed is None:
+        from cimcime import service
+
+        installed = service.continuity_installed()
+    if due and not installed:
+        return Check("continuity driver", False, f"{due} due queue item(s) but the driver is not installed: run `cimcime service install`", required=False)
+    return Check("continuity driver", True, "installed" if installed else "not installed (queue empty)", required=False)
 
 
 def _private_perms_check(path: Path) -> Check | None:

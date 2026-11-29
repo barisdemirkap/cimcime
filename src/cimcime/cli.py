@@ -297,6 +297,53 @@ def _topic_to_dict(record: TopicRecord) -> dict:
     }
 
 
+def _queue_command(argv: list[str]) -> int:
+    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
+    from cimcime.workqueue import WorkQueue, parse_when
+
+    p = argparse.ArgumentParser(prog="cimcime queue")
+    sub = p.add_subparsers(dest="action", required=True)
+    a = sub.add_parser("add")
+    a.add_argument("task")
+    a.add_argument("--priority", type=int, default=0)
+    a.add_argument("--not-before", dest="not_before")
+    a.add_argument("--project")
+    ls = sub.add_parser("list")
+    ls.add_argument("--all", action="store_true")
+    sub.add_parser("next")
+    d = sub.add_parser("done")
+    d.add_argument("id", type=int)
+    d.add_argument("--note")
+    df = sub.add_parser("defer")
+    df.add_argument("id", type=int)
+    df.add_argument("--until", required=True)
+    df.add_argument("--note")
+    sub.add_parser("pause")
+    sub.add_parser("resume")
+    args = p.parse_args(argv)
+    q = WorkQueue()
+    try:
+        if args.action == "add":
+            nb = parse_when(args.not_before) if args.not_before else None
+            out = q.add(args.task, args.priority, nb, args.project)
+        elif args.action == "list":
+            out = {"paused": q.paused(), "items": q.list(args.all)}
+        elif args.action == "next":
+            out = q.next() or {"item": None, "paused": q.paused()}
+        elif args.action == "done":
+            out = q.done(args.id, args.note)
+        elif args.action == "defer":
+            out = q.defer(args.id, parse_when(args.until), args.note)
+        else:
+            q.set_paused(args.action == "pause")
+            out = {"paused": args.action == "pause"}
+    except (KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
 def _local_command(argv: list[str]) -> int | None:
     """Commands that need no GitHub store (and so no configured repo)."""
     if argv and argv[0] in _MEMORY_COMMANDS:
@@ -305,7 +352,7 @@ def _local_command(argv: list[str]) -> int | None:
         return _eval_memory_command(argv[1:])
     if argv and argv[0] in {"export-data", "delete-data"}:
         return _owner_data_command(argv)
-    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check"}:
+    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue"}:
         return None
     if argv[0] == "voice":
         return _voice_command(argv[1:])
@@ -314,6 +361,15 @@ def _local_command(argv: list[str]) -> int | None:
 
         print(json.dumps(usage_guard.check()))
         return 0
+    if argv[0] == "continuity":
+        from cimcime import continuity
+
+        cp = argparse.ArgumentParser(prog="cimcime continuity")
+        cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
+        print(continuity.run_once(dry_run=cp.parse_args(argv[1:]).dry_run))
+        return 0
+    if argv[0] == "queue":
+        return _queue_command(argv[1:])
     if argv[0] == "status":
         from cimcime.monitor import snapshot
 

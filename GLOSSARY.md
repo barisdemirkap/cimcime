@@ -100,3 +100,12 @@ inbound Telegram messages as channel events into a running, allowlisted Claude C
 milestones — back through the same channel. Requires a persistent `claude --channels` process
 on the Mac Mini; the bot token lives in the plugin's own `~/.claude/channels/telegram/.env`,
 not this repo's `secrets/`.
+
+## Continuity engine
+
+The mechanism (ADR-0018) that keeps the orchestrator working without owner pings: a durable **work
+queue** (`cimcime queue`, a JSON file in the state dir) plus the **continuity driver**
+(`cimcime continuity`, run every 5 minutes). When due work exists and the channel session has been
+idle for at least 10 minutes, the driver **nudges** it: restarts the channel service so a fresh
+session runs its startup protocol and pulls the next item. Gated by usage verdict, cooldowns, an
+owner pause switch, and the watchdog's ownership of unanswered owner messages.

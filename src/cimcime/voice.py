@@ -37,7 +37,7 @@ DEFAULT_YAZGI_TEMPO = "1.15"  # owner wants fast, energetic delivery; yazgi has 
 CHATTERBOX_PY = Path.home() / ".local" / "share" / "chatterbox-tts" / "bin" / "python"
 CHATTERBOX_REF = Path.home() / ".local" / "share" / "cimcime" / "chatterbox_ref.wav"  # voice-cloning reference clip
 CHATTERBOX_TEMPO_ENV = "CIMCIME_CHATTERBOX_TEMPO"
-DEFAULT_CHATTERBOX_TEMPO = "1.25"
+DEFAULT_CHATTERBOX_TEMPO = "1.20"
 TELEGRAM_ENV_FILE = Path.home() / ".claude" / "channels" / "telegram" / ".env"
 EDGE_TTS_FALLBACK = Path.home() / ".local" / "bin" / "edge-tts"
 

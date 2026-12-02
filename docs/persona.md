@@ -31,6 +31,6 @@ render per sentence (`src/cimcime/yazgi_runner.py`, `src/cimcime/chatterbox_runn
 edge silence (2% of peak, 30 ms kept) and join with 0.06 s gaps (helpers in `src/cimcime/tts_audio.py`).
 
 Chatterbox runs `mlx-community/chatterbox-multilingual-v3` (Turkish, exaggeration 0.7, cfg_weight 0.3) from the venv
-`~/.local/share/chatterbox-tts/bin/python`, then ffmpeg `atempo` (default 1.25, env `CIMCIME_CHATTERBOX_TEMPO`).
+`~/.local/share/chatterbox-tts/bin/python`, then ffmpeg `atempo` (default 1.20, env `CIMCIME_CHATTERBOX_TEMPO`).
 It needs a persistent voice-cloning reference clip at `~/.local/share/cimcime/chatterbox_ref.wav`; without it the
 engine falls back to yazgi. Replace that file to change the voice.

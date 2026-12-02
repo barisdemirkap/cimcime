@@ -127,7 +127,7 @@ def test_synthesize_chatterbox_when_selected(monkeypatch, tmp_path):
     monkeypatch.setattr(voice, "_run", lambda cmd, timeout: calls.append(cmd))
     assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "chatterbox"
     assert calls[0][0] == str(cb_py) and calls[0][1] == "-I" and calls[0][-1] == str(ref)
-    assert "atempo=1.20" in calls[1]
+    assert "atempo=1.25" in calls[1]
 
 
 def test_chatterbox_tempo_env(monkeypatch, tmp_path):

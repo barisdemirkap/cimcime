@@ -104,3 +104,72 @@ def test_synthesize_uses_yazgi_by_default(monkeypatch, tmp_path):
     assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "yazgi"
     assert calls[0][0] == str(py)
     assert "atempo=1.15" in calls[1]
+
+
+def _setup_engines(monkeypatch, tmp_path, cb=True, yz=True):
+    monkeypatch.delenv(voice.VOICE_DISABLED_ENV, raising=False)
+    monkeypatch.delenv(voice.CHATTERBOX_TEMPO_ENV, raising=False)
+    monkeypatch.setattr(voice, "VOICE_DISABLED_FLAG", tmp_path / "none")
+    monkeypatch.setattr(voice, "_find_tool", lambda name, fallback=None: name)
+    cb_py, ref, yz_py = tmp_path / "cbpy", tmp_path / "ref.wav", tmp_path / "yzpy"
+    for f in (cb_py, ref, yz_py):
+        f.write_text("")
+    monkeypatch.setattr(voice, "CHATTERBOX_PY", cb_py if cb else tmp_path / "nope")
+    monkeypatch.setattr(voice, "CHATTERBOX_REF", ref)
+    monkeypatch.setattr(voice, "YAZGI_PY", yz_py if yz else tmp_path / "nope2")
+    return cb_py, ref, yz_py
+
+
+def test_synthesize_chatterbox_when_selected(monkeypatch, tmp_path):
+    cb_py, ref, _ = _setup_engines(monkeypatch, tmp_path)
+    monkeypatch.setenv(voice.TTS_ENGINE_ENV, "chatterbox")
+    calls = []
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: calls.append(cmd))
+    assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "chatterbox"
+    assert calls[0][0] == str(cb_py) and calls[0][1] == "-I" and calls[0][-1] == str(ref)
+    assert "atempo=1.25" in calls[1]
+
+
+def test_chatterbox_tempo_env(monkeypatch, tmp_path):
+    _setup_engines(monkeypatch, tmp_path)
+    monkeypatch.setenv(voice.TTS_ENGINE_ENV, "chatterbox")
+    monkeypatch.setenv(voice.CHATTERBOX_TEMPO_ENV, "1.1")
+    calls = []
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: calls.append(cmd))
+    voice.synthesize("merhaba", tmp_path / "o.ogg")
+    assert "atempo=1.1" in calls[1]
+
+
+def test_chatterbox_failure_falls_back_to_yazgi(monkeypatch, tmp_path):
+    _, _, yz_py = _setup_engines(monkeypatch, tmp_path)
+    monkeypatch.setenv(voice.TTS_ENGINE_ENV, "chatterbox")
+    calls = []
+
+    def run(cmd, timeout):
+        calls.append(cmd)
+        if cmd[0] != str(yz_py) and len(calls) == 1:
+            raise voice.VoiceError("boom")
+
+    monkeypatch.setattr(voice, "_run", run)
+    assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "yazgi"
+
+
+def test_chatterbox_missing_ref_falls_back_to_yazgi(monkeypatch, tmp_path):
+    _setup_engines(monkeypatch, tmp_path)
+    monkeypatch.setattr(voice, "CHATTERBOX_REF", tmp_path / "missing.wav")
+    monkeypatch.setenv(voice.TTS_ENGINE_ENV, "chatterbox")
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: None)
+    assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "yazgi"
+
+
+def test_chatterbox_and_yazgi_failing_reach_macos(monkeypatch, tmp_path):
+    _setup_engines(monkeypatch, tmp_path, cb=False, yz=False)
+    monkeypatch.setenv(voice.TTS_ENGINE_ENV, "chatterbox")
+
+    def boom(*a, **k):
+        raise voice.VoiceError("offline")
+
+    monkeypatch.setattr(voice, "_synthesize_edge", boom)
+    monkeypatch.setattr(voice, "_synthesize_local", lambda t, p: None)
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: None)
+    assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "macos-say"

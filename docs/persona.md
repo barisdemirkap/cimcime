@@ -22,3 +22,15 @@ sorry for failures, calm for approval-gate requests, curious for questions back 
 Prosody tweaks have a ceiling. Steerable engines that take a style instruction ("cheerful young intern, warm,
 quick") give much richer emotion: OpenAI gpt-4o-mini-tts, ElevenLabs (v3 audio tags), Azure neural styles.
 These send text to a paid third party, so they sit behind the ADR-0001 spend gate.
+
+## TTS engines
+
+`CIMCIME_TTS_ENGINE` selects the voice engine: `yazgi` (default, owner pick m1944, 1.15x tempo), `chatterbox`
+(opt-in) or `edge`. Failures cascade chatterbox -> yazgi -> edge-tts -> macOS `say`. Both local engines
+render per sentence (`src/cimcime/yazgi_runner.py`, `src/cimcime/chatterbox_runner.py`), trim each sentence's
+edge silence (2% of peak, 30 ms kept) and join with 0.06 s gaps (helpers in `src/cimcime/tts_audio.py`).
+
+Chatterbox runs `mlx-community/chatterbox-multilingual-v3` (Turkish, exaggeration 0.7, cfg_weight 0.3) from the venv
+`~/.local/share/chatterbox-tts/bin/python`, then ffmpeg `atempo` (default 1.25, env `CIMCIME_CHATTERBOX_TEMPO`).
+It needs a persistent voice-cloning reference clip at `~/.local/share/cimcime/chatterbox_ref.wav`; without it the
+engine falls back to yazgi. Replace that file to change the voice.

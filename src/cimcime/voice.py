@@ -29,11 +29,15 @@ TTS_PITCH_ENV = "CIMCIME_TTS_PITCH"
 DEFAULT_TTS_RATE = "+5%"  # +12% sounded rushed and robotic; brisk but breathable
 DEFAULT_TTS_PITCH = "-6Hz"  # user asked for a thicker, deeper voice (was +3Hz)
 LOCAL_FALLBACK_VOICE = "Yelda"
-TTS_ENGINE_ENV = "CIMCIME_TTS_ENGINE"  # "yazgi" (default, owner pick m1944) or "edge"
+TTS_ENGINE_ENV = "CIMCIME_TTS_ENGINE"  # "yazgi" (default, owner pick m1944), "chatterbox" (opt-in) or "edge"
 YAZGI_PY = Path.home() / ".local" / "share" / "la-fontaine-tts" / "yazgi" / ".venv" / "bin" / "python"
 YAZGI_VOICE = "female-01"
 YAZGI_TEMPO_ENV = "CIMCIME_YAZGI_TEMPO"
 DEFAULT_YAZGI_TEMPO = "1.15"  # owner wants fast, energetic delivery; yazgi has no rate control so ffmpeg atempo
+CHATTERBOX_PY = Path.home() / ".local" / "share" / "chatterbox-tts" / "bin" / "python"
+CHATTERBOX_REF = Path.home() / ".local" / "share" / "cimcime" / "chatterbox_ref.wav"  # voice-cloning reference clip
+CHATTERBOX_TEMPO_ENV = "CIMCIME_CHATTERBOX_TEMPO"
+DEFAULT_CHATTERBOX_TEMPO = "1.25"
 TELEGRAM_ENV_FILE = Path.home() / ".claude" / "channels" / "telegram" / ".env"
 EDGE_TTS_FALLBACK = Path.home() / ".local" / "bin" / "edge-tts"
 
@@ -269,6 +273,20 @@ def _synthesize_yazgi(text: str, out: Path, tmp: Path) -> None:
     _run([_find_tool("ffmpeg"), "-y", "-i", str(raw), "-filter:a", f"atempo={tempo}", str(out)], timeout=60)
 
 
+def _synthesize_chatterbox(text: str, out: Path, tmp: Path) -> None:
+    """Local Chatterbox multilingual voice (opt-in via CIMCIME_TTS_ENGINE=chatterbox)."""
+    if not CHATTERBOX_PY.is_file():
+        raise VoiceError(f"chatterbox engine not installed ({CHATTERBOX_PY})")
+    if not CHATTERBOX_REF.is_file():
+        raise VoiceError(f"chatterbox reference clip missing ({CHATTERBOX_REF})")
+    txt, raw = tmp / "chatterbox.txt", tmp / "chatterbox.wav"
+    txt.write_text(strip_emotion_tags(text), encoding="utf-8")
+    runner = str(Path(__file__).with_name("chatterbox_runner.py"))
+    _run([str(CHATTERBOX_PY), "-I", runner, str(txt), str(raw), str(CHATTERBOX_REF)], timeout=300)
+    tempo = os.environ.get(CHATTERBOX_TEMPO_ENV) or DEFAULT_CHATTERBOX_TEMPO
+    _run([_find_tool("ffmpeg"), "-y", "-i", str(raw), "-filter:a", f"atempo={tempo}", str(out)], timeout=60)
+
+
 def _synthesize_local(text: str, aiff: Path) -> None:
     _run(["say", "-v", LOCAL_FALLBACK_VOICE, "-o", str(aiff), strip_emotion_tags(text)], timeout=TTS_TIMEOUT)
 
@@ -288,10 +306,19 @@ def synthesize(text: str, out_ogg: Path) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "speech.wav"
         try:
-            if (os.environ.get(TTS_ENGINE_ENV) or "yazgi") == "yazgi":
+            chosen = os.environ.get(TTS_ENGINE_ENV) or "yazgi"
+            if chosen in ("yazgi", "chatterbox"):
                 try:
-                    _synthesize_yazgi(text, src, Path(tmp))
-                    engine = "yazgi"
+                    if chosen == "chatterbox":
+                        try:
+                            _synthesize_chatterbox(text, src, Path(tmp))
+                            engine = "chatterbox"
+                        except VoiceError:
+                            _synthesize_yazgi(text, src, Path(tmp))
+                            engine = "yazgi"
+                    else:
+                        _synthesize_yazgi(text, src, Path(tmp))
+                        engine = "yazgi"
                 except VoiceError:
                     _synthesize_edge_natural(text, voice, src, Path(tmp))
             else:

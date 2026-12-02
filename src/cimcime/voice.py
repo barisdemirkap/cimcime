@@ -16,7 +16,10 @@ import tempfile
 import urllib.error
 import urllib.request
 import uuid
+
 from pathlib import Path
+
+from cimcime import pronounce
 
 VOICE_DISABLED_ENV = "CIMCIME_VOICE"  # set to "off" to disable
 VOICE_DISABLED_FLAG = Path.home() / ".cache" / "cimcime" / "voice.off"
@@ -296,6 +299,7 @@ def synthesize(text: str, out_ogg: Path) -> str:
     the text to Microsoft's online service; on any failure it falls back to the local macOS voice."""
     _require_enabled()
     text = _prepare_speech_text(text)
+    text = pronounce.apply(text)
     if not text:
         raise VoiceError("nothing to say")
     if len(text) > MAX_TTS_CHARS:

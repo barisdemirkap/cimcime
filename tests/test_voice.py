@@ -53,6 +53,7 @@ def test_synthesize_falls_back_to_local_voice_when_edge_fails(monkeypatch, tmp_p
     monkeypatch.delenv(voice.VOICE_DISABLED_ENV, raising=False)
     monkeypatch.setattr(voice, "VOICE_DISABLED_FLAG", tmp_path / "none")
     monkeypatch.setattr(voice, "_find_tool", lambda name, fallback=None: name)
+    monkeypatch.setattr(voice, "YAZGI_PY", tmp_path / "missing-yazgi-python")
 
     def boom(*a, **k):
         raise voice.VoiceError("offline")
@@ -88,3 +89,18 @@ def test_cli_voice_reports_failure_as_json(monkeypatch, capsys):
 
     assert _local_command(["voice", "transcribe", "/nope.ogg"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_synthesize_uses_yazgi_by_default(monkeypatch, tmp_path):
+    monkeypatch.delenv(voice.VOICE_DISABLED_ENV, raising=False)
+    monkeypatch.delenv(voice.TTS_ENGINE_ENV, raising=False)
+    monkeypatch.setattr(voice, "VOICE_DISABLED_FLAG", tmp_path / "none")
+    monkeypatch.setattr(voice, "_find_tool", lambda name, fallback=None: name)
+    py = tmp_path / "python"
+    py.write_text("")
+    monkeypatch.setattr(voice, "YAZGI_PY", py)
+    calls = []
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: calls.append(cmd))
+    assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "yazgi"
+    assert calls[0][0] == str(py)
+    assert "atempo=1.15" in calls[1]

@@ -29,6 +29,11 @@ TTS_PITCH_ENV = "CIMCIME_TTS_PITCH"
 DEFAULT_TTS_RATE = "+5%"  # +12% sounded rushed and robotic; brisk but breathable
 DEFAULT_TTS_PITCH = "-6Hz"  # user asked for a thicker, deeper voice (was +3Hz)
 LOCAL_FALLBACK_VOICE = "Yelda"
+TTS_ENGINE_ENV = "CIMCIME_TTS_ENGINE"  # "yazgi" (default, owner pick m1944) or "edge"
+YAZGI_PY = Path.home() / ".local" / "share" / "la-fontaine-tts" / "yazgi" / ".venv" / "bin" / "python"
+YAZGI_VOICE = "female-01"
+YAZGI_TEMPO_ENV = "CIMCIME_YAZGI_TEMPO"
+DEFAULT_YAZGI_TEMPO = "1.15"  # owner wants fast, energetic delivery; yazgi has no rate control so ffmpeg atempo
 TELEGRAM_ENV_FILE = Path.home() / ".claude" / "channels" / "telegram" / ".env"
 EDGE_TTS_FALLBACK = Path.home() / ".local" / "bin" / "edge-tts"
 
@@ -253,6 +258,17 @@ def _prepare_speech_text(text: str) -> str:
     return out
 
 
+def _synthesize_yazgi(text: str, out: Path, tmp: Path) -> None:
+    """Local open-weights Turkish voice (owner's pick, m1944). Sentence marks carry the emphasis."""
+    if not YAZGI_PY.is_file():
+        raise VoiceError(f"yazgi engine not installed ({YAZGI_PY})")
+    txt, raw = tmp / "yazgi.txt", tmp / "yazgi.wav"
+    txt.write_text(strip_emotion_tags(text), encoding="utf-8")
+    _run([str(YAZGI_PY), "-I", str(Path(__file__).with_name("yazgi_runner.py")), str(txt), str(raw), YAZGI_VOICE], timeout=300)
+    tempo = os.environ.get(YAZGI_TEMPO_ENV) or DEFAULT_YAZGI_TEMPO
+    _run([_find_tool("ffmpeg"), "-y", "-i", str(raw), "-filter:a", f"atempo={tempo}", str(out)], timeout=60)
+
+
 def _synthesize_local(text: str, aiff: Path) -> None:
     _run(["say", "-v", LOCAL_FALLBACK_VOICE, "-o", str(aiff), strip_emotion_tags(text)], timeout=TTS_TIMEOUT)
 
@@ -272,7 +288,14 @@ def synthesize(text: str, out_ogg: Path) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "speech.wav"
         try:
-            _synthesize_edge_natural(text, voice, src, Path(tmp))
+            if (os.environ.get(TTS_ENGINE_ENV) or "yazgi") == "yazgi":
+                try:
+                    _synthesize_yazgi(text, src, Path(tmp))
+                    engine = "yazgi"
+                except VoiceError:
+                    _synthesize_edge_natural(text, voice, src, Path(tmp))
+            else:
+                _synthesize_edge_natural(text, voice, src, Path(tmp))
         except VoiceError:
             engine = "macos-say"
             src = Path(tmp) / "speech.aiff"

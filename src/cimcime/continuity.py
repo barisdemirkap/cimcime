@@ -23,6 +23,7 @@ from cimcime.workqueue import WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
+STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
 DAILY_MAX = 8
 STARTUP_GRACE_S = 10 * 60
@@ -127,14 +128,18 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running) -> t
         until = defer_until_from(u, now)
         n = queue.defer_due(until, now)
         return "skip", f"usage-defer deferred={n} until={datetime.fromtimestamp(until, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
-    if verdict not in ("normal", "watch"):
+    # "unknown" means the usage data is stale. Only a running session refreshes it, so blocking on it
+    # deadlocks (12-03 4h stall): a long-idle session may be woken anyway; the woken session itself
+    # refuses large jobs while usage is unknown (usage-check rule).
+    stale_ok = verdict == "unknown"
+    if verdict not in ("normal", "watch") and not stale_ok:
         return "skip", f"usage-{verdict}"
     newest = newest_activity(activity_files())
     if newest is None:
         return "skip", "no-activity-data"
     idle_min = (now - newest) / 60
-    if idle_min < IDLE_MIN:
-        return "skip", f"busy idle_min={idle_min:.0f}"
+    if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
+        return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
     last = max(nudges, default=None)
     if last is not None:
         if now - last < STARTUP_GRACE_S and newest <= last:

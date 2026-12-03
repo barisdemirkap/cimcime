@@ -99,8 +99,8 @@ def test_service_down_is_watchdog_business(env):
     assert "service-not-running" in env.go() and env.restarts == 0
 
 
-@pytest.mark.parametrize("verdict", ["unknown", "stop_dev"])
-def test_usage_unknown_or_stop_dev_blocks(env, verdict):
+@pytest.mark.parametrize("verdict", ["stop_dev"])
+def test_stop_dev_blocks(env, verdict):
     env.usage = {"verdict": verdict}
     assert f"usage-{verdict}" in env.go() and env.restarts == 0
     assert len(env.q.due(NOW)) == 1  # not deferred, simply untouched
@@ -261,3 +261,11 @@ def test_doctor_warns_due_items_without_driver():
     assert not c.ok and not c.required and "service install" in c.detail
     assert doctor.continuity_check(due=2, installed=True).ok
     assert doctor.continuity_check(due=0, installed=False).ok
+
+
+def test_usage_unknown_wakes_only_a_long_idle_session(env):
+    env.usage = {"verdict": "unknown"}
+    env.idle_min = 20
+    assert "usage-unknown" in env.go() and env.restarts == 0
+    env.idle_min = 31
+    assert "decision=nudge" in env.go() and env.restarts == 1

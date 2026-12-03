@@ -118,3 +118,20 @@ def test_cli_model_select_defaults_to_live_verdict(capsys, monkeypatch):
 
     monkeypatch.setattr(usage_guard, "check", lambda *a, **k: {"verdict": "stop_dev"})
     assert main(["model-select", "edit", "--complexity", "high"]) == 1
+
+
+# Owner m2336: from the watch threshold (85%) every model steps down one tier.
+@pytest.mark.parametrize("pinned,normal,watch", [("fable", "fable", "opus"), ("opus", "opus", "sonnet"),
+                                                 ("sonnet", "sonnet", "haiku"), ("haiku", "haiku", "haiku")])
+def test_pinned_models_step_down_at_watch(pinned, normal, watch):
+    assert select_model(f"pinned:{pinned}", "med", "low", "normal").model == normal
+    assert select_model(f"pinned:{pinned}", "med", "low", "watch").model == watch
+    assert select_model(f"pinned:{pinned}", "med", "low", "unknown").model == watch
+    assert select_model(f"pinned:{pinned}", "low", "low", "defer").model == "haiku"
+    assert select_model(f"pinned:{pinned}", "high", "low", "stop_dev").refused
+
+
+def test_unpinned_kinds_step_down_at_watch():
+    assert select_model("decision", "med", "low", "watch").model == "opus"
+    assert select_model("review", "med", "low", "watch").model == "sonnet"
+    assert select_model("edit", "med", "low", "watch").model == "haiku"

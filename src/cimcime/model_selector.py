@@ -34,6 +34,22 @@ def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selecti
     if verdict not in VERDICTS:
         raise ValueError(f"verdict must be one of {VERDICTS}, got {verdict!r}")
 
+    if kind.startswith("pinned:"):
+        # Owner m2336: an agent pinned to a model steps down one tier from the watch threshold on
+        # (fable -> opus -> sonnet -> haiku); below it the pinned model is used as is.
+        ladder = ("haiku", "sonnet", "opus", "fable")
+        pinned = kind.split(":", 1)[1]
+        if pinned not in ladder:
+            raise ValueError(f"pinned model must be one of {ladder}, got {pinned!r}")
+        if verdict in ("defer", "stop_dev"):
+            if complexity in ("high", "very_high"):
+                return Selection(None, f"usage verdict {verdict}: large dispatch ({complexity}) refused", True)
+            return Selection("haiku", f"usage verdict {verdict}: small task capped at haiku")
+        if verdict == "normal":
+            return Selection(pinned, f"pinned {pinned}, usage normal")
+        lower = ladder[max(0, ladder.index(pinned) - 1)]
+        return Selection(lower, f"pinned {pinned} -> {lower}: usage verdict {verdict} (one tier down, owner m2336)")
+
     notes: list[str] = []
     large = complexity in ("high", "very_high")
     if kind == "decision":

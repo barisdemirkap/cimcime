@@ -80,6 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
     log_decision.add_argument("decision")
     log_decision.add_argument("--rationale", default="")
     log_decision.add_argument("--decided-at")
+    log_decision.add_argument("--action", help="the work this decision requires: records it 'open' and queues the task")
+    log_decision.add_argument("--priority", type=int, default=0, help="queue priority for --action")
+    log_decision.add_argument("--not-before", dest="not_before", help="queue not_before for --action (iso|epoch)")
+    log_decision.add_argument("--source", help="queue item provenance for --action (default decision:<id>)")
 
     recent_decisions = subparsers.add_parser("recent-decisions")
     recent_decisions.add_argument("--project")
@@ -249,8 +253,17 @@ def _handle_unanswered_messages(store: StateStore, args: argparse.Namespace) -> 
 
 
 def _handle_log_decision(store: StateStore, args: argparse.Namespace) -> dict:
-    DecisionLog().log(args.project, args.decision, args.rationale, args.decided_at)
-    return {"logged": True}
+    """With --action (ADR-0019): an 'open' decision plus a linked queue item, both ids returned."""
+    from cimcime import followthrough
+    from cimcime.workqueue import WorkQueue, parse_when
+
+    if args.action is None:
+        return followthrough.log_decision(DecisionLog(), None, args.project, args.decision, args.rationale,
+                                          args.decided_at)
+    nb = parse_when(args.not_before) if args.not_before else None  # parse before writing anything
+    return followthrough.log_decision(DecisionLog(), WorkQueue(), args.project, args.decision, args.rationale,
+                                      args.decided_at, action=args.action, priority=args.priority,
+                                      not_before=nb, source=args.source)
 
 
 def _handle_recent_decisions(store: StateStore, args: argparse.Namespace) -> dict:
@@ -308,6 +321,7 @@ def _queue_command(argv: list[str]) -> int:
     a.add_argument("--priority", type=int, default=0)
     a.add_argument("--not-before", dest="not_before")
     a.add_argument("--project")
+    a.add_argument("--source", help="provenance only, e.g. owner:m2309, cimcime, agent:<name> (default unknown)")
     ls = sub.add_parser("list")
     ls.add_argument("--all", action="store_true")
     sub.add_parser("next")
@@ -325,13 +339,15 @@ def _queue_command(argv: list[str]) -> int:
     try:
         if args.action == "add":
             nb = parse_when(args.not_before) if args.not_before else None
-            out = q.add(args.task, args.priority, nb, args.project)
+            out = q.add(args.task, args.priority, nb, args.project, source=args.source)
         elif args.action == "list":
             out = {"paused": q.paused(), "items": q.list(args.all)}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
         elif args.action == "done":
             out = q.done(args.id, args.note)
+            if out.get("decision_id") is not None:  # only a linked item touches the decision log
+                out = {**out, "decision": _close_linked_decision(out, args.note)}
         elif args.action == "defer":
             out = q.defer(args.id, parse_when(args.until), args.note)
         else:
@@ -344,6 +360,52 @@ def _queue_command(argv: list[str]) -> int:
     return 0
 
 
+def _close_linked_decision(item: dict, note: str | None) -> dict:
+    """The queue item is already done; a decision-log failure is reported, not raised, and leaves
+    the decision open, which `open-decisions` then flags as inconsistent."""
+    from cimcime import followthrough
+
+    try:
+        return followthrough.on_queue_done(DecisionLog(), item, note)
+    except Exception as exc:  # noqa: BLE001
+        return {"id": item["decision_id"], "error": f"{type(exc).__name__}: {exc}"}
+
+
+def _decision_command(argv: list[str]) -> int:
+    """open-decisions [--project p] | decision close <id> --evidence ... | decision drop <id> --reason ...
+    (ADR-0019). Needs no GitHub store. Always prints JSON; exit 1 on an unknown or non-open decision."""
+    from cimcime import followthrough
+    from cimcime.workqueue import WorkQueue
+
+    p = argparse.ArgumentParser(prog="cimcime")
+    sub = p.add_subparsers(dest="command", required=True)
+    o = sub.add_parser("open-decisions", help="open decisions, oldest first, with their queue item state")
+    o.add_argument("--project")
+    d = sub.add_parser("decision")
+    dsub = d.add_subparsers(dest="action", required=True)
+    c = dsub.add_parser("close", help="mark an open decision done by other means")
+    c.add_argument("id", type=int)
+    c.add_argument("--evidence", required=True)
+    dr = dsub.add_parser("drop", help="drop an open decision (closes its queue item)")
+    dr.add_argument("id", type=int)
+    dr.add_argument("--reason", required=True)
+    args = p.parse_args(argv)
+    log, q = DecisionLog(), WorkQueue()
+    try:
+        if args.command == "open-decisions":
+            rows = followthrough.open_decisions(log, q, args.project)
+            out: dict = {"decisions": rows, "inconsistent": sum(1 for r in rows if r["inconsistent"])}
+        elif args.action == "close":
+            out = followthrough.close_decision(log, q, args.id, args.evidence)
+        else:
+            out = followthrough.drop_decision(log, q, args.id, args.reason)
+    except (KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
 def _local_command(argv: list[str]) -> int | None:
     """Commands that need no GitHub store (and so no configured repo)."""
     if argv and argv[0] in _MEMORY_COMMANDS:
@@ -352,6 +414,8 @@ def _local_command(argv: list[str]) -> int | None:
         return _eval_memory_command(argv[1:])
     if argv and argv[0] in {"export-data", "delete-data"}:
         return _owner_data_command(argv)
+    if argv and argv[0] in {"open-decisions", "decision"}:
+        return _decision_command(argv)
     if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select"}:
         return None
     if argv[0] == "voice":

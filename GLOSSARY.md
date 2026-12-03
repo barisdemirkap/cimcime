@@ -109,3 +109,13 @@ queue** (`cimcime queue`, a JSON file in the state dir) plus the **continuity dr
 idle for at least 10 minutes, the driver **nudges** it: restarts the channel service so a fresh
 session runs its startup protocol and pulls the next item. Gated by usage verdict, cooldowns, an
 owner pause switch, and the watchdog's ownership of unanswered owner messages.
+
+## Decision follow-through
+
+The binding (ADR-0019) between the **decision log** (the `decisions` table next to the message log)
+and the work queue. A decision is `noted` (a fact, no action), `open` (it requires work and is linked
+to a queue item), `done` or `dropped`. `log-decision --action` creates the open decision and its queue
+item in one call; `queue done` on the linked item closes the decision with the note as evidence;
+`open-decisions` lists what is still owed and flags an open decision whose queue item is missing or
+already done as inconsistent. Queue items also carry a free-text `source` (provenance only, default
+`unknown`).

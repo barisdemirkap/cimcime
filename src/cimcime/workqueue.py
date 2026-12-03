@@ -48,6 +48,9 @@ class WorkQueue:
             data.setdefault("paused", False)
             data.setdefault("next_id", 1)
             data.setdefault("items", [])
+            for item in data["items"]:  # fields added after ADR-0018 (additive; old items get defaults)
+                item.setdefault("source", "unknown")
+                item.setdefault("decision_id", None)
             return data
         except (OSError, ValueError):
             return {"paused": False, "next_id": 1, "items": []}
@@ -77,6 +80,9 @@ class WorkQueue:
         items = self._load()["items"]
         return items if include_done else [i for i in items if i["status"] != "done"]
 
+    def get(self, item_id: int) -> dict | None:
+        return next((i for i in self._load()["items"] if i["id"] == item_id), None)
+
     @staticmethod
     def is_due(item: dict, now: float) -> bool:
         if item["not_before"] is not None and item["not_before"] > now:
@@ -92,12 +98,15 @@ class WorkQueue:
 
     # -- writes ------------------------------------------------------------
     def add(self, task: str, priority: int = 0, not_before: float | None = None,
-            project: str | None = None, now: float | None = None) -> dict:
+            project: str | None = None, now: float | None = None, source: str | None = None,
+            decision_id: int | None = None) -> dict:
+        """`source` is provenance only (e.g. 'owner:m2309', 'cimcime', 'agent:<name>'), never enforced.
+        `decision_id` binds the item to an open decision (ADR-0019)."""
         with self._locked():
             data = self._load()
             item = {"id": data["next_id"], "task": task, "priority": priority, "project": project,
                     "not_before": not_before, "status": "pending", "created_at": time.time() if now is None else now,
-                    "claimed_at": None, "note": None}
+                    "claimed_at": None, "note": None, "source": source or "unknown", "decision_id": decision_id}
             data["next_id"] += 1
             data["items"].append(item)
             self._save(data)
@@ -124,12 +133,15 @@ class WorkQueue:
                 return i
         raise KeyError(f"no queue item {item_id}")
 
-    def done(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+    def done(self, item_id: int, note: str | None = None, now: float | None = None, dropped: bool = False) -> dict:
+        """`dropped` marks an item closed because its decision was dropped, not because it was done."""
         with self._locked():
             data = self._load()
             item = self._get(data, item_id)
             item.update(status="done", note=note if note is not None else item.get("note"),
                         done_at=time.time() if now is None else now)
+            if dropped:
+                item["dropped"] = True
             self._save(data)
             return item
 

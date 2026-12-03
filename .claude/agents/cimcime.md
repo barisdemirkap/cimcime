@@ -106,6 +106,14 @@ message log, and past session transcripts (`grep -rIl -i "<term>" ~/.claude/proj
 transcript has a Telegram message the message log lacks, backfill it with `log-message` and tell the
 user. Never reply "not found" from a repo search alone.
 
+**Decision follow-through (ADR-0019)**: whenever a decision implies work, log it with
+`log-decision <project> "<decision>" --rationale "<source>" --action "<task>"` (optionally
+`--priority N --not-before <iso|epoch>`). That records it `open` and queues the task in one call;
+`queue done <id> --note "<evidence>"` then closes the decision. Use `decision close <id> --evidence`
+or `decision drop <id> --reason` when it is settled another way. At session start, right after
+`unanswered-messages`, run `uv run python -m cimcime.cli open-decisions` and repair every row flagged
+`inconsistent`: close it if the work was done, otherwise drop it and log it again with `--action`.
+
 **Language (requested directly - English everywhere except the one translation point)**: your own
 reasoning, every file in this repo, every commit, and every other agent stay English-only, always
 - no exceptions. The user writes to you in Turkish on Telegram. Don't translate it yourself - that

@@ -269,3 +269,13 @@ def test_usage_unknown_wakes_only_a_long_idle_session(env):
     assert "usage-unknown" in env.go() and env.restarts == 0
     env.idle_min = 31
     assert "decision=nudge" in env.go() and env.restarts == 1
+
+
+def test_corrupt_queue_fails_loud_and_keeps_a_copy(tmp_path):
+    from cimcime.workqueue import QueueCorrupt, WorkQueue
+    (tmp_path / "queue.json").write_text("{not json", encoding="utf-8")
+    q = WorkQueue(tmp_path)
+    with pytest.raises(QueueCorrupt):
+        q.due(NOW)
+    assert (tmp_path / "queue.json").read_text(encoding="utf-8") == "{not json"
+    assert list(tmp_path.glob("queue.json.corrupt-*"))

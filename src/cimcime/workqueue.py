@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,10 @@ def parse_when(value: str | float | int) -> float:
     return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
 
 
+class QueueCorrupt(RuntimeError):
+    """queue.json exists but cannot be read; nothing may overwrite it."""
+
+
 class WorkQueue:
     def __init__(self, directory: Path | None = None):
         self.dir = directory or state_dir()
@@ -52,8 +57,16 @@ class WorkQueue:
                 item.setdefault("source", "unknown")
                 item.setdefault("decision_id", None)
             return data
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return {"paused": False, "next_id": 1, "items": []}
+        except (OSError, ValueError) as e:
+            # Fail loud: an unreadable queue must never be replaced by an empty one on the next save.
+            backup = self.path.with_name(f"queue.json.corrupt-{int(time.time())}")
+            try:
+                shutil.copy2(self.path, backup)
+            except OSError:
+                pass
+            raise QueueCorrupt(f"{self.path} unreadable ({e}); copy kept at {backup}") from e
 
     def _save(self, data: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)

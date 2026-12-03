@@ -83,3 +83,22 @@ def test_cli_model_select(capsys):
     assert main(["model-select", "architecture", "--complexity", "very_high", "--verdict", "normal"]) == 0
     assert '"model": "fable"' in capsys.readouterr().out
     assert main(["model-select", "edit", "--complexity", "high", "--verdict", "defer"]) == 1
+
+
+# Owner m2278: all decisions are made with Fable (when usage allows).
+@pytest.mark.parametrize("complexity", ["low", "med", "high", "very_high"])
+def test_decision_uses_fable_when_usage_normal(complexity):
+    s = sel("decision", complexity)
+    assert s.model == "fable" and not s.refused
+
+
+@pytest.mark.parametrize("verdict", ["watch", "unknown"])
+def test_decision_falls_back_to_opus_not_below(verdict):
+    s = sel("decision", "low", verdict=verdict)
+    assert s.model == "opus"
+
+
+@pytest.mark.parametrize("verdict", ["defer", "stop_dev"])
+def test_decision_refused_under_defer_and_stop_dev(verdict):
+    s = sel("decision", "low", verdict=verdict)
+    assert s.refused and s.model is None

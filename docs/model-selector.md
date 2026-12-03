@@ -39,3 +39,7 @@ edit/low/low/normal -> sonnet; edit/high -> opus; translation/low/risk high -> s
 | T2 | opus | | | |
 | T2 | fable | | | |
 | Verdict | keep / widen / narrow fable rule | | | |
+
+## Decisions (owner m2278)
+
+Kind `decision` bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.

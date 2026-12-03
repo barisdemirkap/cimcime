@@ -36,6 +36,13 @@ def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selecti
 
     notes: list[str] = []
     large = complexity in ("high", "very_high")
+    if kind == "decision":
+        # Owner m2278: every decision is made with the strongest model; never below opus.
+        if verdict in ("defer", "stop_dev"):
+            return Selection(None, f"usage verdict {verdict}: decision deferred", True)
+        if verdict == "normal":
+            return Selection("fable", "decision -> fable (owner m2278), usage normal")
+        return Selection("opus", f"decision -> opus: usage verdict {verdict}, fable disallowed")
     if verdict in ("defer", "stop_dev"):
         if large:
             return Selection(None, f"usage verdict {verdict}: large dispatch ({complexity}) refused", True)

@@ -7,6 +7,9 @@ from pathlib import Path
 
 STATE_DIR = Path.home() / ".local" / "state" / "cimcime"
 MAX_AGE_S = 15 * 60
+# Thresholds (percent used). Owner msg 2317 (2026-12-03): watch 80 -> 85, defer/stop_dev 90 -> 95.
+WATCH_PCT = 85
+DEFER_PCT = 95
 
 
 def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
@@ -37,9 +40,9 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
         return {"verdict": "unknown", "age_s": age, "last_seen": {"five_hour": best["five_hour"], "seven_day": best["seven_day"]},
                 "reason": f"data is {age}s old (> {MAX_AGE_S}s): NOT current. Never quote these numbers or any reset time derived from them as current; say the limit is unknown."}
     peak = max(best["five_hour"], best["seven_day"])
-    if best["seven_day"] >= 90:
+    if best["seven_day"] >= DEFER_PCT:
         return {"verdict": "stop_dev", "age_s": age, "source": best["source"], "five_hour": best["five_hour"],
-                "seven_day": best["seven_day"], "reason": "weekly limit >= 90%: stop all development work until it resets (owner msg 975)"}
-    mode = "defer" if peak >= 90 else "watch" if peak >= 80 else "normal"
+                "seven_day": best["seven_day"], "reason": f"weekly limit >= {DEFER_PCT}%: stop all development work until it resets (owner msgs 975, 2317)"}
+    mode = "defer" if peak >= DEFER_PCT else "watch" if peak >= WATCH_PCT else "normal"
     return {"verdict": mode, "age_s": age, "source": best["source"],
             "five_hour": best["five_hour"], "seven_day": best["seven_day"], "resets_at": best["resets"]}

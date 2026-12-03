@@ -20,6 +20,7 @@ from cimcime import service, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
 from cimcime.workqueue import WorkQueue, state_dir
+from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
 COOLDOWN_S = 30 * 60
@@ -29,9 +30,9 @@ DEFER_FALLBACK_S = 30 * 60
 
 
 def defer_until_from(usage: dict, now: float) -> float:
-    """Epoch to wake up after a 'defer' verdict: the reset of the window that is >= 90%."""
+    """Epoch to wake up after a 'defer' verdict: the reset of the window at or above the defer threshold."""
     resets = usage.get("resets_at") or {}
-    key = "five_hour" if (usage.get("five_hour") or 0) >= 90 else "seven_day"
+    key = "five_hour" if (usage.get("five_hour") or 0) >= DEFER_PCT else "seven_day"
     try:
         t = float(resets.get(key))
         if t > now:

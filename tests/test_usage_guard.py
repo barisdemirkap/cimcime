@@ -14,7 +14,7 @@ def test_stale_is_unknown(tmp_path):
 
 
 def test_fresh_defer(tmp_path):
-    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 94, "seven_day": 73}})
+    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 96, "seven_day": 73}})
     assert check(tmp_path, now=1100)["verdict"] == "defer"
 
 
@@ -29,6 +29,19 @@ def test_no_data(tmp_path):
     assert check(tmp_path, now=1)["verdict"] == "unknown"
 
 
-def test_weekly_90_stops_dev(tmp_path):
-    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 5, "seven_day": 91}})
+def test_weekly_95_stops_dev(tmp_path):
+    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 5, "seven_day": 96}})
     assert check(tmp_path, now=1100)["verdict"] == "stop_dev"
+
+
+def test_thresholds_owner_msg_2317(tmp_path):
+    """watch from 85, defer from 95, weekly stop_dev from 95 (was 80/90/90)."""
+    def v(five, seven):
+        _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": five, "seven_day": seven}})
+        return check(tmp_path, now=1100)["verdict"]
+    assert v(84, 10) == "normal"
+    assert v(85, 10) == "watch"
+    assert v(94, 10) == "watch"
+    assert v(95, 10) == "defer"
+    assert v(10, 94) == "watch"
+    assert v(10, 95) == "stop_dev"

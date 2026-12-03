@@ -1,0 +1,149 @@
+{
+ "cimcime_abstention_skipped": 9,
+ "results": {
+  "nomic (as cimcime uses it: no prefix)": {
+   "cimcime": {
+    "recall@1": 0.71875,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 0.859375,
+    "n_queries": 32,
+    "n_docs": 84,
+    "dim": 768,
+    "index_bytes_f32": 258048,
+    "query_ms_median": 20.342271018307656,
+    "query_ms_p95": 23.24641600716859,
+    "doc_ms_per_chunk_median": 17.680601456959266,
+    "by_category_recall@5": {
+     "extraction": 1.0,
+     "multi-session": 1.0,
+     "preference": 1.0,
+     "knowledge-update": 1.0,
+     "temporal": 1.0
+    },
+    "misses_at_5": []
+   },
+   "medici": {
+    "recall@1": 1.0,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 1.0,
+    "n_queries": 18,
+    "n_docs": 19,
+    "dim": 768,
+    "index_bytes_f32": 58368,
+    "query_ms_median": 21.21872897259891,
+    "query_ms_p95": 25.165583938360214,
+    "doc_ms_per_chunk_median": 22.40601043740753,
+    "by_category_recall@5": {
+     "keyword": 1.0,
+     "paraphrase": 1.0
+    },
+    "misses_at_5": []
+   },
+   "throughput": {
+    "chunks": 400,
+    "batch": 32,
+    "chunks_per_s": 51.45514258860245
+   }
+  },
+  "nomic (documented prefixes)": {
+   "cimcime": {
+    "recall@1": 0.75,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 0.8697916666666666,
+    "n_queries": 32,
+    "n_docs": 84,
+    "dim": 768,
+    "index_bytes_f32": 258048,
+    "query_ms_median": 22.49506243970245,
+    "query_ms_p95": 25.447042076848447,
+    "doc_ms_per_chunk_median": 20.55738153285347,
+    "by_category_recall@5": {
+     "extraction": 1.0,
+     "multi-session": 1.0,
+     "preference": 1.0,
+     "knowledge-update": 1.0,
+     "temporal": 1.0
+    },
+    "misses_at_5": []
+   },
+   "medici": {
+    "recall@1": 1.0,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 1.0,
+    "n_queries": 18,
+    "n_docs": 19,
+    "dim": 768,
+    "index_bytes_f32": 58368,
+    "query_ms_median": 24.523812986444682,
+    "query_ms_p95": 25.84445895627141,
+    "doc_ms_per_chunk_median": 22.327461779544443,
+    "by_category_recall@5": {
+     "keyword": 1.0,
+     "paraphrase": 1.0
+    },
+    "misses_at_5": []
+   },
+   "throughput": {
+    "chunks": 400,
+    "batch": 32,
+    "chunks_per_s": 48.25062896568216
+   }
+  },
+  "bge-m3": {
+   "cimcime": {
+    "recall@1": 0.6875,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 0.8385416666666666,
+    "n_queries": 32,
+    "n_docs": 84,
+    "dim": 1024,
+    "index_bytes_f32": 344064,
+    "query_ms_median": 43.12985407887027,
+    "query_ms_p95": 46.81616695597768,
+    "doc_ms_per_chunk_median": 43.93835284281522,
+    "by_category_recall@5": {
+     "extraction": 1.0,
+     "multi-session": 1.0,
+     "preference": 1.0,
+     "knowledge-update": 1.0,
+     "temporal": 1.0
+    },
+    "misses_at_5": []
+   },
+   "medici": {
+    "recall@1": 1.0,
+    "recall@3": 1.0,
+    "recall@5": 1.0,
+    "recall@10": 1.0,
+    "MRR": 1.0,
+    "n_queries": 18,
+    "n_docs": 19,
+    "dim": 1024,
+    "index_bytes_f32": 77824,
+    "query_ms_median": 45.457207947038114,
+    "query_ms_p95": 46.65670800022781,
+    "doc_ms_per_chunk_median": 44.298894514213316,
+    "by_category_recall@5": {
+     "keyword": 1.0,
+     "paraphrase": 1.0
+    },
+    "misses_at_5": []
+   },
+   "throughput": {
+    "chunks": 400,
+    "batch": 32,
+    "chunks_per_s": 22.90932522730564
+   }
+  }
+ }
+}

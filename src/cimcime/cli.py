@@ -488,7 +488,7 @@ def _eval_memory_command(argv: list[str]) -> int:
     return 0 if report["ok"] else 1
 
 
-_MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-brief", "memory-embed", "memory-checkpoint"}
+_MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-brief", "memory-embed", "memory-checkpoint", "memory-compact"}
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
 _HOOK_TRIGGER = {"Stop": "stop", "PreCompact": "precompact"}
@@ -519,6 +519,9 @@ def _memory_command(argv: list[str]) -> int:
     snap.add_argument("--interval", type=int, default=memory.SNAPSHOT_INTERVAL_TOKENS)
     snap.add_argument("--scope", default=memory.DEFAULT_SCOPE)
     snap.add_argument("--max-age-minutes", type=float, default=None, help="also snapshot when this old (with --if-due)")
+    comp = sub.add_parser("memory-compact", help="store the PostCompact compact_summary as a summary entry")
+    comp.add_argument("--hook", action="store_true", help="read a PostCompact payload from stdin")
+    comp.add_argument("--scope", default=memory.DEFAULT_SCOPE)
     cp = sub.add_parser("memory-checkpoint", help="checkpoint-and-rotate: archive, embed, print the handoff brief")
     cp.add_argument("--session-id", required=True)
     cp.add_argument("--transcript", required=True)
@@ -553,6 +556,15 @@ def _memory_command(argv: list[str]) -> int:
         elif args.command == "memory-search":
             found = mem.search(args.query, args.scope, args.limit)
             result = {"mode": found.mode, "note": found.note, "hits": [h.__dict__ for h in found.hits]}
+        elif args.command == "memory-compact":
+            # [U] payload shape: slice 0 captured compact_summary on PostCompact; a missing field is a no-op.
+            payload = json.loads(sys.stdin.read() or "{}")
+            payload = payload if isinstance(payload, dict) else {}
+            result = mem.store_compact_summary(payload.get("session_id"), payload.get("compact_summary"),
+                                               scope=args.scope, cwd=payload.get("cwd"),
+                                               trigger=payload.get("trigger"))
+            if args.hook:
+                return 0
         elif args.command == "memory-snapshot":
             if args.hook:
                 payload = json.loads(sys.stdin.read() or "{}")

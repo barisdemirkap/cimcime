@@ -141,12 +141,38 @@ new messages and decisions are searchable. These hooks apply to every Claude Cod
 user; for Camondo sessions pass `--scope camondo` to both commands in a project-level settings
 file instead.
 
+## Compaction summaries (PostCompact)
+
+`PostCompact` carries Claude's own summary (`compact_summary`, shape captured in slice 0 above).
+`cimcime memory-compact --hook` reads that payload on stdin and stores it as a dated summary row at
+no model cost: `source=claude-code:PostCompact`, `confidence=model-written-unverified`, trust `agent`.
+
+- The `<analysis>` scratch block is dropped and the `<summary>` body kept; capped at 8,000 chars
+  (`[truncated]` marker); every indexed chunk starts with a one-line label (date, source, confidence).
+- Deduplicated per scope by normalized-text hash (a re-fired hook or a repeated summary stores once).
+- Fails closed: text or `cwd` naming a sensitive scope (`camondo`) files it there; otherwise `--scope`
+  (default `cimcime`). Missing, non-string or empty `compact_summary`, or bad stdin, is a no-op (exit 0).
+- Untrusted: searchable like any summary but never used as the "Latest handoff" in the brief, so it
+  only ever reaches a session through search results, as quoted data.
+- [U] Unverified: the hook was exercised against the slice 0 captured shape only, not a live
+  PostCompact in this change; the live hook is not installed. Existing `memory.db` files gain the
+  `source`, `confidence`, `content_hash` columns automatically on open.
+
+To enable, add to the `hooks` block in `~/.claude/settings.json` (not edited by this repo):
+
+```json
+"PostCompact": [
+  {"hooks": [{"type": "command", "timeout": 30,
+    "command": "uv run --quiet --directory /path/to/forward-deployed-engineer python -m cimcime.cli memory-compact --hook"}]}
+]
+```
+
 ## What remains
 
 - Slice 0: the 40-question gold set (owner-written) and the keyword recall baseline.
 - Slice 1 leftovers: `export`/`erase` per ADR-C, a `memory` skill, and running `memory-index`
   from the watchdog.
-- Slice 2: model-written rolling summaries (store `PostCompact.compact_summary`), pins with
+- Slice 2: model-written rolling summaries (`compact_summary` is now stored, see above), pins with
   open/done status and provenance, `PreCompact` stdout steering Claude's summary, savings log.
 - Slice 3 (embeddings): Ollama `nomic-embed-text`, brute-force cosine, RRF; gated by the eval.
   Nothing in slices 0-1 pulls a model or starts Ollama.

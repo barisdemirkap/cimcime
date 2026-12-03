@@ -107,8 +107,9 @@ def test_stuck_signal_recognises_spaceless_startup_dialog(tmp_path):
 
 
 def test_service_down_alert_once_per_outage():
-    assert watchdog.service_down_alert("restart-failed", {}, "down")
-    assert not watchdog.service_down_alert("restart-failed", {"down_alert": "down"}, "down")
+    assert not watchdog.service_down_alert("restart-failed", {}, "down")  # first miss: planned restart?
+    assert watchdog.service_down_alert("restart-failed", {"down_seen": "down"}, "down")
+    assert not watchdog.service_down_alert("restart-failed", {"down_seen": "down", "down_alert": "down"}, "down")
     assert not watchdog.service_down_alert("ok", {}, "down")
     assert not watchdog.service_down_alert("restarted", {}, "down")
 

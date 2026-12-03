@@ -144,8 +144,10 @@ def service_down_alert(svc: str, state: dict, key: str) -> bool:
 
     Boot-stall case: after a power cut the service can fail to come up (or sit behind a macOS
     dialog nobody can see). The unanswered-message path cannot see that, so tell the owner.
+    Only alerts when the restart also failed on the previous run (~1 min earlier), so a planned
+    restart (launchctl unload/load leaves the job briefly unloaded) does not raise a false alarm.
     """
-    return svc == "restart-failed" and state.get("down_alert") != key
+    return svc == "restart-failed" and state.get("down_seen") == key and state.get("down_alert") != key
 
 
 def read_token() -> str | None:
@@ -196,8 +198,12 @@ def run_once() -> str:
                    "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini).")
         state["down_alert"] = "down"
         state_file.write_text(json.dumps(state), encoding="utf-8")
-    elif svc != "restart-failed" and state.get("down_alert"):
-        state.pop("down_alert")  # recovered: re-arm
+    elif svc == "restart-failed" and state.get("down_seen") != "down":
+        state["down_seen"] = "down"  # first failed run: wait one more run before alerting
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+    elif svc != "restart-failed" and (state.get("down_alert") or state.get("down_seen")):
+        state.pop("down_alert", None)  # recovered: re-arm
+        state.pop("down_seen", None)
         state_file.write_text(json.dumps(state), encoding="utf-8")
     api = "ok" if api_ok(token) else "FAIL"
 

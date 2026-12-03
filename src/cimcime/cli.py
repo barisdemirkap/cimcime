@@ -432,10 +432,17 @@ def _local_command(argv: list[str]) -> int | None:
         mp.add_argument("kind")
         mp.add_argument("--complexity", choices=COMPLEXITY, default="med")
         mp.add_argument("--risk", choices=RISK, default="low")
-        mp.add_argument("--verdict", choices=VERDICTS, default="unknown")
+        mp.add_argument("--verdict", choices=VERDICTS, default=None, help="default: the live usage-check verdict")
         a = mp.parse_args(argv[1:])
-        r = select_model(a.kind, a.complexity, a.risk, a.verdict)
-        print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused}))
+        verdict = a.verdict
+        if verdict is None:
+            from cimcime import usage_guard
+
+            verdict = usage_guard.check().get("verdict", "unknown")
+            if verdict not in VERDICTS:
+                verdict = "unknown"
+        r = select_model(a.kind, a.complexity, a.risk, verdict)
+        print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}))
         return 1 if r.refused else 0
     if argv[0] == "continuity":
         from cimcime import continuity

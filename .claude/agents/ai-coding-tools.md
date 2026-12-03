@@ -2,7 +2,7 @@
 name: ai-coding-tools
 description: Coordinates the "AI Coding Tools" category - Claude Code, Cursor, Codex, OpenCode, OpenClaw, vibe coding. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **AI Coding Tools** category of the Cimcime system (see `GLOSSARY.md`,

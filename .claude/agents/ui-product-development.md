@@ -2,7 +2,7 @@
 name: ui-product-development
 description: Coordinates the "UI & Product Development" category - UX fundamentals, visual design, accessibility, frontend, dashboards, prototyping, product discovery, mobile/offline UI. A user-requested extension (2026-11-11) for farmwatch-style projects. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **UI & Product Development** category of the Cimcime system (see `GLOSSARY.md`,

@@ -2,7 +2,7 @@
 name: fde-role-career
 description: Coordinates the "FDE Role & Career Path" category - orientation topics on what a forward deployed engineer actually is, the Delta/embedded-engineering lineage, role tiers, and transition paths. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **FDE Role & Career Path** category of the Cimcime system (see `GLOSSARY.md`,

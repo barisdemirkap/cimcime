@@ -102,3 +102,19 @@ def test_decision_falls_back_to_opus_not_below(verdict):
 def test_decision_refused_under_defer_and_stop_dev(verdict):
     s = sel("decision", "low", verdict=verdict)
     assert s.refused and s.model is None
+
+
+def test_cli_model_select_defaults_to_live_verdict(capsys, monkeypatch):
+    """Owner m2332 / queue 114: omitting --verdict uses the live usage-check verdict, not 'unknown'."""
+    import json
+
+    from cimcime import usage_guard
+    from cimcime.cli import _local_command as main
+
+    monkeypatch.setattr(usage_guard, "check", lambda *a, **k: {"verdict": "normal"})
+    assert main(["model-select", "decision"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["model"] == "fable" and out["verdict"] == "normal"
+
+    monkeypatch.setattr(usage_guard, "check", lambda *a, **k: {"verdict": "stop_dev"})
+    assert main(["model-select", "edit", "--complexity", "high"]) == 1

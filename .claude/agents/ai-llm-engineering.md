@@ -2,7 +2,7 @@
 name: ai-llm-engineering
 description: Coordinates the "AI & LLM Engineering" category - LLM fundamentals, prompt/context engineering, RAG, vector DBs, agents, multi-agent systems, MCP, evals, inference optimization, AI governance. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **AI & LLM Engineering** category of the Cimcime system (see `GLOSSARY.md`,

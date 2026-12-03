@@ -2,7 +2,7 @@
 name: platform-infra-devops
 description: Coordinates the "Cloud, Infrastructure & DevOps" category - cloud platforms (AWS/Azure/GCP), containers, Kubernetes, Terraform, DevSecOps, security, observability, MLOps. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Cloud, Infrastructure & DevOps** category of the Cimcime system (see

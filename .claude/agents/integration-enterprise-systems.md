@@ -2,7 +2,7 @@
 name: integration-enterprise-systems
 description: Coordinates the "Integration & Enterprise Systems" category - integration engineering, last-mile integration, legacy systems, system of record, enterprise workflow. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Integration & Enterprise Systems** category of the Cimcime system (see

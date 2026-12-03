@@ -2,7 +2,7 @@
 name: client-engagement-delivery
 description: Coordinates the "Client Engagement & Delivery" category - discovery & scoping, requirements gathering, stakeholder management, communication, presenting options, executive reporting, UAT, product feedback, and technical writing. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Client Engagement & Delivery** category of the Cimcime system (see

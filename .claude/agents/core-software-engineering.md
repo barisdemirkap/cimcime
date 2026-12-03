@@ -2,7 +2,7 @@
 name: core-software-engineering
 description: Coordinates the "Core Software Engineering Foundations" category - languages, data structures & algorithms, frontend/backend basics, git, databases, API design, auth. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Core Software Engineering Foundations** category of the Cimcime system (see

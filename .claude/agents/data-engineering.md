@@ -2,7 +2,7 @@
 name: data-engineering
 description: Coordinates the "Data Engineering" category - data modeling, pipelines, warehouses, Airflow, Spark, data privacy/compliance. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Data Engineering** category of the Cimcime system (see `GLOSSARY.md`,

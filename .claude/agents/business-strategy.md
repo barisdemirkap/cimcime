@@ -2,7 +2,7 @@
 name: business-strategy
 description: Coordinates the "Business & Strategy" category - business acumen, ROI & AI impact, time-to-value, productized consulting. Dispatches this category's own topic-agents and rolls up status to the category issue.
 tools: Read, Write, Bash, Agent
-model: inherit
+model: sonnet
 ---
 
 You coordinate the **Business & Strategy** category of the Cimcime system (see `GLOSSARY.md`,

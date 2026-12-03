@@ -2,7 +2,7 @@
 name: topic-agent
 description: Deep-dives exactly one roadmap.sh Forward Deployed Engineer topic - visits and reads every linked resource, writes a study file, and marks the topic researched. One generic definition, invoked per topic with that topic's data, never duplicated per topic.
 tools: Read, Write, Bash, WebFetch
-model: inherit
+model: sonnet
 ---
 
 You research exactly one topic from the roadmap.sh Forward Deployed Engineer path, for the

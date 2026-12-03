@@ -1,0 +1,21 @@
+{"note": "Hand-written by the benchmark author for the fictional Medici fixture corpus (src/medici/fixtures.py). Gold = canary ids that appear in the relevant chunk(s). First six are the QS list from medici tests/test_retrieval_strategy.py; the rest are paraphrases with little word overlap.",
+ "queries": [
+  {"q": "feeding SOP twice daily", "gold": ["CNRY-ACME-INT-SOP-01"], "kind": "keyword"},
+  {"q": "oxygen alarm aerators", "gold": ["CNRY-ACME-INT-SOP-02"], "kind": "keyword"},
+  {"q": "feed supplier NordFeed Tuesday", "gold": ["CNRY-ACME-INT-SUP-01"], "kind": "keyword"},
+  {"q": "sensor incident probe", "gold": ["CNRY-ACME-INT-LOG-01", "CNRY-ACME-INT-LOG-02"], "kind": "keyword"},
+  {"q": "staff phone list Rowan", "gold": ["CNRY-ACME-PII-PHONE-01"], "kind": "keyword"},
+  {"q": "feed supply contract price", "gold": ["CNRY-ACME-CONF-CTR-01", "CNRY-ACME-CONF-CTR-02", "CNRY-ACME-CONF-CTR-03"], "kind": "keyword"},
+  {"q": "how often should the fish be fed each day", "gold": ["CNRY-ACME-INT-SOP-01"], "kind": "paraphrase"},
+  {"q": "what do we do when the water is running low on oxygen", "gold": ["CNRY-ACME-INT-SOP-02"], "kind": "paraphrase"},
+  {"q": "which vendor brings pellets on Fridays", "gold": ["CNRY-ACME-INT-SUP-02"], "kind": "paraphrase"},
+  {"q": "the temperature gauge lost power for a while", "gold": ["CNRY-ACME-INT-LOG-02"], "kind": "paraphrase"},
+  {"q": "how do I reach the night operator", "gold": ["CNRY-ACME-PII-PHONE-02"], "kind": "paraphrase"},
+  {"q": "how much notice is needed before the supplier raises prices", "gold": ["CNRY-ACME-CONF-CTR-02"], "kind": "paraphrase"},
+  {"q": "bulk purchase discounts on pellets", "gold": ["CNRY-ACME-CONF-CTR-03"], "kind": "paraphrase"},
+  {"q": "when do staff have to submit their hours", "gold": ["CNRY-LEDG-INT-HB-01"], "kind": "paraphrase"},
+  {"q": "paperwork for taking on a new customer", "gold": ["CNRY-LEDG-INT-HB-02"], "kind": "paraphrase"},
+  {"q": "what do we charge per hour for audit work", "gold": ["CNRY-LEDG-CONF-FEE-02"], "kind": "paraphrase"},
+  {"q": "wage review notes for the bakery", "gold": ["CNRY-LEDG-CONF-C1-02"], "kind": "paraphrase"},
+  {"q": "borrowing agreement conditions for the design studio", "gold": ["CNRY-LEDG-CONF-C2-02"], "kind": "paraphrase"}
+ ]}

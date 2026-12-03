@@ -352,7 +352,7 @@ def _local_command(argv: list[str]) -> int | None:
         return _eval_memory_command(argv[1:])
     if argv and argv[0] in {"export-data", "delete-data"}:
         return _owner_data_command(argv)
-    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue"}:
+    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select"}:
         return None
     if argv[0] == "voice":
         return _voice_command(argv[1:])
@@ -361,6 +361,18 @@ def _local_command(argv: list[str]) -> int | None:
 
         print(json.dumps(usage_guard.check()))
         return 0
+    if argv[0] == "model-select":
+        from cimcime.model_selector import COMPLEXITY, RISK, VERDICTS, select_model
+
+        mp = argparse.ArgumentParser(prog="cimcime model-select")
+        mp.add_argument("kind")
+        mp.add_argument("--complexity", choices=COMPLEXITY, default="med")
+        mp.add_argument("--risk", choices=RISK, default="low")
+        mp.add_argument("--verdict", choices=VERDICTS, default="unknown")
+        a = mp.parse_args(argv[1:])
+        r = select_model(a.kind, a.complexity, a.risk, a.verdict)
+        print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused}))
+        return 1 if r.refused else 0
     if argv[0] == "continuity":
         from cimcime import continuity
 

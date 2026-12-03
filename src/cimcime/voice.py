@@ -32,6 +32,12 @@ TTS_PITCH_ENV = "CIMCIME_TTS_PITCH"
 DEFAULT_TTS_RATE = "+5%"  # +12% sounded rushed and robotic; brisk but breathable
 DEFAULT_TTS_PITCH = "-6Hz"  # user asked for a thicker, deeper voice (was +3Hz)
 LOCAL_FALLBACK_VOICE = "Yelda"
+EN_VOICE_ENV = "CIMCIME_TTS_EN_VOICE"  # voice for English spans in mixed-language notes (owner m2234)
+DEFAULT_EN_VOICE = "en-US-AvaNeural"  # female like the Turkish voice; edge-tts, same online service
+EN_LOCAL_FALLBACK_VOICE = "Samantha"
+DEFAULT_EN_RATE = "+5%"
+DEFAULT_EN_PITCH = "+0Hz"
+SPAN_GAP_SECONDS = 0.05
 TTS_ENGINE_ENV = "CIMCIME_TTS_ENGINE"  # "yazgi" (default, owner pick m1944), "chatterbox" (opt-in) or "edge"
 YAZGI_PY = Path.home() / ".local" / "share" / "la-fontaine-tts" / "yazgi" / ".venv" / "bin" / "python"
 YAZGI_VOICE = "female-01"
@@ -228,15 +234,16 @@ def split_segments(text: str) -> list[tuple[str, float, int, int]]:
     return [(t, min(p, 0.05) if len(t) < 12 else p, r, h) for t, p, r, h in segments]
 
 
-def _synthesize_edge_natural(text: str, voice: str, out: Path, tmp: Path) -> None:
+def _synthesize_edge_natural(text: str, voice: str, out: Path, tmp: Path,
+                             base_rate: str | None = None, base_pitch: str | None = None) -> None:
     segments = split_segments(text)
     if not segments:
         raise VoiceError("nothing to say")
-    base_rate = os.environ.get(TTS_RATE_ENV) or DEFAULT_TTS_RATE
-    base_pitch = os.environ.get(TTS_PITCH_ENV) or DEFAULT_TTS_PITCH
+    base_rate = base_rate or os.environ.get(TTS_RATE_ENV) or DEFAULT_TTS_RATE
+    base_pitch = base_pitch or os.environ.get(TTS_PITCH_ENV) or DEFAULT_TTS_PITCH
     mp3s: list[Path] = []
     for i, (sent, _pause, rate_delta, pitch_delta) in enumerate(segments):
-        mp3 = tmp / f"seg{i}.mp3"
+        mp3 = tmp / f"{out.stem}-seg{i}.mp3"
         _synthesize_edge(sent, voice, mp3, rate=_shift(base_rate, rate_delta), pitch=_shift(base_pitch, pitch_delta))
         mp3s.append(mp3)
     ffmpeg = _find_tool("ffmpeg")
@@ -294,43 +301,105 @@ def _synthesize_local(text: str, aiff: Path) -> None:
     _run(["say", "-v", LOCAL_FALLBACK_VOICE, "-o", str(aiff), strip_emotion_tags(text)], timeout=TTS_TIMEOUT)
 
 
+def _synthesize_turkish(text: str, out: Path, tmp: Path) -> str:
+    """Turkish speech into `out` (wav): yazgi (default) / chatterbox / edge Turkish, then macOS say.
+    Returns the engine name."""
+    voice = os.environ.get(TTS_VOICE_ENV) or DEFAULT_TTS_VOICE
+    try:
+        chosen = os.environ.get(TTS_ENGINE_ENV) or "yazgi"
+        if chosen in ("yazgi", "chatterbox"):
+            try:
+                if chosen == "chatterbox":
+                    try:
+                        _synthesize_chatterbox(text, out, tmp)
+                        return "chatterbox"
+                    except VoiceError:
+                        _synthesize_yazgi(text, out, tmp)
+                        return "yazgi"
+                _synthesize_yazgi(text, out, tmp)
+                return "yazgi"
+            except VoiceError:
+                _synthesize_edge_natural(text, voice, out, tmp)
+                return "edge"
+        _synthesize_edge_natural(text, voice, out, tmp)
+        return "edge"
+    except VoiceError:
+        aiff = out.with_suffix(".aiff")
+        _synthesize_local(text, aiff)
+        _run([_find_tool("ffmpeg"), "-y", "-i", str(aiff), str(out)], timeout=60)
+        return "macos-say"
+
+
+def _synthesize_local_voice(text: str, voice_name: str, aiff: Path) -> None:
+    _run(["say", "-v", voice_name, "-o", str(aiff), strip_emotion_tags(text)], timeout=TTS_TIMEOUT)
+
+
+def _synthesize_english(text: str, out: Path, tmp: Path) -> str:
+    """English span into `out` (wav): edge-tts en-US neural, then macOS `say -v Samantha`."""
+    text = pronounce.apply_english(text)
+    voice = os.environ.get(EN_VOICE_ENV) or DEFAULT_EN_VOICE
+    try:
+        _synthesize_edge_natural(text, voice, out, tmp, base_rate=DEFAULT_EN_RATE, base_pitch=DEFAULT_EN_PITCH)
+        return "edge-en"
+    except VoiceError:
+        aiff = out.with_suffix(".aiff")
+        _synthesize_local_voice(text, EN_LOCAL_FALLBACK_VOICE, aiff)
+        _run([_find_tool("ffmpeg"), "-y", "-i", str(aiff), str(out)], timeout=60)
+        return "macos-say-en"
+
+
+def _concat_audio(parts: list[Path], out: Path) -> None:
+    """Join span files into one wav, each normalised and trimmed, with a short gap between spans."""
+    cmd = [_find_tool("ffmpeg"), "-y"]
+    for p in parts:
+        cmd += ["-i", str(p)]
+    chains = [
+        f"[{i}:a]aresample=48000,aformat=channel_layouts=mono,silenceremove=start_periods=1:start_threshold=-45dB,"
+        f"areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse,apad=pad_dur={SPAN_GAP_SECONDS}[a{i}]"
+        for i in range(len(parts))
+    ]
+    concat = "".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[out]"
+    cmd += ["-filter_complex", ";".join(chains + [concat]), "-map", "[out]", str(out)]
+    _run(cmd, timeout=120)
+
+
+def _synthesize_mixed(spans: list[tuple[str, str]], out: Path, tmp: Path) -> str:
+    """Per-span synthesis: Turkish spans on the Turkish engine, English spans on the English voice."""
+    parts: list[Path] = []
+    engines: list[str] = []
+    for i, (lang, chunk) in enumerate(s for s in spans if re.search(r"\w", s[1])):  # skip punctuation-only
+        part = tmp / f"span{i}.wav"
+        engine = (_synthesize_english if lang == "en" else _synthesize_turkish)(chunk, part, tmp)
+        parts.append(part)
+        if engine not in engines:
+            engines.append(engine)
+    _concat_audio(parts, out)
+    return "+".join(engines)
+
+
 def synthesize(text: str, out_ogg: Path) -> str:
     """Text -> ogg/opus voice note. Returns which engine produced it. The neural voice sends
-    the text to Microsoft's online service; on any failure it falls back to the local macOS voice."""
+    the text to Microsoft's online service; on any failure it falls back to the local macOS voice.
+
+    Mixed language (owner m2234): English spans, marked {en}...{/en} or found by the conservative
+    auto-detector in pronounce.py, are spoken by an English voice; the rest stays Turkish. Text with no
+    English span takes the unchanged single-voice path."""
     _require_enabled()
     text = _prepare_speech_text(text)
-    text = pronounce.apply(text)
-    if not text:
+    spans = pronounce.split_spans(text)
+    spans = [(l, pronounce.apply(t) if l == "tr" else t) for l, t in spans]
+    spoken = "".join(t for _l, t in spans)
+    if not spoken.strip():
         raise VoiceError("nothing to say")
-    if len(text) > MAX_TTS_CHARS:
-        raise VoiceError(f"text too long for a voice note ({len(text)} > {MAX_TTS_CHARS} chars)")
+    if len(spoken) > MAX_TTS_CHARS:
+        raise VoiceError(f"text too long for a voice note ({len(spoken)} > {MAX_TTS_CHARS} chars)")
     ffmpeg = _find_tool("ffmpeg")
-    voice = os.environ.get(TTS_VOICE_ENV) or DEFAULT_TTS_VOICE
-    engine = "edge"
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "speech.wav"
-        try:
-            chosen = os.environ.get(TTS_ENGINE_ENV) or "yazgi"
-            if chosen in ("yazgi", "chatterbox"):
-                try:
-                    if chosen == "chatterbox":
-                        try:
-                            _synthesize_chatterbox(text, src, Path(tmp))
-                            engine = "chatterbox"
-                        except VoiceError:
-                            _synthesize_yazgi(text, src, Path(tmp))
-                            engine = "yazgi"
-                    else:
-                        _synthesize_yazgi(text, src, Path(tmp))
-                        engine = "yazgi"
-                except VoiceError:
-                    _synthesize_edge_natural(text, voice, src, Path(tmp))
-            else:
-                _synthesize_edge_natural(text, voice, src, Path(tmp))
-        except VoiceError:
-            engine = "macos-say"
-            src = Path(tmp) / "speech.aiff"
-            _synthesize_local(text, src)
+        if any(l == "en" for l, _t in spans):
+            engine = _synthesize_mixed(spans, src, Path(tmp))
+        else:
+            engine = _synthesize_turkish(spoken, src, Path(tmp))
         _run(
             [ffmpeg, "-y", "-i", str(src), "-c:a", "libopus", "-b:a", "32k", "-ar", "48000", "-ac", "1", str(out_ogg)],
             timeout=60,
@@ -394,7 +463,7 @@ def speak(chat_id: str, text: str, caption: str | None = None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         ogg = Path(tmp) / "reply.ogg"
         engine = synthesize(text, ogg)
-        message_id = send_voice(chat_id, ogg, caption=caption if caption is not None else strip_emotion_tags(text))
+        message_id = send_voice(chat_id, ogg, caption=caption if caption is not None else pronounce.strip_markers(strip_emotion_tags(text)))
     return {"message_id": message_id, "engine": engine}
 
 

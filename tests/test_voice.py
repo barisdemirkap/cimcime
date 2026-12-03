@@ -173,3 +173,75 @@ def test_chatterbox_and_yazgi_failing_reach_macos(monkeypatch, tmp_path):
     monkeypatch.setattr(voice, "_synthesize_local", lambda t, p: None)
     monkeypatch.setattr(voice, "_run", lambda cmd, timeout: None)
     assert voice.synthesize("merhaba", tmp_path / "o.ogg") == "macos-say"
+
+
+# ---- mixed-language synthesis ----
+def _mixed_setup(monkeypatch, tmp_path):
+    import subprocess
+    monkeypatch.delenv(voice.VOICE_DISABLED_ENV, raising=False)
+    monkeypatch.setattr(voice, "VOICE_DISABLED_FLAG", tmp_path / "none")
+    calls = []
+
+    def tone(path, secs):
+        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=d={secs}", str(path)],
+                       check=True, capture_output=True)
+
+    def tr(text, out, tmp):
+        calls.append(("tr", text))
+        tone(out, 0.3)
+        return "yazgi"
+
+    def en(text, out, tmp):
+        calls.append(("en", text))
+        tone(out, 0.2)
+        return "edge-en"
+
+    monkeypatch.setattr(voice, "_synthesize_turkish", tr)
+    monkeypatch.setattr(voice, "_synthesize_english", en)
+    return calls
+
+
+def test_mixed_routes_english_spans_to_english_engine(monkeypatch, tmp_path):
+    calls = _mixed_setup(monkeypatch, tmp_path)
+    out = tmp_path / "o.ogg"
+    engine = voice.synthesize("Yeni {en}Apache Tomcat{/en} açığı var.", out)
+    assert [c[0] for c in calls] == ["tr", "en", "tr"]
+    assert calls[1][1] == "Apache Tomcat"
+    assert all("{" not in c[1] for c in calls)
+    assert engine == "yazgi+edge-en"
+    assert voice.audio_duration_seconds(out) > 0.7  # three segments concatenated
+
+
+def test_mixed_autodetect_without_markers(monkeypatch, tmp_path):
+    calls = _mixed_setup(monkeypatch, tmp_path)
+    voice.synthesize("Kritik bir remote code execution açığı.", tmp_path / "o.ogg")
+    assert ("en", "remote code execution") in calls
+
+
+def test_turkish_only_text_does_not_use_english_path(monkeypatch, tmp_path):
+    calls = _mixed_setup(monkeypatch, tmp_path)
+    voice.synthesize("Merhaba, bugün hava güzel.", tmp_path / "o.ogg")
+    assert [c[0] for c in calls] == ["tr"]
+
+
+def test_length_check_ignores_markers(monkeypatch, tmp_path):
+    _mixed_setup(monkeypatch, tmp_path)
+    body = "a" * (voice.MAX_TTS_CHARS - 5)
+    voice.synthesize("{en}x{/en} " + body[:-3], tmp_path / "o.ogg")  # would exceed only with markers
+
+
+def test_english_failure_falls_back_to_macos_samantha(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(voice, "_synthesize_edge_natural",
+                        lambda *a, **k: (_ for _ in ()).throw(voice.VoiceError("offline")))
+    monkeypatch.setattr(voice, "_synthesize_local_voice",
+                        lambda text, voice_name, out: calls.append((text, voice_name)))
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: None)
+    eng = voice._synthesize_english("remote code execution", tmp_path / "e.wav", tmp_path)
+    assert eng == "macos-say-en" and calls == [("remote code execution", "Samantha")]
+
+
+def test_punctuation_only_span_is_not_synthesized(monkeypatch, tmp_path):
+    calls = _mixed_setup(monkeypatch, tmp_path)
+    voice.synthesize("{en}remote code execution{/en}.", tmp_path / "o.ogg")
+    assert [c[0] for c in calls] == ["en"]

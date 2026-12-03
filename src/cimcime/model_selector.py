@@ -19,6 +19,11 @@ KIND_TIER = {
 }
 
 
+# Owner m2278 + m2338: decisions, architecture, data/model structure design, complex problem solving and
+# reviews of Cimcime's own work go to Fable (Opus from the watch threshold on); never below Opus.
+FABLE_KINDS = ("decision", "architecture", "design", "data_model", "complex_problem", "self_review")
+
+
 @dataclass(frozen=True)
 class Selection:
     model: str | None  # haiku | sonnet | opus | fable, or None when refused
@@ -52,13 +57,13 @@ def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selecti
 
     notes: list[str] = []
     large = complexity in ("high", "very_high")
-    if kind == "decision":
+    if kind in FABLE_KINDS:
         # Owner m2278: every decision is made with the strongest model; never below opus.
         if verdict in ("defer", "stop_dev"):
-            return Selection(None, f"usage verdict {verdict}: decision deferred", True)
+            return Selection(None, f"usage verdict {verdict}: {kind} deferred", True)
         if verdict == "normal":
-            return Selection("fable", "decision -> fable (owner m2278), usage normal")
-        return Selection("opus", f"decision -> opus: usage verdict {verdict}, fable disallowed")
+            return Selection("fable", f"{kind} -> fable (owner m2278/m2338), usage normal")
+        return Selection("opus", f"{kind} -> opus: usage verdict {verdict}, fable disallowed")
     if verdict in ("defer", "stop_dev"):
         if large:
             return Selection(None, f"usage verdict {verdict}: large dispatch ({complexity}) refused", True)

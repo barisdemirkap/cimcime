@@ -17,27 +17,27 @@ def test_routine_kinds_sonnet(kind):
     assert sel(kind).model == "sonnet"
 
 
-@pytest.mark.parametrize("kind", ["planning", "review", "architecture", "security"])
+@pytest.mark.parametrize("kind", ["planning", "review", "security"])
 def test_heavy_kinds_opus(kind):
     assert sel(kind).model == "opus"
 
 
 def test_fable_only_very_high_and_normal():
-    assert sel("architecture", "very_high").model == "fable"
-    assert sel("architecture", "high").model == "opus"
-    assert sel("architecture", "very_high", verdict="watch").model != "fable"
-    assert sel("architecture", "very_high", verdict="unknown").model != "fable"
+    assert sel("security", "very_high").model == "fable"
+    assert sel("security", "high").model == "opus"
+    assert sel("security", "very_high", verdict="watch").model != "fable"
+    assert sel("security", "very_high", verdict="unknown").model != "fable"
 
 
 def test_watch_downgrades_one_tier_never_fable():
-    assert sel("architecture", verdict="watch").model == "sonnet"
+    assert sel("security", verdict="watch").model == "sonnet"
     assert sel("edit", verdict="watch").model == "haiku"
     assert sel("translation", "low", verdict="watch").model == "haiku"
-    assert sel("architecture", "very_high", verdict="watch").model == "sonnet"
+    assert sel("security", "very_high", verdict="watch").model == "sonnet"
 
 
 def test_unknown_is_watch_and_says_so():
-    u, w = sel("architecture", verdict="unknown"), sel("architecture", verdict="watch")
+    u, w = sel("security", verdict="unknown"), sel("security", verdict="watch")
     assert u.model == w.model
     assert "unknown" in u.reason.lower() and "watch" in u.reason.lower()
 
@@ -45,7 +45,7 @@ def test_unknown_is_watch_and_says_so():
 @pytest.mark.parametrize("verdict", ["defer", "stop_dev"])
 def test_defer_and_stop_refuse_large(verdict):
     for c in ("high", "very_high"):
-        r = sel("architecture", c, verdict=verdict)
+        r = sel("security", c, verdict=verdict)
         assert r.refused and r.model is None and verdict in r.reason
 
 
@@ -135,3 +135,11 @@ def test_unpinned_kinds_step_down_at_watch():
     assert select_model("decision", "med", "low", "watch").model == "opus"
     assert select_model("review", "med", "low", "watch").model == "sonnet"
     assert select_model("edit", "med", "low", "watch").model == "haiku"
+
+
+# Owner m2338: architecture, data/model structure, complex problems and reviews of Cimcime's own work -> Fable.
+@pytest.mark.parametrize("kind", ["architecture", "design", "data_model", "complex_problem", "self_review"])
+def test_fable_kinds(kind):
+    assert select_model(kind, "med", "low", "normal").model == "fable"
+    assert select_model(kind, "med", "low", "watch").model == "opus"
+    assert select_model(kind, "med", "low", "defer").refused

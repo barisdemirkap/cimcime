@@ -87,7 +87,8 @@ CREATE TABLE IF NOT EXISTS summaries(
   id INTEGER PRIMARY KEY, scope TEXT NOT NULL REFERENCES scopes, session_id TEXT,
   kind TEXT NOT NULL CHECK (kind IN ('rolling','precompact','manual')),
   parent_id INTEGER REFERENCES summaries, created_at TEXT NOT NULL, token_estimate INTEGER,
-  model TEXT, body TEXT NOT NULL, stale INTEGER NOT NULL DEFAULT 0);
+  model TEXT, body TEXT NOT NULL, stale INTEGER NOT NULL DEFAULT 0,
+  source TEXT, confidence TEXT, content_hash TEXT);
 CREATE TABLE IF NOT EXISTS archives(
   id INTEGER PRIMARY KEY, summary_id INTEGER REFERENCES summaries ON DELETE CASCADE,
   scope TEXT NOT NULL, session_id TEXT NOT NULL, transcript_path TEXT NOT NULL,
@@ -98,6 +99,12 @@ CREATE TABLE IF NOT EXISTS embeddings(
   model TEXT NOT NULL, dim INTEGER NOT NULL, vec BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS archives_session ON archives(session_id, id);
 """
+
+COMPACT_SOURCE = "claude-code:PostCompact"
+COMPACT_CONFIDENCE = "model-written-unverified"
+COMPACT_MAX_CHARS = 8_000
+_SUMMARY_BLOCK = re.compile(r"<summary>(.*?)</summary>", re.S)
+_ANALYSIS_BLOCK = re.compile(r"<analysis>.*?</analysis>", re.S)
 
 _TRIGGER_KIND = {"stop": "rolling", "precompact": "precompact", "manual": "manual"}
 
@@ -321,6 +328,11 @@ class Memory:
         self._conn.execute("PRAGMA synchronous = NORMAL")
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
+        have = {row[1] for row in self._conn.execute("PRAGMA table_info(summaries)")}
+        for column in ("source", "confidence", "content_hash"):  # databases created before compact summaries
+            if column not in have:
+                self._conn.execute(f"ALTER TABLE summaries ADD COLUMN {column} TEXT")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS summaries_hash ON summaries(content_hash)")
         self._conn.commit()
 
     # --- helpers --------------------------------------------------------------------------
@@ -615,6 +627,54 @@ class Memory:
         return {"snapshot": True, "summary_id": summary_id, "archive_id": archive_id,
                 "context_tokens": tokens, "bytes": end - start}
 
+    def store_compact_summary(
+        self, session_id: str | None, summary, scope: str = DEFAULT_SCOPE, cwd: str | None = None,
+        trigger: str | None = None,
+    ) -> dict:
+        """Store the `compact_summary` of a PostCompact hook payload as a dated, deduplicated,
+        size-capped summary row. The text is model-written and untrusted: it is labelled with its
+        source and confidence, indexed with agent trust, never used as the latest handoff, and is
+        only ever shown inside the untrusted-data wrapper. Fails closed: text or cwd that names a
+        sensitive scope files it under that scope. A missing or empty field is a no-op."""
+        if not isinstance(summary, str):
+            return {"stored": False, "reason": "no compact_summary"}
+        match = _SUMMARY_BLOCK.search(summary)
+        text = (match.group(1) if match else _ANALYSIS_BLOCK.sub("", summary)).strip()
+        if not text:
+            return {"stored": False, "reason": "empty compact_summary"}
+        scope = normalize(scope)
+        haystack = normalize(f"{text}\n{cwd or ''}")
+        scope = next((name for name in sorted(SENSITIVE_SCOPES) if name in haystack), scope)
+        truncated = len(text) > COMPACT_MAX_CHARS
+        if truncated:
+            text = text[:COMPACT_MAX_CHARS] + "\n[truncated]"
+        digest = hashlib.sha256(normalize(text).encode()).hexdigest()
+        created = self._now().astimezone(timezone.utc).isoformat()
+        label = (f"[compact-summary {created[:10]} source={COMPACT_SOURCE} confidence={COMPACT_CONFIDENCE}"
+                 " untrusted-data]")
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._conn.execute("SELECT 1 FROM summaries WHERE source = ? AND scope = ? AND content_hash = ?",
+                                  (COMPACT_SOURCE, scope, digest)).fetchone():
+                self._conn.rollback()
+                return {"stored": False, "reason": "duplicate"}
+            self._ensure_scope(scope)
+            body = f"{label}\n{text}"
+            summary_id = self._conn.execute(
+                "INSERT INTO summaries(scope, session_id, kind, created_at, token_estimate, model, body,"
+                " source, confidence, content_hash) VALUES (?, ?, 'rolling', ?, ?, ?, ?, ?, ?, ?)",
+                (scope, session_id if isinstance(session_id, str) else None, created, estimate_tokens(text),
+                 f"claude-code ({trigger})" if trigger else "claude-code", body, COMPACT_SOURCE,
+                 COMPACT_CONFIDENCE, digest),
+            ).lastrowid
+            for i, part in enumerate(_chunks(text)):
+                self._add_chunk(scope, "summaries", f"{summary_id}:{i}", created, f"{label}\n{part}", "agent")
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+        return {"stored": True, "summary_id": summary_id, "scope": scope, "truncated": truncated}
+
     def checkpoint(
         self,
         session_id: str,
@@ -669,7 +729,7 @@ class Memory:
         scope = normalize(scope)
         sections: list[tuple[str, list[str]]] = []
         latest = self._conn.execute(
-            "SELECT id, body FROM summaries WHERE scope = ? ORDER BY id DESC LIMIT 1", (scope,)
+            "SELECT id, body FROM summaries WHERE scope = ? AND source IS NULL ORDER BY id DESC LIMIT 1", (scope,)
         ).fetchone()
         if latest:
             sections.append((f"Latest handoff [summaries#{latest[0]}]",

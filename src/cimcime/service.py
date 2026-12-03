@@ -46,13 +46,17 @@ class Spec:
     cimcime: str  # absolute path of the cimcime executable
     path_env: str
     logs: Path
+    model: str = ""  # optional `--model` alias (owner m2270/m2278: Fable); empty = Claude Code default
 
     def claude_args(self) -> list[str]:
-        return [
+        args = [
             self.claude, "--agent", "cimcime", "--settings", CHANNEL_SETTINGS,
             "--channels", "plugin:telegram@claude-plugins-official",
             "--append-system-prompt", CHANNEL_PROMPT,
         ]
+        if self.model:
+            args += ["--model", self.model]
+        return args
 
 
 def _sh_quote(s: str) -> str:
@@ -227,7 +231,7 @@ def build_spec() -> Spec:
     path_env = os.pathsep.join(dict.fromkeys(dirs + base.split(os.pathsep)))
     logs = data_dir() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    return Spec(Path.cwd(), claude, cim, path_env, logs)
+    return Spec(Path.cwd(), claude, cim, path_env, logs, os.environ.get("CIMCIME_CLAUDE_MODEL", "").strip())
 
 
 def install(spec: Spec | None = None) -> list[str]:

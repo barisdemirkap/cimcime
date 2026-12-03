@@ -111,3 +111,12 @@ def test_service_down_alert_once_per_outage():
     assert not watchdog.service_down_alert("restart-failed", {"down_alert": "down"}, "down")
     assert not watchdog.service_down_alert("ok", {}, "down")
     assert not watchdog.service_down_alert("restarted", {}, "down")
+
+
+def test_claude_args_model_flag_only_when_set():
+    base = service.Spec(Path("/work"), "/bin/claude", "/bin/cimcime", "/bin:/usr/bin", Path("/logs"))
+    assert "--model" not in base.claude_args()
+    fable = service.Spec(Path("/work"), "/bin/claude", "/bin/cimcime", "/bin:/usr/bin", Path("/logs"), "fable")
+    a = fable.claude_args()
+    assert a[a.index("--model") + 1] == "fable"
+    assert "--model" in service.channel_shell_command(fable, "darwin")

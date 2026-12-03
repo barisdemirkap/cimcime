@@ -125,10 +125,10 @@ def test_usage_defer_fallback_without_reset(env):
     assert env.q.list()[0]["not_before"] == NOW + continuity.DEFER_FALLBACK_S
 
 
-def test_cooldown_30_min(env):
+def test_cooldown_20_min(env):
     env.idle_min = 600  # session silent for hours before and after
     env.go()
-    assert "cooldown-30m" in env.go(now=NOW + 15 * 60) and env.restarts == 1
+    assert "cooldown-20m" in env.go(now=NOW + 15 * 60) and env.restarts == 1
     assert "decision=nudge" in env.go(now=NOW + 31 * 60) and env.restarts == 2
 
 

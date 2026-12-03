@@ -23,7 +23,7 @@ from cimcime.workqueue import WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
-COOLDOWN_S = 30 * 60
+COOLDOWN_S = 20 * 60
 DAILY_MAX = 8
 STARTUP_GRACE_S = 10 * 60
 DEFER_FALLBACK_S = 30 * 60
@@ -114,7 +114,10 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running) -> t
         return "skip", "paused"
     if not queue.due(now):
         return "skip", "no-due-items"
-    if unanswered():
+    waiting = unanswered()
+    # A fresh message belongs to the live session/watchdog; one unanswered for IDLE_MIN+ means
+    # the session missed it, so waking it is exactly what is needed (owner m2367).
+    if waiting and getattr(waiting, "age_min", 0) < IDLE_MIN:
         return "skip", "unanswered-owner-message"
     if not running():
         return "skip", "service-not-running"
@@ -137,7 +140,7 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running) -> t
         if now - last < STARTUP_GRACE_S and newest <= last:
             return "skip", "awaiting-session-start"
         if now - last < COOLDOWN_S:
-            return "skip", "cooldown-30m"
+            return "skip", "cooldown-20m"
     if len(nudges) >= DAILY_MAX:
         return "skip", "daily-cap"
     return "nudge", f"due-work idle_min={idle_min:.0f}"

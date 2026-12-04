@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: false  # same workspace as the live service: never wipe its logs/ and .venv (see deploy.yml)
       - name: Upgrade Homebrew formulae and casks
         run: |
           brew update

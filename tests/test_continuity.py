@@ -345,6 +345,24 @@ def test_ledger_write_failure_never_blocks_the_claim(tmp_path):
     assert q.next(NOW)["status"] == "active"
 
 
+def test_any_ledger_failure_never_loses_a_claimed_item(tmp_path, monkeypatch):
+    """The claim is saved before the ledger row: whatever the ledger raises, the item must still be returned."""
+    from cimcime import workqueue
+
+    q = WorkQueue(tmp_path)
+    q.add("a", now=NOW)
+    real = workqueue.json.dumps
+
+    def dumps(obj, *a, **k):
+        if isinstance(obj, dict) and "wait_s" in obj:
+            raise TypeError("not serializable")
+        return real(obj, *a, **k)
+
+    monkeypatch.setattr(workqueue.json, "dumps", dumps)
+    item = q.next(NOW)
+    assert item is not None and item["status"] == "active"
+
+
 def test_ledger_summary_median_max_and_over_30_min(tmp_path):
     from cimcime.workqueue import ledger_summary
 

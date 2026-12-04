@@ -155,12 +155,12 @@ class WorkQueue:
 
     def _ledger_append(self, item: dict, due_at: float, now: float) -> None:
         """Lost-time ledger: one row per claim. Must never block claiming work."""
-        row = {"id": item["id"], "task": str(item["task"])[:LEDGER_TASK_CHARS], "due_at": due_at,
-               "claimed_at": now, "wait_s": max(0, int(now - due_at))}
         try:
+            row = {"id": item["id"], "task": str(item["task"])[:LEDGER_TASK_CHARS], "due_at": due_at,
+                   "claimed_at": now, "wait_s": max(0, int(now - due_at))}
             with (self.dir / LEDGER_FILE).open("a", encoding="utf-8") as f:
                 f.write(json.dumps(row) + "\n")
-        except OSError:
+        except Exception:  # noqa: BLE001 - the claim is already saved; a ledger failure must not lose the item
             pass
 
     def _get(self, data: dict, item_id: int) -> dict:

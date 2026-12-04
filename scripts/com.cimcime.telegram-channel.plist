@@ -23,10 +23,13 @@
          it's just a bare Claude Code session in this repo, with none of
          .claude/agents/cimcime.md's dispatch rules, message logging, or usage-limit
          recovery instructions active. Real gap found 2026-11-08. -->
+    <!-- --model opus (service.DEFAULT_MODEL): the owner's rule is that the main session runs on Opus
+         (m2334, m2338). Without the flag the session takes the user-level default model, and a
+         hand-edited plist loses the flag on every reinstall (found 2026-12-05). -->
     <!-- The last argument is the initial prompt (service.STARTUP_PROMPT): a headless session
          takes no turn until prompted, so without it every restart left an idle session that
          never ran the startup protocol (2026-12-04). -->
-    <string>tail -f /dev/null | /usr/bin/script -q /dev/null CLAUDE_BIN_PATH --agent cimcime --chrome --settings '{"enabledPlugins":{"telegram@claude-plugins-official":true}}' --channels plugin:telegram@claude-plugins-official --append-system-prompt 'Messages arriving as &lt;channel source="telegram"&gt; are from the user on Telegram, who cannot see this terminal. ALWAYS answer them by calling the telegram reply tool with the chat_id from the tag; plain text output is never delivered.' 'Session start. Run your startup protocol now: unanswered-messages first, then open-decisions, then queue next, and keep working through the queue. Verify state with a live check before you report it.'</string>
+    <string>tail -f /dev/null | /usr/bin/script -q /dev/null CLAUDE_BIN_PATH --agent cimcime --model opus --chrome --settings '{"enabledPlugins":{"telegram@claude-plugins-official":true}}' --channels plugin:telegram@claude-plugins-official --append-system-prompt 'Messages arriving as &lt;channel source="telegram"&gt; are from the user on Telegram, who cannot see this terminal. ALWAYS answer them by calling the telegram reply tool with the chat_id from the tag; plain text output is never delivered.' 'Session start. Run your startup protocol now: unanswered-messages first, then open-decisions, then queue next, and keep working through the queue. Verify state with a live check before you report it.'</string>
   </array>
   <key>WorkingDirectory</key><string>REPO_PATH</string>
   <key>EnvironmentVariables</key>

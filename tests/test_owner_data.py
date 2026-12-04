@@ -1,5 +1,6 @@
 import json
 import stat
+import sys
 
 from cimcime.decision_log import DecisionLog
 from cimcime.message_log import Direction, MessageLog
@@ -20,7 +21,8 @@ def test_export_is_private(tmp_path):
     out = tmp_path / "out.json"
     r = export_data(out, db)
     assert r["exported"] == {"messages": 2, "decisions": 1}
-    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # POSIX mode bits do not exist on Windows (chmod is a no-op there)
+        assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert json.loads(out.read_text())["messages"][0]["text"] == "hello"
 
 

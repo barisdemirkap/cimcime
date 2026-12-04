@@ -61,6 +61,7 @@ def test_abstention_probes_are_absent_from_the_corpus(source):
             assert "watering" not in c["query"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits do not exist on Windows (chmod is a no-op there)")
 def test_review_files_are_private_and_outside_the_repo(source, tmp_path):
     out = tmp_path / "state" / "eval-candidates"
     paths = draft.write_review(draft.draft_candidates(source), out)
@@ -76,7 +77,7 @@ def test_refuses_to_write_inside_a_git_work_tree(source):
 
 
 def test_default_output_directory_is_under_the_state_dir():
-    assert str(draft.DEFAULT_OUT_DIR).endswith(".local/state/cimcime/eval-candidates")
+    assert draft.DEFAULT_OUT_DIR.parts[-4:] == (".local", "state", "cimcime", "eval-candidates")
 
 
 def test_script_runs_and_refuses_repo_paths(source, tmp_path):

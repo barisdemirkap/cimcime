@@ -1,0 +1,3 @@
+# The memory-eval fixture is pinned by sha256 in the eval config: it must be byte-identical on every OS,
+# so no end-of-line conversion on checkout (Windows git would otherwise rewrite LF to CRLF).
+tests/fixtures/** -text

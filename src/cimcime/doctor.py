@@ -114,12 +114,12 @@ def launchd_args_check(agents_dir: Path | None = None, validate=None) -> Check:
     A job calling `cimcime continuity --drill` before the CLI knew `--drill` failed silently for two days.
     Only plists whose program is the `cimcime` entry point are checked, by running the real argparse
     parser on the arguments (cli.validate_args) without executing the command. Required: a job that
-    cannot start is a broken job.
+    cannot start is a broken job. Commands without an extracted parser are listed as not checked.
     """
     if validate is None:
         from cimcime.cli import validate_args as validate
     agents = agents_dir if agents_dir is not None else Path.home() / "Library" / "LaunchAgents"
-    checked, bad = 0, []
+    checked, bad, unchecked = 0, [], []
     for plist in sorted(agents.glob("com.cimcime.*.plist")):
         data = _read_plist(plist)
         if data is None:
@@ -128,13 +128,22 @@ def launchd_args_check(agents_dir: Path | None = None, validate=None) -> Check:
         argv = [str(a) for a in data.get("ProgramArguments", [])]
         if not argv or Path(argv[0]).name != "cimcime":
             continue
-        checked += 1
-        error = validate(argv[1:])
-        if error:
-            bad.append(f"{plist.name}: `cimcime {' '.join(argv[1:])}` rejected: {error}")
+        try:
+            status, reason = validate(argv[1:])
+        except Exception as exc:  # noqa: BLE001 - a validator bug is not a broken job and must not crash doctor
+            status, reason = "not validated", f"validator error {type(exc).__name__}"
+        if status == "rejected":
+            bad.append(f"{plist.name}: `cimcime {' '.join(argv[1:])}` rejected: {reason}")
+        elif status == "accepted":
+            checked += 1
+        else:
+            unchecked.append(f"{plist.name} (`cimcime {' '.join(argv[1:])}`: {reason})")
     if bad:
         return Check("launchd job arguments", False, "; ".join(bad) + ". The job fails on every run: reinstall or fix the plist")
-    return Check("launchd job arguments", True, f"{checked} cimcime job(s) pass arguments the CLI accepts" if checked else "no cimcime launchd jobs to check")
+    detail = f"{checked} cimcime job(s) pass arguments the CLI accepts" if checked or unchecked else "no cimcime launchd jobs to check"
+    if unchecked:
+        detail += "; not checked: " + ", ".join(unchecked)
+    return Check("launchd job arguments", True, detail)
 
 
 def _private_perms_check(path: Path) -> Check | None:

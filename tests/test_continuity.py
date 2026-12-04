@@ -569,23 +569,91 @@ def _plist(dir_, name, args):
 
 
 def test_validate_args_uses_the_real_parsers_without_running_anything(tmp_path, monkeypatch):
+    from cimcime import cli
     from cimcime.cli import validate_args
 
+    def boom(*a, **k):
+        raise AssertionError("validation dispatched a real command")
+
+    monkeypatch.setattr(cli, "_local_command", boom)
     monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
-    assert validate_args(["continuity", "--drill", "--alarm-on-fail"]) is None
-    assert validate_args(["continuity"]) is None
-    assert "unrecognized arguments: --nope" in validate_args(["continuity", "--nope"])
-    assert validate_args(["queue", "next"]) is None
-    assert validate_args(["queue", "frobnicate"]) is not None
-    assert validate_args(["nonsense"]) is not None
+    assert validate_args(["continuity", "--drill", "--alarm-on-fail"]) == ("accepted", "")
+    assert validate_args(["continuity"]) == ("accepted", "")
+    assert validate_args(["continuity", "--help"]) == ("accepted", "")
+    status, msg = validate_args(["continuity", "--nope"])
+    assert status == "rejected" and "unrecognized arguments: --nope" in msg
+    assert validate_args(["queue", "next"]) == ("accepted", "")
+    assert validate_args(["queue", "frobnicate"])[0] == "rejected"
+    assert validate_args(["queue", "done", "x"])[0] == "rejected"
+    assert validate_args(["nonsense"])[0] == "rejected"
+    assert validate_args([])[0] == "rejected"
     assert list(tmp_path.iterdir()) == []  # nothing ran: no queue, no log, no state
-    assert argparse_restored()
 
 
-def argparse_restored():
+def test_validate_args_applies_the_post_parse_rule():
+    """The real CLI exits 2 on --alarm-on-fail without --drill (a rule enforced after parsing)."""
+    from cimcime.cli import validate_args
+
+    status, msg = validate_args(["continuity", "--alarm-on-fail"])
+    assert status == "rejected" and "--alarm-on-fail needs --drill" in msg
+    with pytest.raises(SystemExit) as exc:
+        _local_command(["continuity", "--alarm-on-fail"])
+    assert exc.value.code == 2
+
+
+def test_validate_args_never_patches_argparse(monkeypatch):
     import argparse
 
-    return argparse.ArgumentParser.parse_args.__name__ == "parse_args"
+    from cimcime import cli
+
+    original = argparse.ArgumentParser.__dict__["parse_args"]
+    seen = []
+    real = cli._continuity_parser
+
+    def spy():
+        seen.append(argparse.ArgumentParser.__dict__["parse_args"] is original)
+        return real()
+
+    monkeypatch.setitem(cli._ARG_PARSERS, "continuity", spy)
+    cli.validate_args(["continuity", "--drill"])
+    assert seen == [True] and argparse.ArgumentParser.__dict__["parse_args"] is original
+
+
+def test_every_cli_command_is_validated_or_listed_as_not_validated():
+    """A new command must never fall into 'rejected' just because validation does not know it."""
+    from cimcime import cli
+
+    commands = cli._LOCAL_COMMANDS | cli._main_commands()
+    assert {"continuity", "queue", "watchdog", "get-topic", "unanswered-messages"} <= commands
+    for cmd in sorted(commands):
+        status, msg = cli.validate_args([cmd])
+        if cmd in cli._ARG_PARSERS or cmd in cli._main_commands():
+            assert status in ("accepted", "rejected") and "invalid choice" not in msg, cmd
+        else:
+            assert cmd in cli.NOT_VALIDATED_COMMANDS and status == "not validated", cmd
+    assert cli.NOT_VALIDATED_COMMANDS == cli._LOCAL_COMMANDS - set(cli._ARG_PARSERS)
+    # the dispatcher only knows the listed local commands: an unlisted name goes to the main parser
+    assert cli._local_command(["nonsense"]) is None
+
+
+def test_launchd_args_check_reports_unvalidated_jobs_by_name(tmp_path):
+    agents = tmp_path / "agents"
+    _plist(agents, "com.cimcime.continuity", ["/x/.venv/bin/cimcime", "continuity"])
+    _plist(agents, "com.cimcime.watchdog", ["/x/bin/cimcime", "watchdog"])
+    c = doctor.launchd_args_check(agents)
+    assert c.ok and "1 cimcime job" in c.detail
+    assert "not checked" in c.detail and "com.cimcime.watchdog.plist" in c.detail
+
+
+def test_launchd_args_check_survives_a_validator_crash(tmp_path):
+    agents = tmp_path / "agents"
+    _plist(agents, "com.cimcime.continuity", ["/x/.venv/bin/cimcime", "continuity"])
+
+    def crash(argv):
+        raise RuntimeError("boom")
+
+    c = doctor.launchd_args_check(agents, validate=crash)
+    assert c.ok and "not checked" in c.detail and "RuntimeError" in c.detail
 
 
 def test_launchd_args_check_flags_arguments_the_cli_rejects(tmp_path):
@@ -626,22 +694,6 @@ def test_launchd_args_check_reads_what_launchd_reads_but_plistlib_refuses(tmp_pa
         "<array><string>/x/cimcime</string><string>continuity</string><string>--bogus</string></array></dict></plist>")
     c = doctor.launchd_args_check(agents)
     assert not c.ok and "--bogus" in c.detail
-
-
-def test_validate_args_never_dispatches_commands_that_are_not_parse_first(monkeypatch):
-    """`cimcime doctor` validates installed job arguments; a command that acts before parsing must not run."""
-    from cimcime import cli
-
-    def boom(*a, **k):
-        raise AssertionError("validation dispatched a real command")
-
-    for name in ("_owner_data_command", "_memory_command", "_decision_command", "_voice_command", "_eval_memory_command"):
-        monkeypatch.setattr(cli, name, boom)
-    for cmd in sorted(cli._UNVALIDATED_LOCAL_COMMANDS):
-        assert cli.validate_args([cmd, "--anything"]) is None
-    assert cli._PARSE_FIRST_COMMANDS.isdisjoint(cli._UNVALIDATED_LOCAL_COMMANDS)
-    assert cli.validate_args(["nonsense"]) is not None
-
 
 
 # -- stall alarm: review of PR #186 ---------------------------------------------
@@ -805,3 +857,11 @@ def test_drill_plist_template_runs_in_the_repo():
     root = Path(__file__).parent.parent / "scripts"
     assert "<key>WorkingDirectory</key><string>REPO_PATH</string>" in (root / "com.cimcime.telegram-channel.plist").read_text()
     assert "s#REPO_PATH#$REPO#g" in (root / "install_telegram_launchd.sh").read_text()
+
+
+def test_drill_plist_template_arguments_are_accepted_by_the_cli():
+    from cimcime.cli import validate_args
+
+    args = _template("com.cimcime.continuity-drill.plist")["ProgramArguments"]
+    assert args[0] == "CIMCIME_BIN" and "--drill" in args
+    assert validate_args(args[1:]) == ("accepted", "")

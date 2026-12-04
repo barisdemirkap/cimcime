@@ -310,10 +310,8 @@ def _topic_to_dict(record: TopicRecord) -> dict:
     }
 
 
-def _queue_command(argv: list[str]) -> int:
-    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
-    from cimcime.workqueue import WorkQueue, parse_when
-
+def _queue_parser() -> argparse.ArgumentParser:
+    """Pure parser for `cimcime queue` (also used by validate_args)."""
     p = argparse.ArgumentParser(prog="cimcime queue")
     sub = p.add_subparsers(dest="action", required=True)
     a = sub.add_parser("add")
@@ -334,7 +332,14 @@ def _queue_command(argv: list[str]) -> int:
     df.add_argument("--note")
     sub.add_parser("pause")
     sub.add_parser("resume")
-    args = p.parse_args(argv)
+    return p
+
+
+def _queue_command(argv: list[str]) -> int:
+    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
+    from cimcime.workqueue import WorkQueue, parse_when
+
+    args = _queue_parser().parse_args(argv)
     q = WorkQueue()
     try:
         if args.action == "add":
@@ -406,9 +411,29 @@ def _decision_command(argv: list[str]) -> int:
     return 0
 
 
+def _continuity_parser() -> argparse.ArgumentParser:
+    """Pure parser for `cimcime continuity` (also used by validate_args)."""
+    cp = argparse.ArgumentParser(prog="cimcime continuity")
+    cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
+    cp.add_argument("--drill", action="store_true",
+                    help="dry run of the driver's decision that changes nothing; exit 1 if it cannot decide")
+    cp.add_argument("--alarm-on-fail", action="store_true", help="with --drill: tell the owner on Telegram when the drill fails")
+    return cp
+
+
+def _continuity_rule_error(args: argparse.Namespace) -> str | None:
+    """Rules argparse cannot express, shared by the command and validate_args."""
+    if args.alarm_on_fail and not args.drill:
+        return "--alarm-on-fail needs --drill"
+    return None
+
+
 def _local_command(argv: list[str]) -> int | None:
-    """Commands that need no GitHub store (and so no configured repo)."""
-    if argv and argv[0] in _MEMORY_COMMANDS:
+    """Commands that need no GitHub store (and so no configured repo). Only names in _LOCAL_COMMANDS
+    are handled here; anything else goes to the main parser."""
+    if not argv or argv[0] not in _LOCAL_COMMANDS:
+        return None
+    if argv[0] in _MEMORY_COMMANDS:
         return _memory_command(argv)
     if argv and argv[0] == "usage-report":
         from cimcime import usage_report
@@ -424,8 +449,6 @@ def _local_command(argv: list[str]) -> int | None:
         return _owner_data_command(argv)
     if argv and argv[0] in {"open-decisions", "decision"}:
         return _decision_command(argv)
-    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select"}:
-        return None
     if argv[0] == "voice":
         return _voice_command(argv[1:])
     if argv[0] == "usage-check":
@@ -455,14 +478,11 @@ def _local_command(argv: list[str]) -> int | None:
     if argv[0] == "continuity":
         from cimcime import continuity
 
-        cp = argparse.ArgumentParser(prog="cimcime continuity")
-        cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
-        cp.add_argument("--drill", action="store_true",
-                        help="dry run of the driver's decision that changes nothing; exit 1 if it cannot decide")
-        cp.add_argument("--alarm-on-fail", action="store_true", help="with --drill: tell the owner on Telegram when the drill fails")
+        cp = _continuity_parser()
         cargs = cp.parse_args(argv[1:])
-        if cargs.alarm_on_fail and not cargs.drill:
-            cp.error("--alarm-on-fail needs --drill")
+        rule = _continuity_rule_error(cargs)
+        if rule:
+            cp.error(rule)
         if cargs.drill:
             ok, detail = continuity.drill()
             if ok:
@@ -586,6 +606,11 @@ def _eval_memory_command(argv: list[str]) -> int:
 
 
 _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-brief", "memory-embed", "memory-checkpoint", "memory-compact"}
+# Every command _local_command handles. A new local command must be added here or it is never dispatched.
+_LOCAL_COMMANDS = _MEMORY_COMMANDS | {
+    "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
+    "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
+}
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
 _HOOK_TRIGGER = {"Stop": "stop", "PreCompact": "precompact"}
@@ -730,56 +755,57 @@ def _voice_command(argv: list[str]) -> int:
         return 1
 
 
-class _ArgsParsed(Exception):
-    """Raised by validate_args as soon as a parser has accepted the arguments, before anything runs."""
+# validate_args: local commands with an extracted pure parser (and their post-parse rules). Every other
+# local command is "not validated": some act before parsing, and none may run inside `cimcime doctor`.
+_ARG_PARSERS = {"continuity": _continuity_parser, "queue": _queue_parser}
+_ARG_RULES = {"continuity": _continuity_rule_error}
+NOT_VALIDATED_COMMANDS = _LOCAL_COMMANDS - set(_ARG_PARSERS)
 
 
-# Local commands checked to call parse_args before doing anything (tests cover both). Only these are
-# dispatched during validation.
-_PARSE_FIRST_COMMANDS = {"continuity", "queue"}
-# Every other local command is accepted unvalidated and is NEVER dispatched: some have no parser, and one
-# that did work before parsing (delete-data, remote, service) would run for real inside `cimcime doctor`.
-_UNVALIDATED_LOCAL_COMMANDS = _MEMORY_COMMANDS | {
-    "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
-    "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "model-select",
-}
+def _main_commands() -> set[str]:
+    """Subcommand names of the main (GitHub store) parser."""
+    parser = build_parser()
+    return {name for a in parser._actions if isinstance(a, argparse._SubParsersAction) for name in a.choices}
 
 
-def validate_args(argv: list[str]) -> str | None:
-    """None if the real argparse parser accepts `argv`, else its error message. Never runs the command:
-    only parse-first commands are dispatched, and the first parse_args call that succeeds aborts them.
-    Other local commands are accepted without a check rather than risk executing them."""
-    import contextlib
-    import io
+def _quiet(parser: argparse.ArgumentParser, errors: list[str]) -> argparse.ArgumentParser:
+    """Make this parser and its subparsers record errors and print nothing (instance attributes only,
+    so nothing global changes); argparse still raises SystemExit, which validate_args catches."""
+    def error(message):
+        errors.append(message)
+        raise SystemExit(2)
 
+    parser.error = error  # type: ignore[method-assign]
+    parser._print_message = lambda message, file=None: None  # type: ignore[method-assign]
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                _quiet(sub, errors)
+    return parser
+
+
+def validate_args(argv: list[str]) -> tuple[str, str]:
+    """Would the CLI accept `argv`? Returns ("accepted", ""), ("rejected", reason) or
+    ("not validated", reason). Only builds parsers and parses: never dispatches or runs a command."""
     if not argv:
-        return "no command"
-    if argv[0] in _UNVALIDATED_LOCAL_COMMANDS:
-        return None
-    original = argparse.ArgumentParser.parse_args
-
-    def parse_then_stop(self, args=None, namespace=None):
-        original(self, args, namespace)
-        raise _ArgsParsed
-
-    err = io.StringIO()
-    argparse.ArgumentParser.parse_args = parse_then_stop  # type: ignore[method-assign]
+        return "rejected", "no command"
+    cmd = argv[0]
+    if cmd in _ARG_PARSERS:
+        build, args = _ARG_PARSERS[cmd], argv[1:]
+    elif cmd in _LOCAL_COMMANDS:
+        return "not validated", "no extracted parser for this command"
+    else:
+        build, args = build_parser, argv
+    errors: list[str] = []
     try:
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            if argv[0] in _PARSE_FIRST_COMMANDS:
-                _local_command(argv)
-            else:
-                build_parser().parse_args(argv)
-    except _ArgsParsed:
-        return None
+        ns = _quiet(build(), errors).parse_args(args)
     except SystemExit as exc:
         if exc.code in (0, None):  # --help
-            return None
-        lines = [ln for ln in err.getvalue().splitlines() if "error:" in ln]
-        return (lines[-1] if lines else err.getvalue().strip() or "rejected").split("error:", 1)[-1].strip()
-    finally:
-        argparse.ArgumentParser.parse_args = original  # type: ignore[method-assign]
-    return None
+            return "accepted", ""
+        return "rejected", errors[-1] if errors else "rejected"
+    rule = _ARG_RULES.get(cmd)
+    problem = rule(ns) if rule else None
+    return ("rejected", problem) if problem else ("accepted", "")
 
 
 def main() -> None:

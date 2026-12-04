@@ -103,7 +103,7 @@ def test_main_transcript_prefers_the_cimcime_agent_session(tmp_path):
     os.utime(sub, (NOW + 5, NOW + 5))
     assert rotation.main_transcript(tmp_path) == main
     main.unlink()
-    assert rotation.main_transcript(tmp_path) == other  # fallback: newest top-level
+    assert rotation.main_transcript(tmp_path) is None  # no marked transcript: no fallback to another session
     assert rotation.main_transcript(tmp_path / "nothing") is None
 
 
@@ -424,7 +424,7 @@ def test_continuity_default_rotation_check_is_off_and_hermetic(tmp_path):
     line = continuity.run_once(tmp_path, NOW, unanswered=lambda: None, activity_files=lambda: [],
                                usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=lambda: True,
                                refresh=lambda: "")
-    assert "rotation=wait reason=no-context-data ctx=unknown" in line
+    assert "rotation=never reason=no-cimcime-transcript ctx=unknown" in line
 
 
 def test_rotation_restart_counts_as_a_nudge_for_grace(tmp_path):
@@ -630,3 +630,34 @@ def test_watchdog_oldest_unanswered_keeps_its_contract(tmp_path):
         watchdog.oldest_unanswered_checked(bad)
     with pytest.raises(watchdog.MessageLogUnreadable):
         watchdog.oldest_unanswered_checked(tmp_path / "missing.db")
+
+
+def test_main_transcript_is_the_most_recently_written_marked_one(tmp_path):
+    old = write_transcript(tmp_path / "old.jsonl", [])
+    new = write_transcript(tmp_path / "new.jsonl", [])
+    os.utime(old, (NOW - 86400, NOW - 86400))
+    os.utime(new, (NOW - 60, NOW - 60))
+    assert rotation.main_transcript(tmp_path) == new
+    os.utime(old, (NOW, NOW))
+    assert rotation.main_transcript(tmp_path) == old
+
+
+def test_main_transcript_finds_a_marker_after_the_first_64_kb(tmp_path):
+    late = tmp_path / "late.jsonl"
+    late.write_text(json.dumps({"type": "summary", "summary": "x" * 200_000}) + "\n"
+                    + json.dumps({"type": "agent-setting", "agentSetting": "cimcime"}) + "\n", encoding="utf-8")
+    older = write_transcript(tmp_path / "older.jsonl", [])
+    os.utime(older, (NOW - 3600, NOW - 3600))
+    os.utime(late, (NOW, NOW))
+    assert rotation.main_transcript(tmp_path) == late
+    # a marker split across read chunks, with JSON spacing
+    for pad in range(rotation._CHUNK_BYTES - 40, rotation._CHUNK_BYTES + 5, 7):
+        p = tmp_path / f"split{pad}.jsonl"
+        p.write_bytes(b"y" * pad + b'{"agentSetting": "cimcime"}\n')
+        assert rotation._has_marker(p), pad
+
+
+def test_tick_without_a_marked_transcript_never_rotates(world):
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go(transcript=lambda: None)
+    assert frag == "never reason=no-cimcime-transcript ctx=unknown" and not restarted

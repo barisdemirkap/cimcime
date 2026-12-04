@@ -31,8 +31,9 @@ from cimcime.config import data_dir
 ENABLE_ENV = "CIMCIME_ROTATION"
 TRANSCRIPT_DIR_ENV = "CIMCIME_TRANSCRIPT_DIR"  # override of ~/.claude/projects/<slug of cwd>
 LOG_FILE = "rotation.log"
-AGENT_MARKER = b'"agentSetting":"cimcime"'
-_HEAD_BYTES = 64 * 1024
+AGENT_MARKER = re.compile(rb'"agentSetting"\s*:\s*"cimcime"')
+_CHUNK_BYTES = 1024 * 1024
+_MARKER_OVERLAP = 256  # longer than any spacing of the marker, so a marker split across chunks is found
 
 
 @dataclass(frozen=True)
@@ -191,25 +192,35 @@ def session_activity_files(transcript: Path | None) -> list[Path] | None:
     return files
 
 
+def _has_marker(path: Path) -> bool:
+    """Does the transcript anywhere carry the `--agent cimcime` agent-setting record? Read in chunks
+    with an overlap, so a marker anywhere in the file (not only in its head) is found."""
+    try:
+        with path.open("rb") as fh:
+            tail = b""
+            while True:
+                chunk = fh.read(_CHUNK_BYTES)
+                if not chunk:
+                    return False
+                window = tail + chunk
+                if AGENT_MARKER.search(window):
+                    return True
+                tail = window[-_MARKER_OVERLAP:]
+    except OSError:
+        return False
+
+
 def main_transcript(root: Path | None = None) -> Path | None:
-    """Newest top-level transcript of a `--agent cimcime` session (its `agent-setting` record), so a
-    subagent transcript or another session in the same directory (a `claude -p` usage refresh, a
-    developer's CLI session) is not mistaken for the channel session. Falls back to the newest
-    top-level transcript when none carries the marker."""
+    """The most recently written top-level transcript of a `--agent cimcime` session (its
+    `agent-setting` record), so a subagent transcript or another session in the same directory (a
+    `claude -p` usage refresh, a developer's CLI session) is not mistaken for the channel session.
+    None when no transcript carries the marker: then rotation never runs (no fallback)."""
     root = root or transcript_root()
     try:
         files = sorted(root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
         return None
-    for f in files:
-        try:
-            with f.open("rb") as fh:
-                head = fh.read(_HEAD_BYTES)
-        except OSError:
-            continue
-        if AGENT_MARKER in head.replace(b" ", b""):
-            return f
-    return files[0] if files else None
+    return next((f for f in files if _has_marker(f)), None)
 
 
 def context_tokens(path: Path) -> int | None:
@@ -316,8 +327,10 @@ def tick(
     now = time.time() if now is None else now
     message_db = message_db or message_log.default_path()
     path = (transcript or main_transcript)()
-    ctx = context_tokens(path) if path else None
-    sid = session_id_of(path) if path else None
+    if path is None:  # no marked transcript: whose context and idleness would be judged is unknown
+        return "never reason=no-cimcime-transcript ctx=unknown", False
+    ctx = context_tokens(path)
+    sid = session_id_of(path)
 
     def fragment(v: Verdict) -> str:
         label = v.action
@@ -329,7 +342,7 @@ def tick(
     if ctx is None or ctx < s.threshold_tokens:
         return fragment(decide(Inputs(ctx), s)), False
 
-    work = monitor.session_work(path) if path else {"in_flight": [], "background": [], "turn_open": False}
+    work = monitor.session_work(path)
     files = activity_files() if activity_files is not None else session_activity_files(path)
     newest = continuity.newest_activity(files) if files is not None else None
     past = rotations(directory)

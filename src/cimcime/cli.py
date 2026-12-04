@@ -439,6 +439,8 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv and argv[0] == "handoff":
+        return _handoff_command(argv[1:])
     if argv and argv[0] == "remote":
         from cimcime import remote
 
@@ -551,6 +553,32 @@ def _local_command(argv: list[str]) -> int | None:
     return 0
 
 
+def _handoff_command(argv: list[str]) -> int:
+    """handoff [--latest] [--max-tokens N] [--json] (ADR-0022). Without --latest: build the brief from the
+    queue, decision log, message log and current session transcript, store it in memory.db (idempotent)
+    and print it. With --latest: print the newest stored brief and its age. No model call, no network."""
+    from cimcime import handoff, memory, rotation
+    from cimcime.workqueue import state_dir
+
+    s = rotation.Settings.load()
+    p = argparse.ArgumentParser(prog="cimcime handoff")
+    p.add_argument("--latest", action="store_true", help="print the newest stored brief instead of writing one")
+    p.add_argument("--max-tokens", type=int, default=s.brief_max_tokens, help="hard size cap of the brief")
+    p.add_argument("--json", action="store_true", dest="as_json")
+    args = p.parse_args(argv)
+    if args.latest:
+        text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
+        print(json.dumps({"brief": text}, ensure_ascii=False) if args.as_json else text)
+        return 0
+    path = rotation.main_transcript()
+    st = handoff.gather(state_dir(), default_path(), path, session_id=rotation.session_id_of(path) if path else None,
+                        context_tokens=rotation.context_tokens(path) if path else None,
+                        outbound_count=s.outbound_count, promise_window_h=s.promise_window_h)
+    out = handoff.write(memory.default_path(), st, args.max_tokens)
+    print(json.dumps(out, ensure_ascii=False) if args.as_json else out["brief"])
+    return 0
+
+
 def _owner_data_command(argv: list[str]) -> int:
     from pathlib import Path
 
@@ -610,6 +638,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
+    "handoff",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

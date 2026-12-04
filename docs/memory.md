@@ -188,3 +188,12 @@ To enable, add to the `hooks` block in `~/.claude/settings.json` (not edited by 
 `memory.db` runs in WAL mode with a 30 s busy timeout and `snapshot()` holds the write lock for its whole
 read-then-write sequence, so Stop and PreCompact firing together are safe (ADR-0017). Retrieval changes are
 judged by `cimcime eval-memory` against pre-registered gates: see `docs/memory-eval.md`.
+
+## Handoff brief for session rotation (ADR-0022)
+
+`cimcime handoff` writes a second kind of brief, for a session that is ended on purpose: built from
+the work queue, decision log, message log and current transcript (no model call), capped at 3k tokens
+in a fixed priority order, and stored in `summaries` with `source=cimcime:handoff` (idempotent, not
+indexed, never the SessionStart "latest handoff"). `cimcime handoff --latest` prints the newest one
+with its age; the startup protocol runs it right after `unanswered-messages`. Rotation itself
+(`cimcime.rotation`) is off by default; see the ADR.

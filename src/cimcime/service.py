@@ -37,7 +37,7 @@ CHANNEL_PROMPT = (
 # session sat idle until the owner wrote (2026-12-04: 25 nudges, zero self-started sessions).
 # No single quotes: scripts/com.cimcime.telegram-channel.plist single-quotes the same text.
 STARTUP_PROMPT = (
-    "Session start. Run your startup protocol now: unanswered-messages first, then open-decisions, "
+    "Session start. Run your startup protocol now: unanswered-messages first, then handoff --latest, then open-decisions, "
     "then queue next, and keep working through the queue. Verify state with a live check before "
     "you report it."
 )

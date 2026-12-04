@@ -103,6 +103,7 @@ CREATE INDEX IF NOT EXISTS archives_session ON archives(session_id, id);
 COMPACT_SOURCE = "claude-code:PostCompact"
 COMPACT_CONFIDENCE = "model-written-unverified"
 COMPACT_MAX_CHARS = 8_000
+HANDOFF_SOURCE = "cimcime:handoff"
 _SUMMARY_BLOCK = re.compile(r"<summary>(.*?)</summary>", re.S)
 _ANALYSIS_BLOCK = re.compile(r"<analysis>.*?</analysis>", re.S)
 
@@ -716,6 +717,60 @@ class Memory:
         if scan.files:
             lines.append("Files edited: " + ", ".join(scan.files[-20:]))
         return "\n".join(lines)
+
+    # --- handoff briefs (rotation, ADR-0022) ------------------------------------------------
+
+    def store_handoff(self, session_id: str | None, body: str, key: str, scope: str = DEFAULT_SCOPE) -> dict:
+        """Store a deterministic handoff brief (`cimcime handoff`) as a summary row with
+        source=HANDOFF_SOURCE. `key` is the text whose hash makes the call idempotent (the brief
+        without its timestamp line): when the newest stored brief of this scope has the same hash, no
+        row is added; that row is restamped (time, session id, body with its stamp line) and returned. Never indexed for search (its lines are copies
+        of messages, decisions and queue items that are indexed or live elsewhere) and never used as
+        the "Latest handoff" of `brief()`."""
+        if not body.strip():
+            raise ValueError("empty handoff brief")
+        scope = normalize(scope)
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            latest = self._conn.execute(
+                "SELECT id, content_hash FROM summaries WHERE source = ? AND scope = ? ORDER BY id DESC LIMIT 1",
+                (HANDOFF_SOURCE, scope)).fetchone()
+            if latest and latest[1] == digest:
+                # Same content: keep the row, but restamp it with this write's time, session and stamp line,
+                # so the brief never shows an older session as its author.
+                self._conn.execute(
+                    "UPDATE summaries SET session_id = ?, created_at = ?, body = ?, token_estimate = ? WHERE id = ?",
+                    (session_id, self._now().astimezone(timezone.utc).isoformat(), body, estimate_tokens(body), latest[0]))
+                self._conn.commit()
+                return {"stored": False, "duplicate": True, "summary_id": latest[0]}
+            self._ensure_scope(scope)
+            summary_id = self._conn.execute(
+                "INSERT INTO summaries(scope, session_id, kind, created_at, token_estimate, model, body, source,"
+                " confidence, content_hash) VALUES (?, ?, 'manual', ?, ?, 'deterministic', ?, ?, 'deterministic', ?)",
+                (scope, session_id, self._now().astimezone(timezone.utc).isoformat(), estimate_tokens(body), body,
+                 HANDOFF_SOURCE, digest),
+            ).lastrowid
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+        return {"stored": True, "duplicate": False, "summary_id": summary_id}
+
+    def handoff(self, summary_id: int | None = None, scope: str = DEFAULT_SCOPE) -> dict | None:
+        """One stored handoff brief (the newest of the scope when `summary_id` is None), or None."""
+        sql = "SELECT id, session_id, created_at, token_estimate, body FROM summaries WHERE source = ?"
+        params: tuple = (HANDOFF_SOURCE,)
+        if summary_id is None:
+            sql += " AND scope = ? ORDER BY id DESC LIMIT 1"
+            params += (normalize(scope),)
+        else:
+            sql += " AND id = ?"
+            params += (summary_id,)
+        row = self._conn.execute(sql, params).fetchone()
+        if row is None:
+            return None
+        return dict(zip(("summary_id", "session_id", "created_at", "tokens", "body"), row))
 
     def archive(self, archive_id: int) -> bytes:
         """The verbatim transcript bytes a snapshot archived."""

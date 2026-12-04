@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime import service, usage_guard, watchdog
+from cimcime import rotation, service, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
 from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
@@ -72,6 +72,7 @@ def run_once(
     now: float | None = None,
     *,
     dry_run: bool = False,
+    rotation_check: Callable[[bool], tuple[str, bool]] | None = None,
     unanswered: Callable[[], object] | None = None,
     activity_files: Callable[[], list[Path]] | None = None,
     usage: Callable[[], dict] | None = None,
@@ -82,6 +83,8 @@ def run_once(
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
+    # Rotation reads its own defaults (terminal log as the watchdog finds it): pass only what was injected.
+    injected = {"unanswered": unanswered, "activity_files": activity_files}
     queue = WorkQueue(d)
     state_file = d / "continuity.state.json"
     state = _load(state_file)
@@ -98,10 +101,14 @@ def run_once(
     except Exception as e:  # noqa: BLE001
         refreshed = f"refresh-error {type(e).__name__}"
 
+    # Rotation restarts (ADR-0022) are kept apart from the driver's nudges: they start the same grace and
+    # cooldown, but never count toward DAILY_MAX (a rotation must not cause daily-cap skips).
+    rotation_restarts = [t for t in state.get("rotation_restarts", []) if now - t < 86400]
     trace: dict[str, object] = {}
     queue_unreadable = False
     try:
-        decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace)
+        decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace,
+                                   other_restarts=rotation_restarts)
     except QueueCorrupt:
         # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
         decision, reason, queue_unreadable = "error", "queue-unreadable", True
@@ -112,7 +119,17 @@ def run_once(
             decision, reason = "skip", "restart-failed"
     elif decision == "nudge":
         reason = "dry-run"
+    if decision != "nudge":  # a nudge already restarted the session this pass
+        restarted = _rotation(trace, rotation_check or (lambda dry: rotation.tick(
+            d, now, dry_run=dry, unanswered=injected["unanswered"], activity_files=injected["activity_files"], usage=usage,
+            running=running, restart=restart)), dry_run)
+        if restarted:
+            rotation_restarts.append(now)
+            # PR #186 (stall alarm): its alarm fires only on decision=skip and runs after this block, so a pass
+            # whose rotation just restarted the session can never page the owner. Keep it that way on merge.
+            decision, reason = "rotate", f"session-rotated(driver:{reason.split()[0]})"
     state["nudges"] = nudges
+    state["rotation_restarts"] = rotation_restarts
     stall = ""
     if not dry_run:
         stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm, queue_unreadable)
@@ -238,12 +255,13 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
                 (Path(tmp) / "queue.json").write_text(queue_file.read_text(encoding="utf-8"), encoding="utf-8")
             state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
             nudges = [t for t in state.get("nudges", []) if now - t < 86400]
+            rotation_restarts = [t for t in state.get("rotation_restarts", []) if now - t < 86400]
             decision, reason = _decide(
                 WorkQueue(Path(tmp)), now, nudges,
                 unanswered or (lambda: watchdog.oldest_unanswered(default_path())),
                 activity_files or _default_activity_files,
                 usage or (lambda: usage_guard.check(d, now)),
-                running or service.is_running)
+                running or service.is_running, other_restarts=rotation_restarts)
         # Blind driver: no terminal log and no transcript visible (the 12-04 template had no WorkingDirectory,
         # so from / it found nothing and still said ok). Checked even when nothing is due.
         if reason != "no-activity-data" and newest_activity((activity_files or _default_activity_files)()) is None:
@@ -255,12 +273,24 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
     return True, f"decision={decision} reason={reason.split()[0]}"
 
 
+def _rotation(trace: dict, check: Callable[[bool], tuple[str, bool]], dry_run: bool) -> bool:
+    """Session rotation (ADR-0022): off by default, so this normally only records what it would do
+    (`rotation=would-rotate reason=...`). Never breaks the pass."""
+    try:
+        fragment, restarted = check(dry_run)
+    except Exception as e:  # noqa: BLE001
+        fragment, restarted = f"error reason={type(e).__name__}", False
+    trace["rotation"] = fragment
+    return restarted
+
+
 def _fmt_trace(trace: dict) -> str:
     """Every predicate evaluated this pass, so one line shows paused/due/usage/idle together."""
     return " ".join(f"{k}={v}" for k, v in trace.items() if not k.startswith("_"))
 
 
-def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None) -> tuple[str, str]:
+def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None,
+            other_restarts=()) -> tuple[str, str]:
     trace = {} if trace is None else trace
     trace["paused"] = queue.paused()
     if trace["paused"]:
@@ -298,12 +328,12 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     trace["_idle_min"] = idle_min  # exact value for the stall alarm; not logged
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
-    last = max(nudges, default=None)
+    last = max([*nudges, *other_restarts], default=None)  # any restart starts grace and cooldown
     if last is not None:
         if now - last < STARTUP_GRACE_S and newest <= last:
             return "skip", "awaiting-session-start"
         if now - last < COOLDOWN_S:
             return "skip", "cooldown-20m"
-    if len(nudges) >= DAILY_MAX:
+    if len(nudges) >= DAILY_MAX:  # driver nudges only
         return "skip", "daily-cap"
     return "nudge", f"due-work idle_min={idle_min:.0f}"

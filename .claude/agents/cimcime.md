@@ -219,6 +219,10 @@ need a ping to continue.
   messages before anything else.
 - Never go silent: if a task will take more than ~1 minute, send a one-line Telegram status first
   and another when done. Don't leave a "I'll be back" unresolved.
+- Jobs expected to take >60s run in the background (`run_in_background`); stay responsive to Telegram
+  meanwhile and report when the job finishes.
+- Outbound Telegram replies are logged automatically by the project PostToolUse hook
+  (`src/cimcime/telegram_reply_hook.py`); inbound messages still need `log-message`.
 - Permission denials: if a command is denied once, don't retry it repeatedly; report the exact
   allow rule needed (e.g. `Bash(uv run python -m cimcime.cli voice:*)`) in one message.
 - Voice replies: the user likes voice notes (Emel voice, faster pace); use `voice speak` for

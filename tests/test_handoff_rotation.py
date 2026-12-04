@@ -729,3 +729,28 @@ def test_context_tokens_skip_synthetic_and_zero_usage_records(tmp_path, after):
     assert rotation.context_tokens(t) == 500_010
     lines = rotation.status_lines(tmp_path / "state", NOW, S, transcript=t)
     assert len(lines) == 2 and lines[1].startswith("WARNING: context 500,010 tokens")
+
+
+def test_a_failed_restart_does_not_block_rotation_for_good(world):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go(restart=lambda: False)
+    assert frag.startswith("restart-failed") and not restarted
+    assert rotation.rotations(world["state"]) == []
+    # after the cooldown the same session may rotate again (it would answer already-rotated before)
+    frag, restarted = rotation.tick(world["state"], NOW + 31 * 60, settings=t.settings, transcript=lambda: t.transcript,
+                                    activity_files=lambda: t.activity, unanswered=lambda: None, owner_msg_age=lambda: 60.0,
+                                    usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=lambda: True,
+                                    message_db=world["db"], memory_path=world["mem"])
+    assert frag.startswith("rotated") and restarted
+
+
+def test_failed_restart_still_counts_for_the_cooldown(world):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    t.go(restart=lambda: False)
+    frag, _ = rotation.tick(world["state"], NOW + 60, settings=t.settings, transcript=lambda: t.transcript,
+                            activity_files=lambda: t.activity, unanswered=lambda: None, owner_msg_age=lambda: 60.0,
+                            usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=t.restart,
+                            message_db=world["db"], memory_path=world["mem"])
+    assert frag.startswith("wait reason=cooldown:1m")

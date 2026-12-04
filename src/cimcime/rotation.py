@@ -275,8 +275,10 @@ def append_log(directory: Path, line: str) -> None:
         f.write(line + "\n")
 
 
-def rotations(directory: Path) -> list[dict]:
-    """Rotations that reached the restart step, oldest first: {at, session, line}."""
+def rotations(directory: Path, include_failed: bool = False) -> list[dict]:
+    """Rotations that reached the restart step, oldest first: {at, session, line, failed}. A `rotated`
+    line is written before the restart; one followed by `restart-failed` for the same session did not
+    restart anything and is left out unless `include_failed` (the cooldown counts the attempt)."""
     try:
         lines = (directory / LOG_FILE).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -284,14 +286,21 @@ def rotations(directory: Path) -> list[dict]:
     out = []
     for line in lines:
         parts = line.split()
-        if len(parts) >= 3 and parts[1] == "rotated":
-            kv = dict(p.split("=", 1) for p in parts[2:] if "=" in p)
-            try:
-                at = datetime.fromisoformat(parts[0].replace("Z", "+00:00")).timestamp()
-            except ValueError:
-                continue
-            out.append({"at": at, "session": kv.get("session"), "line": line})
-    return out
+        if len(parts) < 3 or parts[1] not in ("rotated", "restart-failed"):
+            continue
+        kv = dict(p.split("=", 1) for p in parts[2:] if "=" in p)
+        if parts[1] == "restart-failed":
+            for r in reversed(out):
+                if r["session"] == kv.get("session") and not r["failed"]:
+                    r["failed"] = True
+                    break
+            continue
+        try:
+            at = datetime.fromisoformat(parts[0].replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        out.append({"at": at, "session": kv.get("session"), "line": line, "failed": False})
+    return out if include_failed else [r for r in out if not r["failed"]]
 
 
 # --- one driver pass ---------------------------------------------------------------------------
@@ -352,6 +361,7 @@ def tick(
     files = activity_files() if activity_files is not None else session_activity_files(path)
     newest = continuity.newest_activity(files) if files is not None else None
     past = rotations(directory)
+    attempts = rotations(directory, include_failed=True)
     queue = WorkQueue(directory)
     try:
         owner_unanswered = bool((unanswered or (lambda: watchdog.oldest_unanswered_checked(message_db)))())
@@ -373,7 +383,7 @@ def tick(
         service_running=bool((running or service.is_running)()),
         queue_paused=queue.paused(),
         rotated_this_session=any(r["session"] == sid for r in past),
-        last_rotation_age_min=(now - past[-1]["at"]) / 60 if past else None,
+        last_rotation_age_min=(now - attempts[-1]["at"]) / 60 if attempts else None,
     )
     v = decide(inputs, s)
     if v.action != "rotate" or dry_run or not s.enabled:

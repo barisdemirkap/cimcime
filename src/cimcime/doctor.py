@@ -50,6 +50,7 @@ def run_checks() -> list[Check]:
     checks.append(continuity_check())
     checks += data_protection_checks()
     checks += backup_checks()
+    checks.append(handoff_startup_check())
     if sys.platform.startswith("linux"):
         checks += linux_vm_checks()
     return checks
@@ -89,6 +90,27 @@ def continuity_check(due: int | None = None, installed: bool | None = None) -> C
     if due and not installed:
         return Check("continuity driver", False, f"{due} due queue item(s) but the driver is not installed: run `cimcime service install`", required=False)
     return Check("continuity driver", True, "installed" if installed else "not installed (queue empty)", required=False)
+
+
+AGENT_FILE = Path(__file__).resolve().parents[2] / ".claude" / "agents" / "cimcime.md"
+HANDOFF_STEP = "handoff --latest"
+
+
+def handoff_startup_check(agent_text: str | None = None, prompt: str | None = None) -> Check:
+    """ADR-0022: the startup prompt and the agent's startup protocol must agree on reading the handoff
+    brief (both name `handoff --latest`, or neither). A rotated session that skips it starts blind."""
+    if prompt is None:
+        from cimcime.service import STARTUP_PROMPT as prompt
+    if agent_text is None:
+        try:
+            agent_text = AGENT_FILE.read_text(encoding="utf-8")
+        except OSError:
+            return Check("handoff at startup", True, f"agent file not found at {AGENT_FILE}; not checked", required=False)
+    in_prompt, in_agent = HANDOFF_STEP in prompt, HANDOFF_STEP in agent_text
+    if in_prompt != in_agent:
+        where = "STARTUP_PROMPT" if in_prompt else ".claude/agents/cimcime.md"
+        return Check("handoff at startup", False, f"only {where} says to run `{HANDOFF_STEP}`; make both agree")
+    return Check("handoff at startup", True, "prompt and agent file both read the brief" if in_prompt else "neither reads the brief")
 
 
 def _private_perms_check(path: Path) -> Check | None:

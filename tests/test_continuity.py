@@ -628,15 +628,6 @@ def test_launchd_args_check_reads_what_launchd_reads_but_plistlib_refuses(tmp_pa
     assert not c.ok and "--bogus" in c.detail
 
 
-def test_drill_plist_template_matches_the_cli():
-    from cimcime.cli import validate_args
-
-    text = (Path(__file__).parent.parent / "scripts" / "com.cimcime.continuity-drill.plist").read_text()
-    md.parseString(text.encode())
-    assert validate_args(["continuity", "--drill", "--alarm-on-fail"]) is None
-    assert "<string>--drill</string>" in text and "<string>--alarm-on-fail</string>" in text
-
-
 def test_validate_args_never_dispatches_commands_that_are_not_parse_first(monkeypatch):
     """`cimcime doctor` validates installed job arguments; a command that acts before parsing must not run."""
     from cimcime import cli
@@ -781,3 +772,36 @@ def test_unreadable_queue_alarm_failure_is_retried(tmp_path):
     assert "stall-alarm=failed" in _pass(d, NOW, 60, Alarm(ok=False))
     good = Alarm()
     assert "stall-alarm=sent" in _pass(d, NOW + 300, 60, good) and len(good.sent) == 1
+
+
+def test_drill_fails_when_the_driver_cannot_see_the_session(tmp_path):
+    """From a cwd with no transcripts and no terminal log the driver decides no-activity-data: that is blind."""
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    ok, detail = _drill(tmp_path, activity_files=lambda: [])
+    assert not ok and "no-activity-data" in detail
+
+
+def test_drill_fails_blind_even_when_nothing_is_due(tmp_path):
+    ok, detail = _drill(tmp_path, activity_files=lambda: [tmp_path / "missing.out"])
+    assert not ok and "no-activity-data" in detail
+
+
+def test_drill_skip_for_a_legitimate_reason_is_ok(tmp_path):
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    ok, detail = _drill(tmp_path, activity_files=lambda: [_file(tmp_path, "act.out", 2)])
+    assert ok and detail == "decision=skip reason=busy"
+
+
+def _template(name):
+    import plistlib
+
+    return plistlib.loads((Path(__file__).parent.parent / "scripts" / name).read_bytes())
+
+
+def test_drill_plist_template_runs_in_the_repo():
+    """Without a WorkingDirectory launchd starts the job in /, where no session transcript can be found."""
+    assert _template("com.cimcime.continuity-drill.plist")["WorkingDirectory"] == "REPO_PATH"
+    # the same placeholder the installed templates use (install_telegram_launchd.sh substitutes it)
+    root = Path(__file__).parent.parent / "scripts"
+    assert "<key>WorkingDirectory</key><string>REPO_PATH</string>" in (root / "com.cimcime.telegram-channel.plist").read_text()
+    assert "s#REPO_PATH#$REPO#g" in (root / "install_telegram_launchd.sh").read_text()

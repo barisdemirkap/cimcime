@@ -226,7 +226,8 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
           usage=None, running=None) -> tuple[bool, str]:
     """Dry run of the driver's decision on the real queue and state. Changes nothing: no nudge, no state or
     log file, no queue write (the decision runs on a temp copy of the queue, so a 'defer' verdict cannot
-    reschedule real items). Fails when the driver could not decide."""
+    reschedule real items). Fails when the driver could not decide or cannot see the session at all
+    (no-activity-data); a skip for any other reason is ok."""
     d = directory or state_dir()
     now = time.time() if now is None else now
     try:
@@ -243,8 +244,14 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
                 activity_files or _default_activity_files,
                 usage or (lambda: usage_guard.check(d, now)),
                 running or service.is_running)
+        # Blind driver: no terminal log and no transcript visible (the 12-04 template had no WorkingDirectory,
+        # so from / it found nothing and still said ok). Checked even when nothing is due.
+        if reason != "no-activity-data" and newest_activity((activity_files or _default_activity_files)()) is None:
+            decision, reason = "skip", "no-activity-data"
     except Exception as e:  # noqa: BLE001 - unreadable queue/state or any crash in the decision path is a drill failure
         return False, f"cannot decide: {type(e).__name__}: {e}"
+    if reason == "no-activity-data":
+        return False, f"driver is blind: decision={decision} reason=no-activity-data (no terminal log or session transcript found from {Path.cwd()})"
     return True, f"decision={decision} reason={reason.split()[0]}"
 
 

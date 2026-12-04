@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- TEMPLATE, not installed by `cimcime service install`. Replace CIMCIME_BIN (path to the cimcime
-     executable) and STATE_DIR, copy to ~/Library/LaunchAgents and load it yourself. Daily dry run of
+     executable), REPO_PATH (this repository: the driver finds the session's transcripts from its working
+     directory, and from / it finds none and the drill fails) and STATE_DIR, copy to ~/Library/LaunchAgents and load it yourself. Daily dry run of
      the continuity driver's decision; on failure it tells the owner on Telegram. `cimcime doctor`
      checks that these arguments are accepted by the installed CLI. -->
 <plist version="1.0">
@@ -14,6 +15,7 @@
     <string>--drill</string>
     <string>--alarm-on-fail</string>
   </array>
+  <key>WorkingDirectory</key><string>REPO_PATH</string>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
   <key>RunAtLoad</key><false/>

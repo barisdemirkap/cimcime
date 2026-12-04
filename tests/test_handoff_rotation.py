@@ -711,3 +711,21 @@ def test_cli_handoff_latest_counts_restarts(world, monkeypatch, capsys):
     (world["state"] / "continuity.state.json").write_text(json.dumps({"nudges": [NOW + 60]}))
     assert _local_command(["handoff", "--latest"]) == 0
     assert capsys.readouterr().out.startswith("NOTE: 1 session restart happened after this brief")
+
+
+@pytest.mark.parametrize("after", [
+    # the reviewer's shape: an API-error record written by Claude Code itself
+    {"type": "assistant", "isApiErrorMessage": True, "timestamp": iso(NOW),
+     "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "Prompt is too long"}],
+                 "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}},
+    # synthetic with a usage block that is not all zero (shape not verified: tolerate it)
+    {"type": "assistant", "timestamp": iso(NOW),
+     "message": {"role": "assistant", "model": "<synthetic>", "content": [], "usage": {"input_tokens": 3}}},
+    # zero usage without the synthetic model name
+    rec("assistant", [{"type": "text", "text": "x"}], ts=NOW, usage=usage(0, 0, 0, 0)),
+])
+def test_context_tokens_skip_synthetic_and_zero_usage_records(tmp_path, after):
+    t = write_transcript(tmp_path / "s.jsonl", [rec("assistant", [], usage=usage(10, 0, 500_000)), after])
+    assert rotation.context_tokens(t) == 500_010
+    lines = rotation.status_lines(tmp_path / "state", NOW, S, transcript=t)
+    assert len(lines) == 2 and lines[1].startswith("WARNING: context 500,010 tokens")

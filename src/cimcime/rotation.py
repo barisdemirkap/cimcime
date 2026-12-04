@@ -226,8 +226,9 @@ def main_transcript(root: Path | None = None) -> Path | None:
 def context_tokens(path: Path) -> int | None:
     """Context size of the session's latest model call, as usage_report counts it:
     input_tokens + cache_creation_input_tokens + cache_read_input_tokens of the newest main-thread
-    (not isSidechain) assistant record that has usage. A compaction boundary after that call wins
-    (its postTokens). None when the session has made no call yet."""
+    (not isSidechain) assistant record that has usage. Records whose model is `<synthetic>` or whose
+    context sum is zero are skipped (an API-error record after a 500k call must not read as 0). A
+    compaction boundary after that call wins (its postTokens). None when the session has made no call yet."""
     try:
         lines = path.read_bytes().splitlines()
     except OSError:
@@ -248,8 +249,13 @@ def context_tokens(path: Path) -> int | None:
             continue
         msg = rec.get("message")
         if rec.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+            if msg.get("model") == "<synthetic>":  # written by Claude Code, not a model call (API errors)
+                continue
             u = msg["usage"]
-            return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+            total = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+            if total == 0:  # no real call reads zero context; an older record has the real size
+                continue
+            return total
     return None
 
 

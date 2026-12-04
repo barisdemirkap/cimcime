@@ -96,6 +96,7 @@ def session_work(path: Path) -> dict:
     pending: dict[str, tuple[str, str]] = {}
     launched: dict[str, tuple[str, str, str]] = {}  # task id -> (ts, desc, tool_use_id)
     finished: set[str] = set()
+    last: dict | None = None  # newest main-thread user/assistant record
     for line in lines:
         if "<task-notification>" in line:
             for block in _NOTIFICATION_RE.findall(line):
@@ -109,8 +110,9 @@ def session_work(path: Path) -> dict:
             d = json.loads(line)
         except ValueError:
             continue
-        if d.get("type") not in ("assistant", "user") or d.get("isSidechain"):
+        if not isinstance(d, dict) or d.get("type") not in ("assistant", "user") or d.get("isSidechain"):
             continue
+        last = d
         ts = d.get("timestamp") or ""
         content = (d.get("message") or {}).get("content")
         if not isinstance(content, list):
@@ -130,7 +132,30 @@ def session_work(path: Path) -> dict:
                         launched[str(task)] = (started[0], started[1], use_id)
     background = [(ts, desc, task) for task, (ts, desc, use_id) in launched.items()
                   if task not in finished and use_id not in finished]
-    return {"in_flight": list(pending.values()), "background": background}
+    return {"in_flight": list(pending.values()), "background": background,
+            "turn_open": last is not None and not turn_ended(last)}
+
+
+# Stop reasons after which the model is not going to continue on its own. Unknown or missing values are
+# judged by the content (a tool_use block means the turn goes on).
+_TURN_END_STOPS = {"end_turn", "stop_sequence"}
+
+
+def turn_ended(record: dict) -> bool:
+    """Did this main-thread record end the model's turn? Only an assistant record with no tool_use block
+    and a stop_reason that is end_turn, stop_sequence or absent does. A user record (a tool result, an
+    owner message) means the model is about to answer. Shape inferred from Claude Code transcripts
+    (message.stop_reason, content blocks); anything else counts as an open turn, the safe side."""
+    if record.get("type") != "assistant":
+        return False
+    msg = record.get("message")
+    if not isinstance(msg, dict):
+        return False
+    stop = msg.get("stop_reason")
+    if stop is not None and stop not in _TURN_END_STOPS:
+        return False
+    content = msg.get("content")
+    return not (isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_use" for b in content))
 
 
 def _age(ts: str | None, now: datetime) -> str:

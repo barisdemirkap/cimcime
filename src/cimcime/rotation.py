@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from cimcime.config import data_dir
+
 ENABLE_ENV = "CIMCIME_ROTATION"
 TRANSCRIPT_DIR_ENV = "CIMCIME_TRANSCRIPT_DIR"  # override of ~/.claude/projects/<slug of cwd>
 LOG_FILE = "rotation.log"
@@ -37,7 +39,7 @@ _HEAD_BYTES = 64 * 1024
 class Settings:
     enabled: bool = False  # CIMCIME_ROTATION=1; off = dry run, log only
     threshold_tokens: int = 150_000  # rotate at or above this context size ...
-    idle_min: float = 3  # ... once the session has been idle this long
+    idle_min: float = 10  # ... once the session has been idle this long (continuity.IDLE_MIN, the driver's own)
     owner_quiet_min: float = 10  # never within this long of the owner's last message
     ceiling_tokens: int = 400_000  # above this, `status` warns; still no rotation through running work
     cooldown_min: float = 30  # at most one rotation per this many minutes
@@ -84,6 +86,8 @@ class Inputs:
     context_tokens: int | None
     idle_min: float | None = None  # minutes since the newest terminal/transcript write
     tool_in_flight: int = 0
+    turn_open: bool = False  # last main-thread record is not an assistant message that ended its turn
+    activity_resolved: bool = True  # False: the terminal log could not be found, idleness is unknowable
     background_running: int = 0
     owner_unanswered: bool = False
     owner_msg_age_min: float | None = None  # minutes since the owner's last inbound message
@@ -120,6 +124,10 @@ def decide(i: Inputs, s: Settings) -> Verdict:
         never = f"background-work-running:{i.background_running}"
     elif i.tool_in_flight:
         never = f"tool-call-in-flight:{i.tool_in_flight}"
+    elif i.turn_open:
+        never = "turn-in-progress"
+    elif not i.activity_resolved:
+        never = "activity-files-unresolved"
     elif i.owner_unanswered:
         never = "owner-message-unanswered"
     elif i.owner_msg_age_min is not None and i.owner_msg_age_min < s.owner_quiet_min:
@@ -148,6 +156,36 @@ def transcript_root(workdir: Path | None = None) -> Path:
         return Path(os.environ[TRANSCRIPT_DIR_ENV])
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workdir or Path.cwd()))
     return Path.home() / ".claude" / "projects" / slug
+
+
+TERMINAL_LOGS = ("launchd-telegram-channel.out", "channel.out")
+
+
+def terminal_logs(workdir: Path | None = None) -> list[Path]:
+    """The channel session's terminal output files that exist, found the way the watchdog finds them.
+
+    The watchdog runs with CIMCIME_DATA_DIR=<repo> (scripts/watchdog.sh) and reads <repo>/logs; the
+    continuity job has no CIMCIME_DATA_DIR, so its data_dir()/logs is ~/Library/Application Support/
+    cimcime/logs, where the channel installed by install_telegram_launchd.sh writes nothing. Without an
+    explicit data dir, the job's working directory (the repo) is searched too."""
+    dirs = [data_dir() / "logs"]
+    if not os.environ.get("CIMCIME_DATA_DIR"):
+        dirs.append((workdir or Path.cwd()) / "logs")
+    return [d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS if (d / n).is_file()]
+
+
+def session_activity_files(transcript: Path | None) -> list[Path] | None:
+    """watchdog.activity_files over the resolved terminal logs, plus the main transcript; None when no
+    terminal log can be found (then idleness cannot be judged and rotation must not run)."""
+    from cimcime import watchdog
+
+    logs = terminal_logs()
+    if not logs:
+        return None
+    files = watchdog.activity_files(logs)
+    if transcript is not None and transcript not in files:
+        files.append(transcript)
+    return files
 
 
 def main_transcript(root: Path | None = None) -> Path | None:
@@ -296,14 +334,17 @@ def tick(
     if ctx is None or ctx < s.threshold_tokens:
         return fragment(decide(Inputs(ctx), s)), False
 
-    work = monitor.session_work(path) if path else {"in_flight": [], "background": []}
-    newest = continuity.newest_activity((activity_files or continuity._default_activity_files)())
+    work = monitor.session_work(path) if path else {"in_flight": [], "background": [], "turn_open": False}
+    files = activity_files() if activity_files is not None else session_activity_files(path)
+    newest = continuity.newest_activity(files) if files is not None else None
     past = rotations(directory)
     queue = WorkQueue(directory)
     inputs = Inputs(
         context_tokens=ctx,
         idle_min=None if newest is None else (now - newest) / 60,
         tool_in_flight=len(work["in_flight"]),
+        turn_open=bool(work.get("turn_open")),
+        activity_resolved=files is not None,
         background_running=len(work["background"]),
         owner_unanswered=bool((unanswered or (lambda: watchdog.oldest_unanswered(message_db)))()),
         owner_msg_age_min=(owner_msg_age or (lambda: _owner_last_inbound_age(message_db, now)))(),

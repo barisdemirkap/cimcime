@@ -80,6 +80,8 @@ def run_once(
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
+    # Rotation reads its own defaults (terminal log as the watchdog finds it): pass only what was injected.
+    injected = {"unanswered": unanswered, "activity_files": activity_files}
     queue = WorkQueue(d)
     state_file = d / "continuity.state.json"
     state = _load(state_file)
@@ -107,7 +109,7 @@ def run_once(
         reason = "dry-run"
     if decision != "nudge":  # a nudge already restarted the session this pass
         restarted = _rotation(trace, rotation_check or (lambda dry: rotation.tick(
-            d, now, dry_run=dry, unanswered=unanswered, activity_files=activity_files, usage=usage,
+            d, now, dry_run=dry, unanswered=injected["unanswered"], activity_files=injected["activity_files"], usage=usage,
             running=running, restart=restart)), dry_run)
         if restarted:
             nudges.append(now)  # grace and cooldown apply to the rotated session as to a nudged one

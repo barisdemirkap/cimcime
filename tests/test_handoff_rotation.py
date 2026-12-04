@@ -230,7 +230,7 @@ def test_corrupt_queue_is_named_in_the_brief(world):
 
 # -- decision rules ------------------------------------------------------------------------------
 
-READY = Inputs(context_tokens=160_000, idle_min=5, owner_msg_age_min=60, usage_verdict="normal")
+READY = Inputs(context_tokens=160_000, idle_min=15, owner_msg_age_min=60, usage_verdict="normal")
 
 
 def with_(**kw):
@@ -269,9 +269,9 @@ def test_threshold_idle_and_cooldown_rules():
     assert decide(with_(context_tokens=149_999), S) == rotation.Verdict("wait", "below-threshold:149999<150000")
     assert decide(with_(context_tokens=150_000), S).action == "rotate"
     assert decide(with_(context_tokens=None), S).reason == "no-context-data"
-    assert decide(with_(idle_min=2.9), S).reason.startswith("not-idle")
+    assert decide(with_(idle_min=9.9), S).reason.startswith("not-idle")
     assert decide(with_(idle_min=None), S).reason == "no-activity-data"
-    assert decide(with_(idle_min=3), S).action == "rotate"
+    assert decide(with_(idle_min=10), S).action == "rotate"
     assert decide(with_(last_rotation_age_min=10), S).reason.startswith("cooldown")
     assert decide(with_(last_rotation_age_min=31), S).action == "rotate"
     assert decide(with_(context_tokens=200_000), Settings(threshold_tokens=250_000)).action == "wait"
@@ -289,7 +289,7 @@ def test_settings_from_toml_and_env():
                       toml={"threshold_tokens": 99, "idle_min": 5, "blocking_verdicts": ["stop_dev"]})
     assert s.enabled and s.threshold_tokens == 120_000 and s.idle_min == 5.0 and s.blocking_verdicts == ("stop_dev",)
     assert Settings.load(env={"CIMCIME_ROTATION": "0"}, toml={"enabled": True}).enabled is False
-    assert Settings.load(env={"CIMCIME_ROTATION_IDLE_MIN": "soon"}, toml={}).idle_min == 3  # bad value: default
+    assert Settings.load(env={"CIMCIME_ROTATION_IDLE_MIN": "soon"}, toml={}).idle_min == 10  # bad value: default
 
 
 # -- tick: dry run, rotation, failure ------------------------------------------------------------
@@ -485,3 +485,85 @@ def test_cli_handoff_writes_prints_and_latest(world, monkeypatch, capsys):
     assert out["stored"] and "session sess-1" in out["brief"] and "agent-live" in out["brief"]
     assert _local_command(["handoff", "--latest"]) == 0
     assert f"[summaries#{out['summary_id']}," in capsys.readouterr().out
+
+
+# -- review of PR #190 ---------------------------------------------------------------------------
+
+def _append(path, *records):
+    with path.open("a", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r) + "\n")
+
+
+def test_idle_default_is_the_drivers_idle_threshold():
+    assert Settings().idle_min == continuity.IDLE_MIN == 10
+
+
+@pytest.mark.parametrize("tail", [
+    # the model is answering a tool result: no tool call is open, but the turn is
+    [rec("assistant", [tool_use("u7", "Bash", {"command": "ls"})], usage=usage(10, 0, 180_000)),
+     rec("user", [tool_result("u7")], toolUseResult={"stdout": "x"})],
+    # an owner message the model has not answered yet
+    [rec("user", [{"type": "text", "text": "synthetic question"}])],
+    [rec("user", "plain string content")],
+    # an assistant record that stopped for a tool call
+    [{**rec("assistant", [{"type": "text", "text": "x"}], usage=usage(10, 0, 180_000)),
+      "message": {"role": "assistant", "content": [{"type": "text", "text": "x"}], "stop_reason": "tool_use",
+                  "usage": usage(10, 0, 180_000)}}],
+])
+def test_tick_never_rotates_while_a_turn_is_open(world, tail):
+    finish_background(world)
+    _append(world["tr"], *tail)
+    os.utime(world["tr"], (NOW - 600, NOW - 600))
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go()
+    assert frag.startswith("never reason=turn-in-progress") and not restarted and t.restarts == []
+
+
+def test_turn_ended_shapes():
+    ended = rec("assistant", [{"type": "text", "text": "done"}])
+    assert monitor.turn_ended(ended)
+    assert monitor.turn_ended({**ended, "message": {**ended["message"], "stop_reason": "end_turn"}})
+    assert not monitor.turn_ended({**ended, "message": {**ended["message"], "stop_reason": "max_tokens"}})
+    assert not monitor.turn_ended(rec("assistant", [tool_use("u", "Bash", {})]))
+    assert not monitor.turn_ended(rec("user", [tool_result("u")]))
+
+
+def test_tick_uses_the_watchdogs_terminal_log_and_refuses_when_it_cannot_find_one(world, tmp_path, monkeypatch):
+    """The driver job has no CIMCIME_DATA_DIR, so data_dir()/logs is not where the terminal log is; the
+    watchdog (scripts/watchdog.sh) sets CIMCIME_DATA_DIR to the repo, and the job runs in the repo."""
+    finish_background(world)
+    repo, elsewhere = tmp_path / "repo", tmp_path / "appsupport"
+    (repo / "logs").mkdir(parents=True)
+    elsewhere.mkdir()
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("CIMCIME_DATA_DIR", raising=False)
+    monkeypatch.setattr(rotation, "data_dir", lambda: elsewhere)
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go(activity_files=None)
+    assert frag.startswith("never reason=activity-files-unresolved") and not restarted
+    # the terminal log in <repo>/logs is found; it was written a minute ago: the session is busy
+    out = repo / "logs" / "launchd-telegram-channel.out"
+    out.write_text("x")
+    os.utime(out, (NOW - 60, NOW - 60))
+    assert rotation.terminal_logs() == [out]
+    frag, restarted = t.go(activity_files=None)
+    assert frag.startswith("wait reason=not-idle:1m") and not restarted
+    monkeypatch.setenv("CIMCIME_DATA_DIR", str(elsewhere))
+    monkeypatch.setattr(rotation, "data_dir", lambda: elsewhere)
+    assert rotation.terminal_logs() == []  # an explicit data dir is the only place looked at
+
+
+def test_continuity_passes_rotation_its_own_activity_files(tmp_path, monkeypatch):
+    """The driver's default activity files (data_dir()/logs) must not be handed to rotation."""
+    seen = {}
+
+    def fake_tick(d, now, **kw):
+        seen.update(kw)
+        return "wait reason=x ctx=1", False
+
+    monkeypatch.setattr(rotation, "tick", fake_tick)
+    monkeypatch.setenv("CIMCIME_DATA_DIR", str(tmp_path))
+    continuity.run_once(tmp_path, NOW, usage=lambda: {"verdict": "normal"}, running=lambda: True,
+                        restart=lambda: True, refresh=lambda: "", unanswered=lambda: None)
+    assert seen["activity_files"] is None

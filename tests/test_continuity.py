@@ -142,7 +142,7 @@ def test_daily_cap(env):
     env.idle_min = 100000
     for i in range(continuity.DAILY_MAX):
         assert "decision=nudge" in env.go(now=NOW + i * 31 * 60)
-    assert "daily-cap" in env.go(now=NOW + 8 * 31 * 60) and env.restarts == 8
+    assert "daily-cap" in env.go(now=NOW + continuity.DAILY_MAX * 31 * 60) and env.restarts == continuity.DAILY_MAX
     # old nudges age out of the 24h window
     assert "decision=nudge" in env.go(now=NOW + 86400 + 31 * 60)
 

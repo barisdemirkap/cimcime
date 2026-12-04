@@ -25,7 +25,7 @@ from cimcime.usage_guard import DEFER_PCT
 IDLE_MIN = 10
 STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
-DAILY_MAX = 8
+DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
 STARTUP_GRACE_S = 10 * 60
 DEFER_FALLBACK_S = 30 * 60
 

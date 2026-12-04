@@ -813,3 +813,37 @@ def test_doctor_run_checks_includes_the_installed_prompt_line(monkeypatch, tmp_p
     monkeypatch.setattr(doctor, "INSTALLED_CHANNEL_PLIST", _installed(tmp_path, "stale prompt"))
     names = [c.name for c in doctor.run_checks()]
     assert "installed startup prompt" in names
+
+
+def test_rotation_restarts_do_not_count_toward_the_daily_nudge_cap(tmp_path):
+    d = tmp_path / "state"
+    WorkQueue(d).add("due", now=NOW - 100)
+    old = tmp_path / "act.out"
+    old.write_text("x")
+    os.utime(old, (NOW - 86400, NOW - 86400))
+    d.mkdir(parents=True, exist_ok=True)
+    driver_nudges = [NOW - 3600 - 60 * i for i in range(continuity.DAILY_MAX - 1)]
+    (d / "continuity.state.json").write_text(json.dumps({"nudges": driver_nudges}))
+    kw = dict(unanswered=lambda: None, activity_files=lambda: [old], usage=lambda: {"verdict": "normal"},
+              running=lambda: True, restart=lambda: True, refresh=lambda: "")
+    # a pass that only rotates (driver skipped: no activity data), then one 40 min later that nudges
+    line = continuity.run_once(d, NOW, rotation_check=lambda dry: ("rotated reason=x ctx=1", True),
+                               **{**kw, "activity_files": lambda: []})
+    state = json.loads((d / "continuity.state.json").read_text())
+    assert state["nudges"] == driver_nudges and state["rotation_restarts"] == [NOW]
+    assert "decision=nudge" in continuity.run_once(d, NOW + 40 * 60, rotation_check=lambda dry: ("wait", False), **kw)
+
+
+def test_a_pass_that_rotated_is_logged_as_a_rotation_not_a_skip(tmp_path):
+    """PR #186's stall alarm fires only on decision=skip: a pass whose rotation restarted the session
+    must not be one."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("due", now=NOW - 7200)
+    line = continuity.run_once(d, NOW, rotation_check=lambda dry: ("rotated reason=x ctx=1", True),
+                               unanswered=lambda: None, activity_files=lambda: [], usage=lambda: {"verdict": "normal"},
+                               running=lambda: True, restart=lambda: True, refresh=lambda: "")
+    assert "decision=rotate reason=session-rotated(driver:no-activity-data)" in line
+    line = continuity.run_once(d, NOW + 3600, rotation_check=lambda dry: ("wait", False),
+                               unanswered=lambda: None, activity_files=lambda: [], usage=lambda: {"verdict": "normal"},
+                               running=lambda: True, restart=lambda: True, refresh=lambda: "")
+    assert "decision=skip reason=no-activity-data" in line

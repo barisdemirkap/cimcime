@@ -98,8 +98,12 @@ def run_once(
     except Exception as e:  # noqa: BLE001
         refreshed = f"refresh-error {type(e).__name__}"
 
+    # Rotation restarts (ADR-0022) are kept apart from the driver's nudges: they start the same grace and
+    # cooldown, but never count toward DAILY_MAX (a rotation must not cause daily-cap skips).
+    rotation_restarts = [t for t in state.get("rotation_restarts", []) if now - t < 86400]
     trace: dict[str, object] = {}
-    decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace)
+    decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace,
+                               other_restarts=rotation_restarts)
     if decision == "nudge" and not dry_run:
         if restart():
             nudges.append(now)
@@ -112,8 +116,12 @@ def run_once(
             d, now, dry_run=dry, unanswered=injected["unanswered"], activity_files=injected["activity_files"], usage=usage,
             running=running, restart=restart)), dry_run)
         if restarted:
-            nudges.append(now)  # grace and cooldown apply to the rotated session as to a nudged one
+            rotation_restarts.append(now)
+            # PR #186 (stall alarm): its alarm fires only on decision=skip and runs after this block, so a pass
+            # whose rotation just restarted the session can never page the owner. Keep it that way on merge.
+            decision, reason = "rotate", f"session-rotated(driver:{reason.split()[0]})"
     state["nudges"] = nudges
+    state["rotation_restarts"] = rotation_restarts
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
@@ -143,7 +151,8 @@ def _fmt_trace(trace: dict) -> str:
     return " ".join(f"{k}={v}" for k, v in trace.items())
 
 
-def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None) -> tuple[str, str]:
+def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None,
+            other_restarts=()) -> tuple[str, str]:
     trace = {} if trace is None else trace
     trace["paused"] = queue.paused()
     if trace["paused"]:
@@ -180,12 +189,12 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     trace["idle_min"] = f"{idle_min:.0f}"
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
-    last = max(nudges, default=None)
+    last = max([*nudges, *other_restarts], default=None)  # any restart starts grace and cooldown
     if last is not None:
         if now - last < STARTUP_GRACE_S and newest <= last:
             return "skip", "awaiting-session-start"
         if now - last < COOLDOWN_S:
             return "skip", "cooldown-20m"
-    if len(nudges) >= DAILY_MAX:
+    if len(nudges) >= DAILY_MAX:  # driver nudges only
         return "skip", "daily-cap"
     return "nudge", f"due-work idle_min={idle_min:.0f}"

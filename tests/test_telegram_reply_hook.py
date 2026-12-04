@@ -76,3 +76,17 @@ def test_runs_as_bare_script(tmp_path):
     )
     assert proc.returncode == 0
     assert len(MessageLog(db).recent("42")) == 1
+
+
+def test_hook_is_registered_in_project_settings():
+    # The agent definition tells Cimcime that replies are logged automatically. While the hook was
+    # not registered (2026-12-05) no outbound row was written, so the watchdog saw every answered
+    # message as unanswered and told the owner Cimcime was stuck.
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent
+    hooks = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PostToolUse"]
+    entry = next(h for h in hooks if h["matcher"] == "mcp__plugin_telegram_telegram__reply")
+    assert "src/cimcime/telegram_reply_hook.py" in entry["hooks"][0]["command"]
+    assert (root / "src" / "cimcime" / "telegram_reply_hook.py").is_file()

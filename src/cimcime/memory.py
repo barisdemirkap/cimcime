@@ -310,6 +310,10 @@ def _one_line(text: str, limit: int = _ITEM_CHARS) -> str:
 
 
 class Memory:
+    def close(self) -> None:
+        """Release the SQLite handle (Windows cannot delete a database file that is still open)."""
+        self._conn.close()
+
     def __init__(self, path: Path, now: Callable[[], datetime] | None = None, embedder=None) -> None:
         """`embedder` (anything with `.model` and `.embed(texts)`) is optional; None keeps
         memory keyword-only."""

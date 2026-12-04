@@ -354,21 +354,24 @@ def evaluate(fixture_path: Path, config_path: Path, embedder: str = "none", work
            "ollama": mem_mod.OllamaEmbedder(timeout=10)}[embedder]
     with tempfile.TemporaryDirectory(dir=workdir) as tmp:
         mem = build_memory(fx, Path(tmp) / "eval-memory.db", embedder=emb if embedder != "unavailable" else HashEmbedder())
-        if embedder == "unavailable":  # vectors exist, the backend then goes away
-            mem._embedder = emb
-        runs: dict[str, list[dict] | None] = {}
-        summaries: dict[str, dict] = {}
-        skipped = {}
-        for name, variant in cfg["variants"].items():
-            if variant.get("mode") == "hybrid" and emb is None:
-                runs[name] = None
-                skipped[name] = "hybrid needs an embedder (--embedder hash|ollama)"
-                continue
-            mem._embedder = emb if variant.get("mode") == "hybrid" else None
-            runs[name] = _run_variant(mem, fx, variant, run["k"])
-            summaries[name] = _summarise(runs[name], run)
-        mem._embedder = None
-        brief = _brief_stats(mem, fx)
+        try:
+            if embedder == "unavailable":  # vectors exist, the backend then goes away
+                mem._embedder = emb
+            runs: dict[str, list[dict] | None] = {}
+            summaries: dict[str, dict] = {}
+            skipped = {}
+            for name, variant in cfg["variants"].items():
+                if variant.get("mode") == "hybrid" and emb is None:
+                    runs[name] = None
+                    skipped[name] = "hybrid needs an embedder (--embedder hash|ollama)"
+                    continue
+                mem._embedder = emb if variant.get("mode") == "hybrid" else None
+                runs[name] = _run_variant(mem, fx, variant, run["k"])
+                summaries[name] = _summarise(runs[name], run)
+            mem._embedder = None
+            brief = _brief_stats(mem, fx)
+        finally:
+            mem.close()
     gates = [_gate(g, runs, summaries, run) for g in cfg.get("gates", [])]
     return {
         "fixture": {"name": fx.name, "sha256": fx.sha256, "pinned": pinned, "synthetic": fx.synthetic,

@@ -95,7 +95,8 @@ def run_once(
     except Exception as e:  # noqa: BLE001
         refreshed = f"refresh-error {type(e).__name__}"
 
-    decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running)
+    trace: dict[str, object] = {}
+    decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace)
     if decision == "nudge" and not dry_run:
         if restart():
             nudges.append(now)
@@ -107,7 +108,7 @@ def run_once(
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} {refreshed}"
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} preds[{_fmt_trace(trace)}] {refreshed}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -117,20 +118,31 @@ def run_once(
     return line
 
 
-def _decide(queue, now, nudges, unanswered, activity_files, usage, running) -> tuple[str, str]:
-    if queue.paused():
+def _fmt_trace(trace: dict) -> str:
+    """Every predicate evaluated this pass, so one line shows paused/due/usage/idle together."""
+    return " ".join(f"{k}={v}" for k, v in trace.items())
+
+
+def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None) -> tuple[str, str]:
+    trace = {} if trace is None else trace
+    trace["paused"] = queue.paused()
+    if trace["paused"]:
         return "skip", "paused"
-    if not queue.due(now):
+    trace["due"] = len(queue.due(now))
+    if not trace["due"]:
         return "skip", "no-due-items"
     waiting = unanswered()
+    trace["unanswered_age_min"] = f"{getattr(waiting, 'age_min', 0):.0f}" if waiting else "none"
     # A fresh message belongs to the live session/watchdog; one unanswered for IDLE_MIN+ means
     # the session missed it, so waking it is exactly what is needed (owner m2367).
     if waiting and getattr(waiting, "age_min", 0) < IDLE_MIN:
         return "skip", "unanswered-owner-message"
-    if not running():
+    trace["running"] = running()
+    if not trace["running"]:
         return "skip", "service-not-running"
     u = usage()
     verdict = u.get("verdict")
+    trace["usage"] = verdict
     if verdict == "defer":
         until = defer_until_from(u, now)
         n = queue.defer_due(until, now)
@@ -145,6 +157,7 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running) -> t
     if newest is None:
         return "skip", "no-activity-data"
     idle_min = (now - newest) / 60
+    trace["idle_min"] = f"{idle_min:.0f}"
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
     last = max(nudges, default=None)

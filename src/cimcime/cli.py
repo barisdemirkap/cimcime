@@ -410,6 +410,10 @@ def _local_command(argv: list[str]) -> int | None:
     """Commands that need no GitHub store (and so no configured repo)."""
     if argv and argv[0] in _MEMORY_COMMANDS:
         return _memory_command(argv)
+    if argv and argv[0] == "usage-report":
+        from cimcime import usage_report
+
+        return usage_report.run(argv[1:])
     if argv and argv[0] == "eval-memory":
         return _eval_memory_command(argv[1:])
     if argv and argv[0] in {"export-data", "delete-data"}:

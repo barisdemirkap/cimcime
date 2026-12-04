@@ -288,3 +288,15 @@ def test_run_once_logs_refresh_and_survives_errors(tmp_path):
     line = continuity.run_once(tmp_path, NOW, unanswered=lambda: None, activity_files=lambda: [],
                                usage=lambda: {"verdict": "normal"}, running=lambda: True, refresh=boom)
     assert "refresh-error RuntimeError" in line
+
+
+def test_continuity_log_line_shows_all_predicates(tmp_path):
+    from cimcime.continuity import run_once
+
+    (tmp_path / "queue.json").write_text("{}")
+    line = run_once(
+        tmp_path, now=1_000_000.0, dry_run=True,
+        unanswered=lambda: None, activity_files=lambda: [], usage=lambda: {"verdict": "unknown"},
+        running=lambda: True, refresh=lambda: "r",
+    )
+    assert "preds[" in line and "paused=" in line

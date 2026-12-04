@@ -11,6 +11,7 @@ Every pass appends one line to continuity.log.
 from __future__ import annotations
 
 import json
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +20,7 @@ from typing import Callable
 from cimcime import service, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
-from cimcime.workqueue import WorkQueue, state_dir
+from cimcime.workqueue import STALL_AFTER_S, WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
@@ -76,6 +77,7 @@ def run_once(
     running: Callable[[], bool] | None = None,
     restart: Callable[[], bool] | None = None,
     refresh: Callable[[], str] | None = None,
+    alarm: Callable[[str], bool] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -105,10 +107,13 @@ def run_once(
     elif decision == "nudge":
         reason = "dry-run"
     state["nudges"] = nudges
+    stall = ""
+    if not dry_run:
+        stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm)
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} preds[{_fmt_trace(trace)}] {refreshed}"
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} preds[{_fmt_trace(trace)}] {refreshed}{stall}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -116,6 +121,72 @@ def run_once(
     if len(lines) > 5000:
         log.write_text("\n".join(lines[-2000:]) + "\n", encoding="utf-8")
     return line
+
+
+# Skips where waiting is intended or somebody else owns the case: the owner's usage rules
+# (defer / stop_dev), a busy session (it will claim work itself), the watchdog's unanswered-message
+# and service-down cases.
+STALL_EXEMPT_USAGE = {"defer", "stop_dev"}
+STALL_EXEMPT_REASONS = {"busy", "unanswered-owner-message", "service-not-running"}
+
+
+def _stall_alarm(queue, now, decision, reason, trace, state, send) -> str:
+    """Tell the owner once per stall: a due item unclaimed for more than STALL_AFTER_S.
+
+    A stall is identified by its longest-waiting item; `state["stall_alarm_item"]` remembers the one
+    already reported and is cleared when nothing is due or the queue is paused. Returns a log suffix.
+    """
+    due = queue.due(now)
+    if queue.paused() or not due:
+        state.pop("stall_alarm_item", None)
+        return ""
+    if decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE or reason.split()[0] in STALL_EXEMPT_REASONS:
+        return ""
+    oldest = min(due, key=lambda i: queue.due_at(i, now))
+    wait_s = now - queue.due_at(oldest, now)
+    if wait_s <= STALL_AFTER_S or state.get("stall_alarm_item") == oldest["id"]:
+        return ""
+    text = (f"Cimcime: queue item {oldest['id']} has been due for {wait_s / 60:.0f} min and nothing has claimed it "
+            f"(driver is skipping: {reason.split()[0]}).")
+    try:
+        sent = bool(send(text))
+    except Exception:  # noqa: BLE001 - an alarm failure must never break the driver pass
+        sent = False
+    if sent:
+        state["stall_alarm_item"] = oldest["id"]
+    return " stall-alarm=sent" if sent else " stall-alarm=failed"
+
+
+def send_alarm(text: str) -> bool:
+    """Plain Telegram text to the owner through the watchdog's own sender (same token, chat and transport)."""
+    token, chat = watchdog.read_token(), watchdog.owner_chat_id()
+    return bool(token and chat and watchdog.send_alert(token, chat, text))
+
+
+def drill(directory: Path | None = None, now: float | None = None, *, unanswered=None, activity_files=None,
+          usage=None, running=None) -> tuple[bool, str]:
+    """Dry run of the driver's decision on the real queue and state. Changes nothing: no nudge, no state or
+    log file, no queue write (the decision runs on a temp copy of the queue, so a 'defer' verdict cannot
+    reschedule real items). Fails when the driver could not decide."""
+    d = directory or state_dir()
+    now = time.time() if now is None else now
+    try:
+        queue_file, state_file = d / "queue.json", d / "continuity.state.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            if queue_file.exists():
+                json.loads(queue_file.read_text(encoding="utf-8"))  # strict: unreadable is a failure
+                (Path(tmp) / "queue.json").write_text(queue_file.read_text(encoding="utf-8"), encoding="utf-8")
+            state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
+            nudges = [t for t in state.get("nudges", []) if now - t < 86400]
+            decision, reason = _decide(
+                WorkQueue(Path(tmp)), now, nudges,
+                unanswered or (lambda: watchdog.oldest_unanswered(default_path())),
+                activity_files or _default_activity_files,
+                usage or (lambda: usage_guard.check(d, now)),
+                running or service.is_running)
+    except Exception as e:  # noqa: BLE001 - unreadable queue/state or any crash in the decision path is a drill failure
+        return False, f"cannot decide: {type(e).__name__}: {e}"
+    return True, f"decision={decision} reason={reason.split()[0]}"
 
 
 def _fmt_trace(trace: dict) -> str:

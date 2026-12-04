@@ -457,7 +457,25 @@ def _local_command(argv: list[str]) -> int | None:
 
         cp = argparse.ArgumentParser(prog="cimcime continuity")
         cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
-        print(continuity.run_once(dry_run=cp.parse_args(argv[1:]).dry_run))
+        cp.add_argument("--drill", action="store_true",
+                        help="dry run of the driver's decision that changes nothing; exit 1 if it cannot decide")
+        cp.add_argument("--alarm-on-fail", action="store_true", help="with --drill: tell the owner on Telegram when the drill fails")
+        cargs = cp.parse_args(argv[1:])
+        if cargs.alarm_on_fail and not cargs.drill:
+            cp.error("--alarm-on-fail needs --drill")
+        if cargs.drill:
+            ok, detail = continuity.drill()
+            if ok:
+                print(f"drill ok: {detail}")
+                return 0
+            print(f"drill FAILED: {detail}", file=sys.stderr)
+            if cargs.alarm_on_fail:
+                try:
+                    continuity.send_alarm(f"Cimcime: the daily continuity drill failed, due work may be waiting unseen ({detail})")
+                except Exception as exc:  # noqa: BLE001 - the failure exit code still has to come out
+                    print(f"drill alarm not sent: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(continuity.run_once(dry_run=cargs.dry_run))
         return 0
     if argv[0] == "queue":
         return _queue_command(argv[1:])
@@ -710,6 +728,47 @@ def _voice_command(argv: list[str]) -> int:
     except voice.VoiceError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
+
+
+class _ArgsParsed(Exception):
+    """Raised by validate_args as soon as a parser has accepted the arguments, before anything runs."""
+
+
+_NO_ARGS_COMMANDS = {"doctor", "status", "watchdog", "usage-check"}  # no parser: extra arguments are ignored
+
+
+def validate_args(argv: list[str]) -> str | None:
+    """None if the real argparse parser accepts `argv`, else its error message. Never runs the command:
+    the first parse_args call that succeeds aborts the dispatch."""
+    import contextlib
+    import io
+
+    if not argv:
+        return "no command"
+    if argv[0] in _NO_ARGS_COMMANDS:
+        return None
+    original = argparse.ArgumentParser.parse_args
+
+    def parse_then_stop(self, args=None, namespace=None):
+        original(self, args, namespace)
+        raise _ArgsParsed
+
+    err = io.StringIO()
+    argparse.ArgumentParser.parse_args = parse_then_stop  # type: ignore[method-assign]
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            if _local_command(argv) is None:
+                build_parser().parse_args(argv)
+    except _ArgsParsed:
+        return None
+    except SystemExit as exc:
+        if exc.code in (0, None):  # --help
+            return None
+        lines = [ln for ln in err.getvalue().splitlines() if "error:" in ln]
+        return (lines[-1] if lines else err.getvalue().strip() or "rejected").split("error:", 1)[-1].strip()
+    finally:
+        argparse.ArgumentParser.parse_args = original  # type: ignore[method-assign]
+    return None
 
 
 def main() -> None:

@@ -279,3 +279,12 @@ def test_corrupt_queue_fails_loud_and_keeps_a_copy(tmp_path):
         q.due(NOW)
     assert (tmp_path / "queue.json").read_text(encoding="utf-8") == "{not json"
     assert list(tmp_path.glob("queue.json.corrupt-*"))
+
+
+def test_run_once_logs_refresh_and_survives_errors(tmp_path):
+    def boom():
+        raise RuntimeError("x")
+
+    line = continuity.run_once(tmp_path, NOW, unanswered=lambda: None, activity_files=lambda: [],
+                               usage=lambda: {"verdict": "normal"}, running=lambda: True, refresh=boom)
+    assert "refresh-error RuntimeError" in line

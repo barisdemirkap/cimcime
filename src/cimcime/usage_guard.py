@@ -33,6 +33,14 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
                     "seven_day": u["percent"]["seven_day"], "resets": {}}
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    try:
+        u = json.loads((state_dir / "usage-probe.json").read_text())
+        t = float(u["checked_at"])
+        if best is None or t > best["t"]:
+            best = {"source": "probe", "t": t, "five_hour": u["five_hour"], "seven_day": u["seven_day"],
+                    "resets": {"five_hour": u.get("five_hour_resets_at"), "seven_day": u.get("seven_day_resets_at")}}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     if best is None:
         return {"verdict": "unknown", "reason": "no usage data; do not start large jobs, do not quote numbers"}
     age = int(now - best["t"])
@@ -46,3 +54,79 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
     mode = "defer" if peak >= DEFER_PCT else "watch" if peak >= WATCH_PCT else "normal"
     return {"verdict": mode, "age_s": age, "source": best["source"],
             "five_hour": best["five_hour"], "seven_day": best["seven_day"], "resets_at": best["resets"]}
+
+
+# --- Idle refresh (queue 135, owner m2427) -------------------------------------------------------
+# The statusLine hook only rewrites statusline.json while a Claude session renders. When idle the data
+# goes stale and the verdict becomes "unknown". A minimal `claude -p` turn makes the hook fire again.
+# No OAuth token / keychain access: we only spawn the normal CLI and let it do its own auth.
+REFRESH_AFTER_S = 10 * 60
+REFRESH_MIN_GAP_S = 10 * 60
+# `claude -p` never runs the statusLine hook, but stream-json emits a rate_limit_event carrying both windows'
+# utilization (fraction 0..1). We parse that and write usage-probe.json, which check() reads as a source.
+REFRESH_CMD = ["claude", "-p", "ok", "--model", "haiku", "--tools", "", "--no-session-persistence",
+               "--output-format", "stream-json", "--verbose"]
+
+
+def parse_rate_limit_events(stdout: str) -> dict | None:
+    """Extract {five_hour, seven_day (percent), *_resets_at} from stream-json output, or None."""
+    found: dict = {}
+    for line in stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict) or ev.get("type") != "rate_limit_event":
+            continue
+        wins = (ev.get("rate_limit_info") or {}).get("unifiedWindows") or {}
+        for key in ("five_hour", "seven_day"):
+            w = wins.get(key)
+            if isinstance(w, dict) and isinstance(w.get("utilization"), (int, float)):
+                found[key] = round(w["utilization"] * 100, 1)
+                found[key + "_resets_at"] = w.get("resetsAt")
+    return found if "five_hour" in found and "seven_day" in found else None
+
+
+def _spawn_refresh() -> str:
+    """Run the minimal turn; return its stdout ('' on any failure)."""
+    import subprocess
+
+    try:
+        r = subprocess.run(REFRESH_CMD, capture_output=True, text=True, timeout=120, check=False,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def refresh_if_stale(state_dir: Path = STATE_DIR, now: float | None = None, *, paused: bool = False,
+                     spawn=None) -> str:
+    """Probe usage with a minimal turn when the snapshot is older than REFRESH_AFTER_S. Returns a short status string.
+
+    Skips when the queue is paused, when the last known verdict is defer/stop_dev (never spend quota at the
+    limit), or when the last attempt was < REFRESH_MIN_GAP_S ago (attempts are rate-limited, even failed ones).
+    """
+    now = time.time() if now is None else now
+    if paused:
+        return "refresh-skip-paused"
+    verdict = check(state_dir, now)
+    if verdict["verdict"] != "unknown" and verdict.get("age_s", 0) <= REFRESH_AFTER_S:
+        return "refresh-skip-fresh"
+    last = verdict.get("last_seen")
+    if last and max(last["five_hour"], last["seven_day"]) >= DEFER_PCT:
+        return "refresh-skip-at-limit"
+    stamp = state_dir / "usage-refresh.json"
+    try:
+        last_try = float(json.loads(stamp.read_text())["attempted_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        last_try = None
+    if last_try is not None and 0 <= now - last_try < REFRESH_MIN_GAP_S:
+        return "refresh-skip-rate-limited"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps({"attempted_at": now}))
+    parsed = parse_rate_limit_events((spawn or _spawn_refresh)())
+    if parsed is None:
+        return "refresh-failed"
+    (state_dir / "usage-probe.json.tmp").write_text(json.dumps({"checked_at": now, **parsed}))
+    (state_dir / "usage-probe.json.tmp").replace(state_dir / "usage-probe.json")
+    return "refresh-ok"

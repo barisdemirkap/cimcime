@@ -45,3 +45,45 @@ def test_thresholds_owner_msg_2317(tmp_path):
     assert v(95, 10) == "defer"
     assert v(10, 94) == "watch"
     assert v(10, 95) == "stop_dev"
+
+
+EVENT = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+    "five_hour": {"utilization": 0.35, "resetsAt": 77}, "seven_day": {"utilization": 0.19, "resetsAt": 88}}}})
+
+
+def _stale(d):
+    _w(d, "statusline.json", {"captured_at": 1000, "data": {"rate_limits": {
+        "five_hour": {"used_percentage": 10, "resets_at": 9}, "seven_day": {"used_percentage": 10, "resets_at": 9}}}})
+
+
+def test_refresh_spawns_when_stale_and_rate_limits(tmp_path):
+    from cimcime.usage_guard import refresh_if_stale
+
+    _stale(tmp_path)
+    calls = []
+    assert refresh_if_stale(tmp_path, 5000, spawn=lambda: calls.append(1) or "") == "refresh-failed"
+    assert refresh_if_stale(tmp_path, 5100, spawn=lambda: calls.append(1) or EVENT) == "refresh-skip-rate-limited"
+    assert refresh_if_stale(tmp_path, 5000 + 601, spawn=lambda: calls.append(1) or EVENT) == "refresh-ok"
+    assert len(calls) == 2
+
+
+def test_refresh_skips_fresh_paused_and_at_limit(tmp_path):
+    from cimcime.usage_guard import refresh_if_stale
+
+    boom = lambda: (_ for _ in ()).throw(AssertionError("must not spawn"))  # noqa: E731
+    _stale(tmp_path)
+    assert refresh_if_stale(tmp_path, 1100, spawn=boom) == "refresh-skip-fresh"
+    assert refresh_if_stale(tmp_path, 5000, paused=True, spawn=boom) == "refresh-skip-paused"
+    _w(tmp_path, "statusline.json", {"captured_at": 1000, "data": {"rate_limits": {
+        "five_hour": {"used_percentage": 97, "resets_at": 9}, "seven_day": {"used_percentage": 10, "resets_at": 9}}}})
+    assert refresh_if_stale(tmp_path, 5000, spawn=boom) == "refresh-skip-at-limit"
+
+
+def test_refresh_result_feeds_check(tmp_path):
+    from cimcime.usage_guard import refresh_if_stale
+
+    _stale(tmp_path)
+    assert refresh_if_stale(tmp_path, 5000, spawn=lambda: "junk\n" + EVENT) == "refresh-ok"
+    r = check(tmp_path, now=5010)
+    assert r["verdict"] == "normal" and r["source"] == "probe" and r["five_hour"] == 35.0
+    assert r["resets_at"]["seven_day"] == 88

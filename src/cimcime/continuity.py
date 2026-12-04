@@ -75,6 +75,7 @@ def run_once(
     usage: Callable[[], dict] | None = None,
     running: Callable[[], bool] | None = None,
     restart: Callable[[], bool] | None = None,
+    refresh: Callable[[], str] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -87,6 +88,12 @@ def run_once(
     usage = usage or (lambda: usage_guard.check(d, now))
     running = running or service.is_running
     restart = restart or service.restart
+    # Keep the usage snapshot fresh while idle (queue 135); never blocks or fails the pass.
+    refresh = refresh or (lambda: usage_guard.refresh_if_stale(d, now, paused=queue.paused()))
+    try:
+        refreshed = refresh()
+    except Exception as e:  # noqa: BLE001
+        refreshed = f"refresh-error {type(e).__name__}"
 
     decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running)
     if decision == "nudge" and not dry_run:
@@ -100,7 +107,7 @@ def run_once(
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))}"
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} {refreshed}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")

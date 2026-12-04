@@ -20,7 +20,7 @@ from typing import Callable
 from cimcime import service, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
-from cimcime.workqueue import STALL_AFTER_S, WorkQueue, state_dir
+from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
@@ -29,6 +29,7 @@ COOLDOWN_S = 20 * 60
 DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
 STARTUP_GRACE_S = 10 * 60
 DEFER_FALLBACK_S = 30 * 60
+STALL_ALARM_GAP_S = 6 * 3600  # minimum gap between two stall/queue alarms, whatever their cause
 
 
 def defer_until_from(usage: dict, now: float) -> float:
@@ -98,7 +99,12 @@ def run_once(
         refreshed = f"refresh-error {type(e).__name__}"
 
     trace: dict[str, object] = {}
-    decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace)
+    queue_unreadable = False
+    try:
+        decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace)
+    except QueueCorrupt:
+        # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
+        decision, reason, queue_unreadable = "error", "queue-unreadable", True
     if decision == "nudge" and not dry_run:
         if restart():
             nudges.append(now)
@@ -109,11 +115,12 @@ def run_once(
     state["nudges"] = nudges
     stall = ""
     if not dry_run:
-        stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm)
+        stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm, queue_unreadable)
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={len(queue.due(now))} preds[{_fmt_trace(trace)}] {refreshed}{stall}"
+    due = "?" if queue_unreadable else len(queue.due(now))
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={due} preds[{_fmt_trace(trace)}] {refreshed}{stall}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -124,36 +131,88 @@ def run_once(
 
 
 # Skips where waiting is intended or somebody else owns the case: the owner's usage rules
-# (defer / stop_dev), a busy session (it will claim work itself), the watchdog's unanswered-message
-# and service-down cases.
+# (defer / stop_dev), the watchdog's unanswered-message and service-down cases. A busy session is not
+# exempt as such: it stops the stall clock (see _stall_alarm).
 STALL_EXEMPT_USAGE = {"defer", "stop_dev"}
-STALL_EXEMPT_REASONS = {"busy", "unanswered-owner-message", "service-not-running"}
+STALL_EXEMPT_REASONS = {"unanswered-owner-message", "service-not-running"}
 
 
-def _stall_alarm(queue, now, decision, reason, trace, state, send) -> str:
-    """Tell the owner once per stall: a due item unclaimed for more than STALL_AFTER_S.
+def _session_busy(reason: str, trace: dict) -> bool:
+    """The session showed activity within IDLE_MIN. With a stale usage verdict _decide logs
+    `usage-unknown` below STALE_USAGE_IDLE_MIN, but under IDLE_MIN that session is just as busy."""
+    if reason.split()[0] == "busy":
+        return True
+    idle = trace.get("_idle_min")
+    return reason.startswith("usage-unknown") and idle is not None and idle < IDLE_MIN
 
-    A stall is identified by its longest-waiting item; `state["stall_alarm_item"]` remembers the one
-    already reported and is cleared when nothing is due or the queue is paused. Returns a log suffix.
+
+def _alarm_gap_open(state: dict, now: float) -> bool:
+    last = state.get("last_alarm_at")
+    return not isinstance(last, (int, float)) or now - last >= STALL_ALARM_GAP_S
+
+
+def _send(send, text: str) -> bool:
+    try:
+        return bool(send(text))
+    except Exception:  # noqa: BLE001 - an alarm failure must never break the driver pass
+        return False
+
+
+def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreadable=False) -> str:
+    """Tell the owner once per stall: a due item unclaimed for more than STALL_AFTER_S, or a queue the
+    driver cannot read. Returns a log suffix.
+
+    Once per stall: `stall_alarm_sent_at` is set when the alarm goes out and cleared only when nothing is
+    due or the queue is paused (an item claimed while others are still overdue is the same stall);
+    `queue_alarm_sent_at` likewise until the queue reads again. On top, no two alarms within
+    STALL_ALARM_GAP_S (`last_alarm_at`, never cleared).
+
+    The wait clock starts at the later of the item's due time and the last pass that saw the session busy
+    (`stall_busy_at`), so time the session spent legitimately working is not counted. This was chosen over
+    exempting `cooldown-20m` / `awaiting-session-start`: a session that is restarted and never comes up
+    produces only nudge / awaiting-session-start / cooldown passes, which an exemption would hide until
+    the daily cap (about 10 h); the busy clock still pages after 30 min because that session never shows
+    activity.
+
+    No quiet hours on purpose: a stall at night is when work should continue.
+
+    Known gaps, not covered here: (1) another Claude session writing transcripts in the same project
+    directory keeps the session "busy" forever, so the clock never runs; (2) if the driver job itself is not
+    running, nothing here runs at all (the daily drill exercises the decision, not the job's schedule).
     """
+    state.pop("stall_alarm_item", None)  # marker of the first version, keyed on an item id
+    if queue_unreadable:
+        if state.get("queue_alarm_sent_at") or not _alarm_gap_open(state, now):
+            return ""
+        sent = _send(send, "Cimcime: the work queue (queue.json) is unreadable, so the continuity driver cannot "
+                           "see or start due work. A copy is kept as queue.json.corrupt-*; fix or restore the file.")
+        if sent:
+            state["queue_alarm_sent_at"] = state["last_alarm_at"] = now
+        return " stall-alarm=sent" if sent else " stall-alarm=failed"
+    state.pop("queue_alarm_sent_at", None)
     due = queue.due(now)
     if queue.paused() or not due:
-        state.pop("stall_alarm_item", None)
+        state.pop("stall_alarm_sent_at", None)
+        state.pop("stall_busy_at", None)
+        return ""
+    if _session_busy(reason, trace):
+        state["stall_busy_at"] = now
         return ""
     if decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE or reason.split()[0] in STALL_EXEMPT_REASONS:
         return ""
-    oldest = min(due, key=lambda i: queue.due_at(i, now))
-    wait_s = now - queue.due_at(oldest, now)
-    if wait_s <= STALL_AFTER_S or state.get("stall_alarm_item") == oldest["id"]:
+    if state.get("stall_alarm_sent_at") or not _alarm_gap_open(state, now):
         return ""
-    text = (f"Cimcime: queue item {oldest['id']} has been due for {wait_s / 60:.0f} min and nothing has claimed it "
-            f"(driver is skipping: {reason.split()[0]}).")
-    try:
-        sent = bool(send(text))
-    except Exception:  # noqa: BLE001 - an alarm failure must never break the driver pass
-        sent = False
+    oldest = min(due, key=lambda i: queue.due_at(i, now))
+    due_since = queue.due_at(oldest, now)
+    busy_at = state.get("stall_busy_at")
+    clock_start = max(due_since, busy_at) if isinstance(busy_at, (int, float)) else due_since
+    if now - clock_start <= STALL_AFTER_S:
+        return ""
+    text = (f"Cimcime: queue item {oldest['id']} has been due for {(now - due_since) / 60:.0f} min and nothing has "
+            f"claimed it (driver is skipping: {reason.split()[0]}).")
+    sent = _send(send, text)
     if sent:
-        state["stall_alarm_item"] = oldest["id"]
+        state["stall_alarm_sent_at"] = state["last_alarm_at"] = now
     return " stall-alarm=sent" if sent else " stall-alarm=failed"
 
 
@@ -191,7 +250,7 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
 
 def _fmt_trace(trace: dict) -> str:
     """Every predicate evaluated this pass, so one line shows paused/due/usage/idle together."""
-    return " ".join(f"{k}={v}" for k, v in trace.items())
+    return " ".join(f"{k}={v}" for k, v in trace.items() if not k.startswith("_"))
 
 
 def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None) -> tuple[str, str]:
@@ -229,6 +288,7 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
         return "skip", "no-activity-data"
     idle_min = (now - newest) / 60
     trace["idle_min"] = f"{idle_min:.0f}"
+    trace["_idle_min"] = idle_min  # exact value for the stall alarm; not logged
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
     last = max(nudges, default=None)

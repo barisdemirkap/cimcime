@@ -396,11 +396,13 @@ def test_stall_alarm_once_per_stall(stalled):
     stalled.q.next(NOW + 7300)
     stalled.q.done(2)
     stalled.go(NOW + 7400, alarm=a)  # nothing due: the stall is over, the memory of it is cleared
-    assert "stall_alarm_item" not in json.loads((stalled.dir / "continuity.state.json").read_text())
-    later = NOW + 7400
-    (stalled.dir / "continuity.state.json").write_text(json.dumps({"nudges": [later - 60 * i for i in range(30)]}))
+    assert "stall_alarm_sent_at" not in json.loads((stalled.dir / "continuity.state.json").read_text())
+    later = NOW + continuity.STALL_ALARM_GAP_S
+    state = json.loads((stalled.dir / "continuity.state.json").read_text())
+    state["nudges"] = [later - 60 * i for i in range(30)]
+    (stalled.dir / "continuity.state.json").write_text(json.dumps(state))
     stalled.q.add("newer", now=later, not_before=later)
-    stalled.go(later + 31 * 60, alarm=a)  # daily-cap skip, new item waited 31 min
+    stalled.go(later + 31 * 60, alarm=a)  # daily-cap skip, new item waited 31 min, 6 h after the first alarm
     assert len(a.sent) == 2 and "item 3" in a.sent[1]
 
 
@@ -649,3 +651,133 @@ def test_validate_args_never_dispatches_commands_that_are_not_parse_first(monkey
     assert cli._PARSE_FIRST_COMMANDS.isdisjoint(cli._UNVALIDATED_LOCAL_COMMANDS)
     assert cli.validate_args(["nonsense"]) is not None
 
+
+
+# -- stall alarm: review of PR #186 ---------------------------------------------
+
+def _pass(d, t, idle_min, alarm, usage=NORMAL, nudges=None):
+    """One driver pass at time t with the session's newest activity idle_min ago."""
+    f = d.parent / "act.out"
+    f.write_text("x")
+    os.utime(f, (t - idle_min * 60, t - idle_min * 60))
+    if nudges is not None:
+        st = continuity._load(d / "continuity.state.json")
+        st["nudges"] = nudges
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "continuity.state.json").write_text(json.dumps(st))
+    return continuity.run_once(d, t, unanswered=lambda: None, activity_files=lambda: [f], usage=lambda: usage,
+                               running=lambda: True, restart=lambda: True, refresh=lambda: "r", alarm=alarm)
+
+
+def test_overdue_items_drained_in_order_alarm_once(tmp_path):
+    """Four overdue items claimed oldest-first, one per cycle, each cycle a cooldown skip: one alarm, not four."""
+    d = tmp_path / "state"
+    q = WorkQueue(d)
+    for n in range(4):
+        q.add(f"job{n}", now=NOW - 7200, not_before=NOW - 3600 + n)
+    a, t = Alarm(), NOW
+    for _ in range(4):
+        line = _pass(d, t, 11, a, nudges=[t - 12 * 60])
+        assert "cooldown-20m" in line
+        q.done(q.next(t)["id"])
+        t += 1500
+    assert len(a.sent) == 1
+
+
+def test_stall_alarm_gap_between_stalls(stalled):
+    """A new stall right after an old one ended does not page again inside STALL_ALARM_GAP_S."""
+    a = Alarm()
+    stalled.go(alarm=a)
+    stalled.q.done(2)
+    stalled.go(NOW + 600, alarm=a)  # nothing due: stall over
+    stalled.q.add("again", now=NOW + 600, not_before=NOW + 600)
+    state = json.loads((stalled.dir / "continuity.state.json").read_text())
+    state["nudges"] = [NOW + 600 + 39 * 60]
+    (stalled.dir / "continuity.state.json").write_text(json.dumps(state))
+    assert "decision=skip" in stalled.go(NOW + 600 + 41 * 60, alarm=a)  # new item 41 min due, 51 min after the alarm
+    assert len(a.sent) == 1
+    assert continuity.STALL_ALARM_GAP_S == 6 * 3600
+
+
+def test_no_stall_alarm_on_first_cooldown_pass_after_a_long_busy_stretch(tmp_path):
+    """The session was busy for two hours with an item due; the first idle pass (a cooldown) does not page:
+    the wait clock starts when the session was last seen busy."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 7200, not_before=NOW - 7200)
+    a = Alarm()
+    t = NOW - 7200
+    while t < NOW:
+        assert "busy" in _pass(d, t, 0, a)
+        t += 300
+    assert "cooldown-20m" in _pass(d, NOW + 300, 11, a, nudges=[NOW + 300 - 12 * 60])
+    assert a.sent == []
+    # ...but if nothing claims it for 30 more minutes of non-busy passes, it is a stall
+    for k in range(2, 9):
+        _pass(d, NOW + k * 300, 11 + k * 5, a, nudges=[NOW + k * 300 - 5 * 60])
+    assert len(a.sent) == 1
+
+
+def test_restarted_session_that_never_comes_up_still_alarms(tmp_path):
+    """Why the busy clock and not an exemption for cooldown/awaiting-session-start: a session that is
+    restarted every 20 min and never shows activity only ever produces nudge/awaiting/cooldown passes."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW, not_before=NOW)
+    a = Alarm()
+    f = tmp_path / "act.out"
+    f.write_text("x")
+    os.utime(f, (NOW - 86400, NOW - 86400))
+    reasons = set()
+    for k in range(0, 9):
+        t = NOW + k * 300
+        line = continuity.run_once(d, t, unanswered=lambda: None, activity_files=lambda: [f], usage=lambda: NORMAL,
+                                   running=lambda: True, restart=lambda: True, refresh=lambda: "r", alarm=a)
+        reasons.add(line.split("reason=")[1].split()[0])
+    assert reasons <= {"due-work", "awaiting-session-start", "cooldown-20m"}
+    assert len(a.sent) == 1
+
+
+def test_no_stall_alarm_when_session_works_with_unknown_usage(tmp_path):
+    """idle 0 with a stale usage verdict logs usage-unknown, but the session is working: no alarm."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 3600, not_before=NOW - 45 * 60)
+    a = Alarm()
+    assert "usage-unknown idle_min=0" in _pass(d, NOW, 0, a, usage={"verdict": "unknown"})
+    assert a.sent == []
+
+
+def test_stall_alarm_with_unknown_usage_and_an_idle_session(tmp_path):
+    """usage-unknown at or above the idle threshold is not exempt: nothing wakes the session for 30 min."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 3600, not_before=NOW - 45 * 60)
+    a = Alarm()
+    assert "usage-unknown idle_min=15" in _pass(d, NOW, 15, a, usage={"verdict": "unknown"})
+    assert len(a.sent) == 1
+
+
+def test_unreadable_queue_alarms_once_from_the_driver_pass(tmp_path):
+    d = tmp_path / "state"
+    d.mkdir()
+    (d / "queue.json").write_text("{not json")
+    a = Alarm()
+    line = _pass(d, NOW, 60, a)
+    assert "queue-unreadable" in line and "stall-alarm=sent" in line
+    assert len(a.sent) == 1 and "unreadable" in a.sent[0]
+    _pass(d, NOW + 300, 60, a)
+    _pass(d, NOW + continuity.STALL_ALARM_GAP_S + 300, 60, a)  # still the same problem: once
+    assert len(a.sent) == 1
+    assert "queue-unreadable" in (d / "continuity.log").read_text()
+    # repaired and empty: the marker clears, a later unreadable queue pages again (after the gap)
+    (d / "queue.json").write_text("{}")
+    _pass(d, NOW + continuity.STALL_ALARM_GAP_S + 600, 60, a)
+    (d / "queue.json").write_text("garbage")
+    _pass(d, NOW + 2 * continuity.STALL_ALARM_GAP_S + 900, 60, a)
+    assert len(a.sent) == 2
+
+
+def test_unreadable_queue_alarm_failure_is_retried(tmp_path):
+    d = tmp_path / "state"
+    d.mkdir()
+    (d / "queue.json").write_text("{not json")
+    assert "stall-alarm=failed" in _pass(d, NOW, 60, Alarm(ok=False))
+    good = Alarm()
+    assert "stall-alarm=sent" in _pass(d, NOW + 300, 60, good) and len(good.sent) == 1

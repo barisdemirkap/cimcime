@@ -661,3 +661,53 @@ def test_tick_without_a_marked_transcript_never_rotates(world):
     t = Tick(world, enabled=True)
     frag, restarted = t.go(transcript=lambda: None)
     assert frag == "never reason=no-cimcime-transcript ctx=unknown" and not restarted
+
+
+def test_deduplicated_brief_records_the_new_time_and_session(world):
+    first = handoff.write(world["mem"], gather(world), 3_000)
+    later = handoff.gather(world["state"], world["db"], world["tr"], NOW + 3600, session_id="sess-2", context_tokens=170_000)
+    again = handoff.write(world["mem"], later, 3_000)
+    assert again["duplicate"] and again["summary_id"] == first["summary_id"]  # same row, restamped
+    mem = Memory(world["mem"])
+    try:
+        row = mem.handoff()
+    finally:
+        mem.close()
+    assert row["session_id"] == "sess-2" and row["created_at"].startswith(iso(NOW + 3600)[:19])
+    assert "by session sess-2" in row["body"] and "by session sess-1" not in row["body"]
+    assert "0.0 h ago, session sess-2" in handoff.latest_text(world["mem"], NOW + 3600)
+
+
+def test_latest_says_how_many_restarts_happened_after_the_brief(world):
+    handoff.write(world["mem"], gather(world), 3_000)
+    state = world["state"]
+    # the rotation that wrote this brief is logged in the same second: not a restart "after" it
+    rotation.append_log(state, f"{rotation._stamp(NOW)} rotated session=sess-1 ctx=162010 brief=summaries#1")
+    text = handoff.latest_text(world["mem"], NOW + 600, state_dir=state)
+    assert text.startswith("[summaries#1,") and "0 restarts recorded since" in text
+    (state / "continuity.state.json").write_text(json.dumps({"nudges": [NOW - 60, NOW + 60, NOW + 300]}))
+    rotation.append_log(state, f"{rotation._stamp(NOW + 400)} rotated session=sess-2 ctx=170000 brief=summaries#1")
+    text = handoff.latest_text(world["mem"], NOW + 600, state_dir=state)
+    first, second = text.splitlines()[:2]
+    assert first.startswith("NOTE: 3 session restarts happened after this brief")
+    assert "queue and message sections are history" in first and "live commands" in first
+    assert second.startswith("[summaries#1,") and "3 restarts recorded since" in second
+
+
+def test_latest_restart_count_unknown_when_state_is_unreadable(world):
+    handoff.write(world["mem"], gather(world), 3_000)
+    (world["state"] / "continuity.state.json").write_text("garbage")
+    text = handoff.latest_text(world["mem"], NOW + 600, state_dir=world["state"])
+    assert text.startswith("NOTE: restarts after this brief are unknown")
+
+
+def test_cli_handoff_latest_counts_restarts(world, monkeypatch, capsys):
+    from cimcime.cli import _local_command
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(world["state"]))
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(world["db"]))
+    monkeypatch.setenv("CIMCIME_MEMORY_DB", str(world["mem"]))
+    handoff.write(world["mem"], gather(world), 3_000)
+    (world["state"] / "continuity.state.json").write_text(json.dumps({"nudges": [NOW + 60]}))
+    assert _local_command(["handoff", "--latest"]) == 0
+    assert capsys.readouterr().out.startswith("NOTE: 1 session restart happened after this brief")

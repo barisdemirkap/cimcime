@@ -723,8 +723,8 @@ class Memory:
     def store_handoff(self, session_id: str | None, body: str, key: str, scope: str = DEFAULT_SCOPE) -> dict:
         """Store a deterministic handoff brief (`cimcime handoff`) as a summary row with
         source=HANDOFF_SOURCE. `key` is the text whose hash makes the call idempotent (the brief
-        without its timestamp line): when the newest stored brief of this scope has the same hash,
-        nothing is written and that row is returned. Never indexed for search (its lines are copies
+        without its timestamp line): when the newest stored brief of this scope has the same hash, no
+        row is added; that row is restamped (time, session id, body with its stamp line) and returned. Never indexed for search (its lines are copies
         of messages, decisions and queue items that are indexed or live elsewhere) and never used as
         the "Latest handoff" of `brief()`."""
         if not body.strip():
@@ -737,7 +737,12 @@ class Memory:
                 "SELECT id, content_hash FROM summaries WHERE source = ? AND scope = ? ORDER BY id DESC LIMIT 1",
                 (HANDOFF_SOURCE, scope)).fetchone()
             if latest and latest[1] == digest:
-                self._conn.rollback()
+                # Same content: keep the row, but restamp it with this write's time, session and stamp line,
+                # so the brief never shows an older session as its author.
+                self._conn.execute(
+                    "UPDATE summaries SET session_id = ?, created_at = ?, body = ?, token_estimate = ? WHERE id = ?",
+                    (session_id, self._now().astimezone(timezone.utc).isoformat(), body, estimate_tokens(body), latest[0]))
+                self._conn.commit()
                 return {"stored": False, "duplicate": True, "summary_id": latest[0]}
             self._ensure_scope(scope)
             summary_id = self._conn.execute(

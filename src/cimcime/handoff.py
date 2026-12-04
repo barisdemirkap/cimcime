@@ -21,7 +21,7 @@ Stored text is untrusted data, so the brief is wrapped and every item is one ine
 from __future__ import annotations
 
 import hashlib
-import sqlite3
+import json
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -253,8 +253,26 @@ def verify(memory_path: Path, summary_id: int, active_ids: list[int]) -> str | N
     return None
 
 
-def latest_text(memory_path: Path, now: float | None = None, stale_after_h: float = 6) -> str:
-    """The newest stored brief for `handoff --latest`, with its age; a note when there is none."""
+def restarts_after(state_dir: Path, since: float) -> int | None:
+    """Session restarts recorded after `since`, read-only: successful rotations in rotation.log plus the
+    continuity driver's nudges (its state keeps 24 h). Watchdog, deploy and manual restarts leave no
+    record here, so this is a lower bound. None when the driver state cannot be read."""
+    from cimcime import rotation
+
+    try:
+        nudges = json.loads((state_dir / "continuity.state.json").read_text(encoding="utf-8")).get("nudges", [])
+    except FileNotFoundError:
+        nudges = []
+    except (OSError, ValueError, AttributeError):
+        return None
+    n = sum(1 for t in nudges if isinstance(t, (int, float)) and t > since)
+    return n + sum(1 for r in rotation.rotations(state_dir) if r["at"] > since)
+
+
+def latest_text(memory_path: Path, now: float | None = None, stale_after_h: float = 6,
+                state_dir: Path | None = None) -> str:
+    """The newest stored brief for `handoff --latest`, with its age and the number of restarts since it
+    was written (when `state_dir` is given); a note when there is none."""
     from cimcime.memory import Memory
 
     if not memory_path.is_file():
@@ -267,9 +285,25 @@ def latest_text(memory_path: Path, now: float | None = None, stale_after_h: floa
     if row is None:
         return "No handoff brief stored yet. Use the live commands (queue, open-decisions, unanswered-messages)."
     now = time.time() if now is None else now
-    age_h = (now - _parse(row["created_at"]).timestamp()) / 3600
-    head = f"[summaries#{row['summary_id']}, stored {row['created_at'][:19]}Z, {age_h:.1f} h ago, session {row['session_id'] or 'unknown'}]"
+    written = _parse(row["created_at"]).timestamp()
+    age_h = (now - written) / 3600
+    head = f"[summaries#{row['summary_id']}, stored {row['created_at'][:19]}Z, {age_h:.1f} h ago, session {row['session_id'] or 'unknown'}"
+    note = ""
+    live = ("its queue and message sections are history: the live commands (queue list, open-decisions, "
+            "unanswered-messages) are the truth.")
+    if state_dir is not None:
+        n = restarts_after(state_dir, written)
+        if n is None:
+            head += ", restarts since unknown"
+            note = "NOTE: restarts after this brief are unknown (continuity state unreadable); " + live + "\n"
+        else:
+            head += f", {n} restart{'s' if n != 1 else ''} recorded since"
+            if n:
+                note = (f"NOTE: {n} session restart{'s' if n != 1 else ''} happened after this brief (at least; watchdog "
+                        f"and manual restarts are not recorded): this brief is not from the previous session, and "
+                        + live + "\n")
+    head += "]"
     if age_h > stale_after_h:
         head += (f"\nThis brief is older than {stale_after_h:g} h: the queue, open-decisions and unanswered-messages you"
                  " run now are newer than it; trust them where they differ.")
-    return head + "\n" + row["body"]
+    return note + head + "\n" + row["body"]

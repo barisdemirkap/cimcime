@@ -529,7 +529,7 @@ def _handoff_command(argv: list[str]) -> int:
     p.add_argument("--json", action="store_true", dest="as_json")
     args = p.parse_args(argv)
     if args.latest:
-        text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h)
+        text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
         print(json.dumps({"brief": text}, ensure_ascii=False) if args.as_json else text)
         return 0
     path = rotation.main_transcript()

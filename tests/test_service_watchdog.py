@@ -121,3 +121,20 @@ def test_claude_args_model_flag_only_when_set():
     a = fable.claude_args()
     assert a[a.index("--model") + 1] == "fable"
     assert "--model" in service.channel_shell_command(fable, "darwin")
+
+
+def test_fresh_session_gets_a_startup_prompt_as_last_argument():
+    # A headless session takes no turn until something prompts it: without an initial prompt
+    # every restart (boot, deploy, continuity nudge, watchdog) left an idle session that never
+    # ran the startup protocol (2026-12-04: 25 nudges, zero self-started sessions).
+    for spec in (_spec(), service.Spec(Path("/work"), "/bin/claude", "/bin/cimcime", "/bin", Path("/logs"), "fable")):
+        args = spec.claude_args()
+        assert args[-1] == service.STARTUP_PROMPT
+        assert not args[-2].startswith("--channels")  # never directly after a flag that could swallow it
+    assert "unanswered-messages" in service.STARTUP_PROMPT and "queue next" in service.STARTUP_PROMPT
+    assert "'" not in service.STARTUP_PROMPT  # the shell template in scripts/ single-quotes it
+
+
+def test_launchd_template_passes_the_same_startup_prompt():
+    template = (Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist").read_text(encoding="utf-8")
+    assert f"'{service.STARTUP_PROMPT}'</string>" in template

@@ -22,6 +22,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          clean: false  # same workspace as the live service: never wipe its logs/ and .venv (see deploy.yml)
       - name: Push main to cimcime (fast-forward only)
         env:
           CIMCIME_PUSH_TOKEN: ${{ secrets.CIMCIME_PUSH_TOKEN }}

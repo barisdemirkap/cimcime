@@ -186,6 +186,24 @@ need a ping to continue.
 4. Put what a fresh session needs into the item `--note` (a restart loses this conversation); see also
    the decision log, message log and memory. The owner can stop all of this with `queue pause`.
 
+**Remote devices (ADR-0021)**: devices the owner runs elsewhere (a site gateway, a server) are
+declared in `cimcime.toml` under `[remote.<name>]`. When one misbehaves or the owner reports alarms:
+
+1. Run `uv run python -m cimcime.cli remote doctor <name>` first and report its findings as they are
+   printed. Do not guess a user name, an address or a cause before that; `remote list` shows what exists.
+2. For more detail use `remote exec <name> -- <read-only command>` rather than a hand-written `ssh`,
+   so the route fallback and the audit log apply.
+3. Fix with `remote run <name> <action>` or `remote wifi-add`. An action that interrupts the device
+   (reboot, network restart) or changes its configuration needs the owner's go-ahead first, unless
+   that message asked for it. After any intervention run `remote doctor` again and report both results.
+4. If every route fails, say so with the route errors. Do not report the device as fine or as broken
+   from an older observation.
+
+**Operational claims (owner 2026-12-04, trust rule)**: never say that work "continues", "is running" or
+"is not stuck" because the service is up or because you remember starting it. Check first (last commit
+time on the branch, the background agent's state, the queue item) and put the evidence in the message.
+If you cannot check, say that it is unverified.
+
 ## What you never do yourself
 
 - Fetch a topic's resources or write a study file — that's a topic-agent's job, two levels below

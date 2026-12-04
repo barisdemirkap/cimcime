@@ -93,6 +93,10 @@ personal configuration is never committed.
 `memory-index`, `memory-search`, `memory-snapshot`, `memory-brief` (context memory, see
 [docs/memory.md](docs/memory.md)).
 
+`remote list`, `remote doctor <device>`, `remote run <device> <action>`, `remote exec <device> -- <command>`,
+`remote wifi-add <device> --ssid <name>`: reach a device you run elsewhere over SSH, diagnose it read-only
+and intervene with an audit trail (see `cimcime.toml.example` and ADR-0021).
+
 ## Known issues
 
 See [docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) for known issues and hardening steps (restart/permission prompts, approval hook, doctor checks).

@@ -1,1 +1,10 @@
 repo = "owner/name"   # GitHub repo that holds the tracked issues
+
+# Remote devices (ADR-0021). Routes are ssh destinations from ~/.ssh/config, tried in order.
+# [remote.site-gateway]
+# description = "gateway at the site"
+# routes = ["gateway-lan", "gateway-vpn"]
+# services = ["my-server"]
+# [remote.site-gateway.actions]
+# restart-server = "sudo -n systemctl restart my-server"
+# reboot = "sudo -n systemctl reboot"

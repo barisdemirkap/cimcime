@@ -414,6 +414,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv and argv[0] == "remote":
+        from cimcime import remote
+
+        return remote.run(argv[1:])
     if argv and argv[0] == "eval-memory":
         return _eval_memory_command(argv[1:])
     if argv and argv[0] in {"export-data", "delete-data"}:

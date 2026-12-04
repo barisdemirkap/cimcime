@@ -46,3 +46,13 @@ trusts and gives a clean session that runs the startup protocol.
   which idleness triggers the next nudge.
 - Not installed by tests or by this change; `cimcime service install` installs it and `cimcime doctor` warns when
   due items exist without it.
+
+## Addendum 2026-12-05: a restarted session needs a first prompt
+
+The decision assumed that a restarted session "runs the startup protocol". It does not: a headless session
+takes no turn until something prompts it. On 2026-12-04 the driver restarted the session 25 times, no session
+started work by itself (every transcript that day begins with an owner message), and the daily cap ran out.
+The service now passes an initial prompt (`service.STARTUP_PROMPT`, also in the launchd template) on every
+start, so boot, deploy, nudge and watchdog restart all lead into the startup protocol. The deploy workflow
+also stopped restarting the session for pushes that change nothing a running session has loaded, and stopped
+wiping `logs/` on checkout.

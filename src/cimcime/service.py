@@ -32,6 +32,15 @@ CHANNEL_PROMPT = (
     "see this terminal. ALWAYS answer them by calling the telegram reply tool with the chat_id "
     "from the tag; plain text output is never delivered."
 )
+# A headless session takes no turn until something prompts it, so every start (boot, deploy,
+# continuity nudge, watchdog restart) passes this as the initial prompt. Without it a restarted
+# session sat idle until the owner wrote (2026-12-04: 25 nudges, zero self-started sessions).
+# No single quotes: scripts/com.cimcime.telegram-channel.plist single-quotes the same text.
+STARTUP_PROMPT = (
+    "Session start. Run your startup protocol now: unanswered-messages first, then open-decisions, "
+    "then queue next, and keep working through the queue. Verify state with a live check before "
+    "you report it."
+)
 CHANNEL_SETTINGS = '{"enabledPlugins":{"telegram@claude-plugins-official":true}}'
 
 
@@ -56,7 +65,7 @@ class Spec:
         ]
         if self.model:
             args += ["--model", self.model]
-        return args
+        return args + [STARTUP_PROMPT]  # positional prompt last, after every flag value
 
 
 def _sh_quote(s: str) -> str:

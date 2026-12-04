@@ -106,6 +106,12 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
 
     un = watchdog.oldest_unanswered(default_path(), now)
     out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}")
+    try:
+        from cimcime.workqueue import ledger_summary
+
+        out.append(ledger_summary())
+    except Exception as exc:  # status must never crash
+        out.append(f"queue wait: unknown ({exc})")
     health = _tail(data_dir() / "logs" / "health.log", 3)
     out.append("watchdog health (last 3):")
     out += [f"  {h}" for h in health] or ["  (no health.log yet)"]

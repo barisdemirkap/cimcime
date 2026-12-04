@@ -7,6 +7,7 @@ activity), the service state, the watchdog health log, and the Telegram message 
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,6 +69,70 @@ def parse_transcript(path: Path) -> dict:
     return {"trail": trail[-8:], "running": list(pending.values()), "last_event": last}
 
 
+_NOTIFICATION_RE = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+_TASK_ID_RE = re.compile(r"<task-id>\s*([^<\s]+)\s*</task-id>")
+_TOOL_USE_ID_RE = re.compile(r"<tool-use-id>\s*([^<\s]+)\s*</tool-use-id>")
+_STATUS_RE = re.compile(r"<status>\s*([^<\s]+)\s*</status>")
+# A notification with one of these statuses (or none we recognise as live) ends a background task.
+# Unknown statuses count as still running: the safe side for anything that restarts the session.
+_LIVE_STATUSES = {"running", "pending", "started", "in_progress"}
+
+
+def session_work(path: Path) -> dict:
+    """What the session has started and not finished, read from the WHOLE transcript (not the tail):
+
+    - ``in_flight``: tool calls with no tool_result yet (as `parse_transcript` finds them);
+    - ``background``: Agent runs and Bash commands launched in the background (their tool_result
+      carries ``toolUseResult.isAsync``/``agentId`` or ``backgroundTaskId``) for which no
+      ``<task-notification>`` with a final status has arrived. A restart kills all of these.
+
+    Each entry is ``(timestamp, description)``; background entries also carry the task id. Shapes
+    verified against Claude Code transcripts of 2026-12 (field names only); unknown shapes are ignored.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return {"in_flight": [], "background": []}
+    pending: dict[str, tuple[str, str]] = {}
+    launched: dict[str, tuple[str, str, str]] = {}  # task id -> (ts, desc, tool_use_id)
+    finished: set[str] = set()
+    for line in lines:
+        if "<task-notification>" in line:
+            for block in _NOTIFICATION_RE.findall(line):
+                status = _STATUS_RE.search(block)
+                if status and status.group(1).lower() not in _LIVE_STATUSES:
+                    finished.update(_TASK_ID_RE.findall(block))
+                    finished.update(_TOOL_USE_ID_RE.findall(block))
+        if '"assistant"' not in line and '"user"' not in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if d.get("type") not in ("assistant", "user") or d.get("isSidechain"):
+            continue
+        ts = d.get("timestamp") or ""
+        content = (d.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                pending[block.get("id", "")] = (ts, describe_tool(block.get("name", "?"), block.get("input") or {}))
+            elif block.get("type") == "tool_result":
+                use_id = block.get("tool_use_id", "")
+                started = pending.pop(use_id, (ts, "unknown tool"))
+                result = d.get("toolUseResult")
+                if isinstance(result, dict):
+                    task = (result.get("agentId") if result.get("isAsync") else None) or result.get("backgroundTaskId")
+                    if task:
+                        launched[str(task)] = (started[0], started[1], use_id)
+    background = [(ts, desc, task) for task, (ts, desc, use_id) in launched.items()
+                  if task not in finished and use_id not in finished]
+    return {"in_flight": list(pending.values()), "background": background}
+
+
 def _age(ts: str | None, now: datetime) -> str:
     if not ts:
         return "unknown"
@@ -103,6 +168,14 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
         out += [f"  - {_age(ts, now)}: {desc}" for ts, desc in info["trail"]] or ["  (none)"]
     else:
         out.append("session transcript: none found")
+    try:
+        from cimcime import rotation
+        from cimcime.workqueue import state_dir
+
+        out += rotation.status_lines(state_dir(), now.timestamp(),
+                                     transcript=rotation.main_transcript(rotation.transcript_root(workdir)))
+    except Exception as exc:  # status must never crash
+        out.append(f"context: unknown ({type(exc).__name__})")
 
     un = watchdog.oldest_unanswered(default_path(), now)
     out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}")

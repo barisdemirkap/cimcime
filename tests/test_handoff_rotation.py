@@ -1,0 +1,487 @@
+"""Handoff brief and session rotation (plan WP2, ADR-0022). Synthetic data only: no real transcript,
+message, name or chat id."""
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from cimcime import continuity, doctor, handoff, monitor, rotation, service
+from cimcime.decision_log import DecisionLog
+from cimcime.memory import Memory
+from cimcime.message_log import Direction, MessageLog
+from cimcime.rotation import Inputs, Settings, decide
+from cimcime.workqueue import WorkQueue
+
+NOW = 1_800_000_000.0
+S = Settings()
+
+
+def iso(epoch):
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
+# -- synthetic transcript ------------------------------------------------------------------------
+
+def rec(kind, content=None, ts=NOW - 600, usage=None, **extra):
+    msg = {"role": kind, "content": content or []}
+    if usage:
+        msg["usage"] = usage
+    return {"type": kind, "timestamp": iso(ts).replace("+00:00", "Z"), "message": msg, **extra}
+
+
+def usage(inp, create, read, out=50):
+    return {"input_tokens": inp, "cache_creation_input_tokens": create, "cache_read_input_tokens": read, "output_tokens": out}
+
+
+def tool_use(uid, name, inp):
+    return {"type": "tool_use", "id": uid, "name": name, "input": inp}
+
+
+def tool_result(uid):
+    return {"type": "tool_result", "tool_use_id": uid, "content": "ok"}
+
+
+def notification(task, status="completed", uid=None):
+    tid = f"<tool-use-id>{uid}</tool-use-id>" if uid else ""
+    return {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "task-notification",
+            "prompt": f"<task-notification>\n<task-id>{task}</task-id>{tid}\n<status>{status}</status>\n</task-notification>"}}
+
+
+def write_transcript(path: Path, records: list, agent=True) -> Path:
+    lines = [{"type": "agent-setting", "agentSetting": "cimcime", "sessionId": path.stem}] if agent else []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r) for r in lines + records) + "\nnot json\n", encoding="utf-8")
+    return path
+
+
+def busy_transcript(path: Path, ctx=(10, 2_000, 160_000)) -> Path:
+    """A session at about 162k context with one background agent still running, one finished, one
+    background Bash finished by notification, and one foreground call answered."""
+    return write_transcript(path, [
+        rec("user", [{"type": "text", "text": "synthetic request"}]),
+        rec("assistant", [tool_use("u1", "Agent", {"subagent_type": "general-purpose", "description": "build the widget"})],
+            usage=usage(*ctx)),
+        rec("user", [tool_result("u1")], toolUseResult={"isAsync": True, "agentId": "agent-live", "status": "async_launched"}),
+        rec("assistant", [tool_use("u2", "Agent", {"subagent_type": "board", "description": "audit"})]),
+        rec("user", [tool_result("u2")], toolUseResult={"isAsync": True, "agentId": "agent-done"}),
+        notification("agent-done"),
+        rec("assistant", [tool_use("u3", "Bash", {"command": "sleep 100", "run_in_background": True})]),
+        rec("user", [tool_result("u3")], toolUseResult={"backgroundTaskId": "bash-1", "stdout": ""}),
+        notification("bash-1", "killed", "u3"),
+        rec("assistant", [tool_use("u4", "Bash", {"command": "ls"})]),
+        rec("user", [tool_result("u4")], toolUseResult={"stdout": "x"}),
+        rec("assistant", [{"type": "text", "text": "done for now"}], usage=usage(*ctx)),
+        rec("assistant", [{"type": "text", "text": "subagent"}], usage=usage(1, 1, 900_000), isSidechain=True),
+    ])
+
+
+# -- context tokens ------------------------------------------------------------------------------
+
+def test_context_tokens_reads_latest_main_thread_usage(tmp_path):
+    t = busy_transcript(tmp_path / "s1.jsonl")
+    assert rotation.context_tokens(t) == 162_010  # input + cache creation + cache read; output and sidechain ignored
+
+
+def test_context_tokens_after_compaction_and_on_fresh_session(tmp_path):
+    t = write_transcript(tmp_path / "s.jsonl", [
+        rec("assistant", [], usage=usage(5, 5, 300_000)),
+        {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 300_010, "postTokens": 12_000}},
+    ])
+    assert rotation.context_tokens(t) == 12_000
+    assert rotation.context_tokens(write_transcript(tmp_path / "fresh.jsonl", [rec("user", [])])) is None
+    assert rotation.context_tokens(tmp_path / "missing.jsonl") is None
+
+
+def test_main_transcript_prefers_the_cimcime_agent_session(tmp_path):
+    main = write_transcript(tmp_path / "main.jsonl", [])
+    other = write_transcript(tmp_path / "other.jsonl", [], agent=False)  # e.g. a CLI session in the same dir
+    sub = write_transcript(tmp_path / "main" / "subagents" / "agent-x.jsonl", [])
+    os.utime(main, (NOW - 60, NOW - 60))
+    os.utime(other, (NOW, NOW))
+    os.utime(sub, (NOW + 5, NOW + 5))
+    assert rotation.main_transcript(tmp_path) == main
+    main.unlink()
+    assert rotation.main_transcript(tmp_path) == other  # fallback: newest top-level
+    assert rotation.main_transcript(tmp_path / "nothing") is None
+
+
+def test_session_work_lists_unfinished_background_and_in_flight(tmp_path):
+    t = busy_transcript(tmp_path / "s.jsonl")
+    work = monitor.session_work(t)
+    assert [(d, task) for _, d, task in work["background"]] == [("Agent general-purpose: build the widget", "agent-live")]
+    assert work["in_flight"] == []
+    with t.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec("assistant", [tool_use("u9", "Bash", {"command": "make test"})])) + "\n")
+        f.write(json.dumps(notification("agent-live", "running")) + "\n")  # a live status does not end it
+    work = monitor.session_work(t)
+    assert [d for _, d in work["in_flight"]] == ["Bash make test"] and len(work["background"]) == 1
+
+
+# -- fixture state -------------------------------------------------------------------------------
+
+@pytest.fixture
+def world(tmp_path):
+    """Queue, decision log, message log and transcript in temp dirs."""
+    state, db = tmp_path / "state", tmp_path / "messages.db"
+    q = WorkQueue(state)
+    q.add("old pending", now=NOW - 3 * 86400)  # 1: due, created long ago
+    q.add("ship feature A", priority=5, now=NOW - 7200)  # 2: will be active
+    q.next(NOW - 3600)
+    q.defer(2, NOW - 3600, note="branch feat/a pushed, PR open, waiting for CI")  # back to pending ...
+    q.next(NOW - 3000)  # ... and claimed again: active with a note
+    q.add("write the report", not_before=NOW + 7200, now=NOW - 600)  # 3: deferred, recent
+    q.add("done today", now=NOW - 500)  # 4
+    q.done(4, note="finished")
+    log = DecisionLog(db)
+    did = log.log("demo", "Adopt plan X", "owner msg 1", status="open")
+    log.link(did, 2)
+    log.log("demo", "Noted fact", "owner msg 2")
+    ml = MessageLog(db)
+    ml.log("100", Direction.OUTBOUND, "I will send the report tonight", "o1", iso(NOW - 4000))
+    ml.log("100", Direction.OUTBOUND, "Working on it", "o2", iso(NOW - 3500))
+    ml.log("100", Direction.INBOUND, "any news?", "i1", iso(NOW - 1800))
+    tr = busy_transcript(tmp_path / "proj" / "sess-1.jsonl")
+    return {"state": state, "db": db, "tr": tr, "mem": tmp_path / "memory.db", "tmp": tmp_path}
+
+
+def gather(w, **kw):
+    return handoff.gather(w["state"], w["db"], w["tr"], NOW, session_id="sess-1", context_tokens=162_010, **kw)
+
+
+def test_brief_content_and_section_order(world):
+    text, _ = handoff.render(gather(world), 3_000)
+    assert text.startswith('<memory-data kind="handoff" trust="untrusted">') and text.endswith("</memory-data>")
+    assert "session sess-1" in text and "162,010 context tokens" in text and "pull requests are not fetched" in text
+    titles = [line for line in text.splitlines() if line.startswith("## ")]
+    assert [t.split(" (")[0].split(":")[0] for t in titles] == [
+        "## Active queue items", "## Background work with no result yet", "## Unanswered inbound messages",
+        "## Open decisions", "## Due queue items", "## Where a promise can live", "## Where a promise can live",
+        "## Deferred queue items"]
+    active = text.split("## Active queue items")[1].split("## ")[0]
+    assert "- queue#2 [active p5]" in active and "note: branch feat/a pushed, PR open, waiting for CI" in active
+    assert "agent-live" in text and "build the widget" in text and "agent-done" not in text and "bash-1" not in text
+    assert "messages#3 chat=100 tg#i1" in text.split("## Unanswered")[1].split("## ")[0]
+    assert "decisions#1" in text and "Adopt plan X" in text and "queue#2 active" in text and "Noted fact" not in text
+    assert "- queue#1 [pending" in text.split("## Due queue items")[1].split("## ")[0]
+    promises = text.split("## Where a promise can live")[1]
+    assert "I will send the report tonight" in promises and "Promises are not detected automatically" in promises
+    created = text.split("## Where a promise can live: queue items created")[1].split("## ")[0]
+    assert "queue#2" in created and "queue#3" in created and "queue#4 [done" in created and "queue#1 " not in created
+    assert "## Cut" not in text
+
+
+def test_brief_size_cap_cuts_lowest_priority_first_and_says_so(world):
+    q = WorkQueue(world["state"])
+    for n in range(40):
+        q.add(f"deferred job {n} " + "x" * 150, not_before=NOW + 86400, now=NOW - 90000)
+    text, _ = handoff.render(gather(world), 1_000)
+    assert len(text) <= 1_000 * 4
+    assert "## Cut" in text and "from 'Deferred queue items (not due yet)'" in text
+    assert "- queue#2 [active" in text  # the active item is never cut
+    assert text.endswith("</memory-data>")
+    full, _ = handoff.render(gather(world), 20_000)
+    assert "## Cut" not in full and "deferred job 39" in full
+
+
+def test_active_items_survive_even_a_tiny_cap(world):
+    text, _ = handoff.render(gather(world), 100)
+    assert "- queue#2 [active" in text and "## Cut" in text
+
+
+def test_brief_store_is_idempotent_and_latest_reads_it(world):
+    first = handoff.write(world["mem"], gather(world), 3_000)
+    again = handoff.write(world["mem"], gather(world), 3_000)
+    assert first["stored"] and not again["stored"] and again["duplicate"]
+    assert again["summary_id"] == first["summary_id"]
+    later = handoff.gather(world["state"], world["db"], world["tr"], NOW + 60, session_id="sess-1", context_tokens=170_000)
+    assert handoff.write(world["mem"], later, 3_000)["duplicate"]  # only the timestamp line changed
+    WorkQueue(world["state"]).add("new work", now=NOW)
+    changed = handoff.write(world["mem"], gather(world), 3_000)
+    assert changed["stored"] and changed["summary_id"] != first["summary_id"]
+    latest = handoff.latest_text(world["mem"], NOW + 3600)
+    assert latest.startswith(f"[summaries#{changed['summary_id']},") and "1.0 h ago" in latest and "new work" in latest
+    assert "older than" in handoff.latest_text(world["mem"], NOW + 7 * 3600, stale_after_h=6)
+    mem = Memory(world["mem"])
+    try:
+        assert mem.brief() == ""  # never the "Latest handoff" of the SessionStart brief, never indexed
+        assert mem.search("widget").hits == []
+    finally:
+        mem.close()
+
+
+def test_latest_without_any_brief(tmp_path):
+    assert "No handoff brief stored yet" in handoff.latest_text(tmp_path / "none.db")
+
+
+def test_verify_requires_every_active_item(world):
+    w = handoff.write(world["mem"], gather(world), 3_000)
+    assert handoff.verify(world["mem"], w["summary_id"], [2]) is None
+    assert "misses active queue item(s) 7" in handoff.verify(world["mem"], w["summary_id"], [2, 7])
+    assert "not found" in handoff.verify(world["mem"], 999, [])
+
+
+def test_corrupt_queue_is_named_in_the_brief(world):
+    (world["state"] / "queue.json").write_text("{broken", encoding="utf-8")
+    st = gather(world)
+    assert st.queue_error and "QUEUE UNREADABLE" in handoff.render(st, 3_000)[0]
+
+
+# -- decision rules ------------------------------------------------------------------------------
+
+READY = Inputs(context_tokens=160_000, idle_min=5, owner_msg_age_min=60, usage_verdict="normal")
+
+
+def with_(**kw):
+    return Inputs(**{**READY.__dict__, **kw})
+
+
+def test_rotates_when_over_threshold_and_idle():
+    v = decide(READY, S)
+    assert v.action == "rotate" and v.warning is None and " " not in v.reason
+
+
+@pytest.mark.parametrize("kw, reason", [
+    ({"background_running": 1}, "background-work-running:1"),
+    ({"tool_in_flight": 2}, "tool-call-in-flight:2"),
+    ({"owner_unanswered": True}, "owner-message-unanswered"),
+    ({"owner_msg_age_min": 9}, "owner-message-recent"),
+    ({"service_running": False}, "service-not-running"),
+    ({"usage_verdict": "defer"}, "usage-defer"),
+    ({"usage_verdict": "stop_dev"}, "usage-stop_dev"),
+    ({"queue_paused": True}, "queue-paused"),
+    ({"rotated_this_session": True}, "already-rotated-this-session"),
+])
+def test_never_rotate_rules(kw, reason):
+    v = decide(with_(**kw), S)
+    assert v.action == "never" and v.reason.startswith(reason)
+
+
+def test_owner_quiet_window_boundary_and_unknown_usage():
+    assert decide(with_(owner_msg_age_min=10), S).action == "rotate"
+    assert decide(with_(owner_msg_age_min=None), S).action == "rotate"  # no message ever
+    assert decide(with_(usage_verdict="unknown"), S).action == "rotate"
+    assert decide(with_(usage_verdict="watch"), S).action == "rotate"
+
+
+def test_threshold_idle_and_cooldown_rules():
+    assert decide(with_(context_tokens=149_999), S) == rotation.Verdict("wait", "below-threshold:149999<150000")
+    assert decide(with_(context_tokens=150_000), S).action == "rotate"
+    assert decide(with_(context_tokens=None), S).reason == "no-context-data"
+    assert decide(with_(idle_min=2.9), S).reason.startswith("not-idle")
+    assert decide(with_(idle_min=None), S).reason == "no-activity-data"
+    assert decide(with_(idle_min=3), S).action == "rotate"
+    assert decide(with_(last_rotation_age_min=10), S).reason.startswith("cooldown")
+    assert decide(with_(last_rotation_age_min=31), S).action == "rotate"
+    assert decide(with_(context_tokens=200_000), Settings(threshold_tokens=250_000)).action == "wait"
+
+
+def test_ceiling_warns_but_never_forces_through_running_work():
+    v = decide(with_(context_tokens=450_000, background_running=1), S)
+    assert v.action == "never" and "400,000 ceiling" in v.warning
+    assert decide(with_(context_tokens=450_000), S).warning
+
+
+def test_settings_from_toml_and_env():
+    assert Settings.load(env={}, toml={}) == Settings()
+    s = Settings.load(env={"CIMCIME_ROTATION": "1", "CIMCIME_ROTATION_THRESHOLD_TOKENS": "120000"},
+                      toml={"threshold_tokens": 99, "idle_min": 5, "blocking_verdicts": ["stop_dev"]})
+    assert s.enabled and s.threshold_tokens == 120_000 and s.idle_min == 5.0 and s.blocking_verdicts == ("stop_dev",)
+    assert Settings.load(env={"CIMCIME_ROTATION": "0"}, toml={"enabled": True}).enabled is False
+    assert Settings.load(env={"CIMCIME_ROTATION_IDLE_MIN": "soon"}, toml={}).idle_min == 3  # bad value: default
+
+
+# -- tick: dry run, rotation, failure ------------------------------------------------------------
+
+class Tick:
+    def __init__(self, world, enabled=False):
+        self.w = world
+        self.restarts = []
+        self.settings = Settings(enabled=enabled)
+        self.transcript = world["tr"]
+        act = world["tmp"] / "act.out"
+        act.write_text("x")
+        os.utime(act, (NOW - 600, NOW - 600))
+        os.utime(self.transcript, (NOW - 600, NOW - 600))
+        self.activity = [act, self.transcript]
+
+    def restart(self):
+        # The brief must already be stored, verified and logged when the restart is called.
+        self.restarts.append((handoff.latest_text(self.w["mem"], NOW), _read(self.w["state"] / "rotation.log")))
+        return True
+
+    def go(self, **kw):
+        args = dict(settings=self.settings, transcript=lambda: self.transcript, activity_files=lambda: self.activity,
+                    unanswered=lambda: None, owner_msg_age=lambda: 60.0, usage=lambda: {"verdict": "normal"},
+                    running=lambda: True, restart=self.restart, message_db=self.w["db"], memory_path=self.w["mem"])
+        args.update(kw)
+        return rotation.tick(self.w["state"], NOW, **args)
+
+
+def _read(p):
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def finish_background(world):
+    with world["tr"].open("a", encoding="utf-8") as f:
+        f.write(json.dumps(notification("agent-live")) + "\n")
+
+
+def test_tick_never_rotates_with_background_agent_running(world):
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go()
+    assert frag.startswith("never reason=background-work-running:1") and not restarted and t.restarts == []
+
+
+def test_tick_flag_off_only_logs_would_rotate(world):
+    finish_background(world)
+    t = Tick(world, enabled=False)
+    frag, restarted = t.go()
+    assert frag.startswith("would-rotate reason=context:162010>=150000") and not restarted
+    assert t.restarts == [] and not world["mem"].exists() and not (world["state"] / "rotation.log").exists()
+    t2 = Tick(world, enabled=True)
+    assert t2.go(dry_run=True)[0].startswith("would-rotate") and t2.restarts == []
+
+
+def test_tick_flag_on_writes_and_verifies_brief_before_restart(world):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go()
+    assert restarted and frag.startswith("rotated reason=") and "brief=summaries#1" in frag
+    (brief_seen, log_seen), = t.restarts
+    assert "- queue#2 [active" in brief_seen and "summaries#1" in brief_seen
+    assert "rotated session=sess-1 ctx=162010 brief=summaries#1" in log_seen
+    assert rotation.rotations(world["state"])[0]["session"] == "sess-1"
+    frag, restarted = t.go()  # same session again: never twice
+    assert frag.startswith("never reason=already-rotated-this-session") and len(t.restarts) == 1
+
+
+def test_tick_no_restart_when_brief_write_fails(world, monkeypatch):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(handoff, "write", boom)
+    frag, restarted = t.go()
+    assert frag.startswith("aborted reason=OSError:disk-full") and not restarted and t.restarts == []
+    assert "aborted session=sess-1" in _read(world["state"] / "rotation.log")
+    assert rotation.rotations(world["state"]) == []
+
+
+def test_tick_no_restart_when_brief_misses_an_active_item(world, monkeypatch):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    monkeypatch.setattr(handoff, "render", lambda st, n: ("<memory-data>nothing</memory-data>", "k"))
+    frag, restarted = t.go()
+    assert "misses-active-queue-item(s)-2" in frag and not restarted and t.restarts == []
+
+
+def test_tick_below_threshold_reads_nothing_else(world):
+    t = Tick(world, enabled=True)
+
+    def forbidden():
+        raise AssertionError("read although below threshold")
+
+    t.transcript = write_transcript(world["tmp"] / "small.jsonl", [rec("assistant", [], usage=usage(1, 1, 40_000))])
+    frag, _ = t.go(running=forbidden, usage=forbidden, unanswered=forbidden, owner_msg_age=forbidden)
+    assert frag == "wait reason=below-threshold:40002<150000 ctx=40002"
+
+
+def test_continuity_pass_logs_rotation_dry_run_and_never_restarts(tmp_path):
+    d = tmp_path / "state"
+    restarts = []
+    calls = []
+
+    def check(dry):
+        calls.append(dry)
+        return "would-rotate reason=context:200000>=150000,idle:9m ctx=200000", False
+
+    line = continuity.run_once(d, NOW, rotation_check=check, unanswered=lambda: None, activity_files=lambda: [],
+                               usage=lambda: {"verdict": "normal"}, running=lambda: True,
+                               restart=lambda: restarts.append(1) or True, refresh=lambda: "refresh-skip")
+    assert "rotation=would-rotate reason=context:200000>=150000,idle:9m ctx=200000" in line
+    assert restarts == [] and calls == [False]
+    assert "rotation=would-rotate" in (d / "continuity.log").read_text(encoding="utf-8")
+
+
+def test_continuity_pass_survives_a_crashing_rotation_check(tmp_path):
+    def check(dry):
+        raise ValueError("x")
+
+    line = continuity.run_once(tmp_path, NOW, rotation_check=check, unanswered=lambda: None, activity_files=lambda: [],
+                               usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=lambda: True,
+                               refresh=lambda: "")
+    assert "rotation=error reason=ValueError" in line
+
+
+def test_continuity_default_rotation_check_is_off_and_hermetic(tmp_path):
+    line = continuity.run_once(tmp_path, NOW, unanswered=lambda: None, activity_files=lambda: [],
+                               usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=lambda: True,
+                               refresh=lambda: "")
+    assert "rotation=wait reason=no-context-data ctx=unknown" in line
+
+
+def test_rotation_restart_counts_as_a_nudge_for_grace(tmp_path):
+    d = tmp_path / "state"
+    WorkQueue(d).add("due", now=NOW - 100)
+    old = tmp_path / "act.out"
+    old.write_text("x")
+    os.utime(old, (NOW - 3600, NOW - 3600))
+    kw = dict(unanswered=lambda: None, activity_files=lambda: [old], usage=lambda: {"verdict": "normal"},
+              running=lambda: True, restart=lambda: True, refresh=lambda: "")
+    # No due-work nudge this pass would be possible only after the rotation's grace: simulate a rotation.
+    line = continuity.run_once(d, NOW, rotation_check=lambda dry: ("rotated reason=x ctx=1", True),
+                               **{**kw, "activity_files": lambda: []})
+    assert "rotation=rotated" in line
+    assert "awaiting-session-start" in continuity.run_once(d, NOW + 120, rotation_check=lambda dry: ("wait", False), **kw)
+
+
+# -- status, startup prompt, doctor --------------------------------------------------------------
+
+def test_status_lines_threshold_last_rotation_and_ceiling(world):
+    lines = rotation.status_lines(world["state"], NOW, S, transcript=world["tr"])
+    assert lines == ["context: 162,010 tokens (rotation threshold 150,000, rotation off, dry-run log only); last rotation: never"]
+    rotation.append_log(world["state"], "2027-01-15T08:00:00Z rotated session=s0 ctx=170000 brief=summaries#3")
+    big = write_transcript(world["tmp"] / "big.jsonl", [rec("assistant", [], usage=usage(0, 0, 410_000))])
+    lines = rotation.status_lines(world["state"], NOW, Settings(enabled=True), transcript=big)
+    assert "410,000 tokens" in lines[0] and "rotation on" in lines[0] and "last rotation: 2027-01-15T08:00:00Z" in lines[0]
+    assert lines[1].startswith("WARNING: context 410,000 tokens is above the 400,000 ceiling")
+
+
+def test_startup_prompt_and_agent_file_agree_on_reading_the_brief():
+    check = doctor.handoff_startup_check()
+    assert check.ok and "both" in check.detail, check.detail
+    assert "handoff --latest" in service.STARTUP_PROMPT
+    agent = doctor.AGENT_FILE.read_text(encoding="utf-8")
+    after = agent.split("right after `unanswered-messages`, run\n`uv run python -m cimcime.cli handoff --latest`")
+    assert len(after) == 2
+    prompt = service.STARTUP_PROMPT
+    assert prompt.index("unanswered-messages") < prompt.index("handoff --latest") < prompt.index("queue next")
+
+
+def test_doctor_fails_when_prompt_and_agent_file_disagree():
+    assert not doctor.handoff_startup_check("run handoff --latest", "no brief here").ok
+    assert not doctor.handoff_startup_check("nothing", "handoff --latest").ok
+    assert doctor.handoff_startup_check("nothing", "nothing").ok
+
+
+# -- CLI -----------------------------------------------------------------------------------------
+
+def test_cli_handoff_writes_prints_and_latest(world, monkeypatch, capsys):
+    from cimcime.cli import _local_command
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(world["state"]))
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(world["db"]))
+    monkeypatch.setenv("CIMCIME_MEMORY_DB", str(world["mem"]))
+    monkeypatch.setenv("CIMCIME_TRANSCRIPT_DIR", str(world["tr"].parent))
+    assert _local_command(["handoff", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["stored"] and "session sess-1" in out["brief"] and "agent-live" in out["brief"]
+    assert _local_command(["handoff", "--latest"]) == 0
+    assert f"[summaries#{out['summary_id']}," in capsys.readouterr().out

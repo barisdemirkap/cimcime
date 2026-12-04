@@ -1,0 +1,365 @@
+"""Session rotation (plan WP2, fix A; ADR-0022).
+
+The main session re-reads its whole context on every model call (measured 2026-11-07..12-03: mean
+about 175k tokens per call, p90 463k, max 951k, one compaction in 27 days). Rotation ends a session
+at about 150k context, at a safe point, after writing a handoff brief (`cimcime.handoff`) that the
+next session reads first.
+
+`decide()` is pure. `tick()` gathers its inputs and is called by every continuity driver pass; with
+rotation off (the default) it only reports what it would do, and the driver logs that in its
+predicate line (`rotation=would-rotate reason=...`). With it on, a rotation writes the brief, verifies
+it, appends to `rotation.log` and only then restarts the session through `service.restart`, the path
+the watchdog and the driver already use.
+
+Settings: defaults below, overridden by a `[rotation]` table in cimcime.toml, overridden by env vars
+(`CIMCIME_ROTATION=1` turns it on; `CIMCIME_ROTATION_<FIELD>` for the numbers, e.g.
+`CIMCIME_ROTATION_THRESHOLD_TOKENS`).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, fields, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+ENABLE_ENV = "CIMCIME_ROTATION"
+TRANSCRIPT_DIR_ENV = "CIMCIME_TRANSCRIPT_DIR"  # override of ~/.claude/projects/<slug of cwd>
+LOG_FILE = "rotation.log"
+AGENT_MARKER = b'"agentSetting":"cimcime"'
+_HEAD_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class Settings:
+    enabled: bool = False  # CIMCIME_ROTATION=1; off = dry run, log only
+    threshold_tokens: int = 150_000  # rotate at or above this context size ...
+    idle_min: float = 3  # ... once the session has been idle this long
+    owner_quiet_min: float = 10  # never within this long of the owner's last message
+    ceiling_tokens: int = 400_000  # above this, `status` warns; still no rotation through running work
+    cooldown_min: float = 30  # at most one rotation per this many minutes
+    brief_max_tokens: int = 3_000  # hard cap of the handoff brief
+    outbound_count: int = 5  # last outbound messages quoted in the brief (promise places)
+    promise_window_h: float = 24  # queue items created this recently are listed (promise places)
+    stale_brief_h: float = 6  # `handoff --latest` flags an older brief as stale
+    blocking_verdicts: tuple = ("defer", "stop_dev")  # usage verdicts that forbid a rotation
+
+    @classmethod
+    def load(cls, env: dict | None = None, toml: dict | None = None) -> "Settings":
+        env = os.environ if env is None else env
+        if toml is None:
+            try:
+                from cimcime.config import load_config
+
+                toml = load_config().get("rotation") or {}
+            except Exception:  # noqa: BLE001 - a broken config file must not stop the driver
+                toml = {}
+        s = cls()
+        values: dict = {}
+        for f in fields(cls):
+            raw = toml.get(f.name)
+            key = ENABLE_ENV if f.name == "enabled" else f"{ENABLE_ENV}_{f.name.upper()}"
+            if env.get(key) not in (None, ""):
+                raw = env[key]
+            if raw is None:
+                continue
+            default = getattr(s, f.name)
+            try:
+                if isinstance(default, bool):
+                    values[f.name] = raw if isinstance(raw, bool) else str(raw).strip().lower() in ("1", "true", "yes", "on")
+                elif isinstance(default, tuple):
+                    values[f.name] = tuple(raw) if isinstance(raw, (list, tuple)) else tuple(x.strip() for x in str(raw).split(",") if x.strip())
+                else:
+                    values[f.name] = type(default)(raw)
+            except (TypeError, ValueError):
+                continue  # a bad value keeps the default
+        return replace(s, **values)
+
+
+@dataclass(frozen=True)
+class Inputs:
+    context_tokens: int | None
+    idle_min: float | None = None  # minutes since the newest terminal/transcript write
+    tool_in_flight: int = 0
+    background_running: int = 0
+    owner_unanswered: bool = False
+    owner_msg_age_min: float | None = None  # minutes since the owner's last inbound message
+    usage_verdict: str | None = None
+    service_running: bool = True
+    queue_paused: bool = False
+    rotated_this_session: bool = False
+    last_rotation_age_min: float | None = None
+
+
+@dataclass(frozen=True)
+class Verdict:
+    action: str  # rotate | wait | never
+    reason: str  # one token, no spaces (it goes into the driver's log line)
+    warning: str | None = None  # owner-visible: context above the hard ceiling
+
+
+def decide(i: Inputs, s: Settings) -> Verdict:
+    """rotate: all rules hold. never: a safety rule forbids a rotation now (running work, the owner,
+    usage, the owner's pause switch). wait: safe, but not due (context below threshold, not idle long
+    enough, cooldown). Above the ceiling the verdict carries a warning; it never forces a rotation."""
+    ctx = i.context_tokens
+    warning = None
+    if ctx is not None and ctx >= s.ceiling_tokens:
+        warning = f"context {ctx:,} tokens is at or above the {s.ceiling_tokens:,} ceiling"
+    if ctx is None:
+        return Verdict("wait", "no-context-data")
+    if ctx < s.threshold_tokens:
+        return Verdict("wait", f"below-threshold:{ctx}<{s.threshold_tokens}", warning)
+    never = None
+    if i.queue_paused:
+        never = "queue-paused"
+    elif i.background_running:
+        never = f"background-work-running:{i.background_running}"
+    elif i.tool_in_flight:
+        never = f"tool-call-in-flight:{i.tool_in_flight}"
+    elif i.owner_unanswered:
+        never = "owner-message-unanswered"
+    elif i.owner_msg_age_min is not None and i.owner_msg_age_min < s.owner_quiet_min:
+        never = f"owner-message-recent:{i.owner_msg_age_min:.0f}m<{s.owner_quiet_min:g}m"
+    elif not i.service_running:
+        never = "service-not-running"
+    elif i.usage_verdict in s.blocking_verdicts:
+        never = f"usage-{i.usage_verdict}"
+    elif i.rotated_this_session:
+        never = "already-rotated-this-session"
+    if never:
+        return Verdict("never", never, warning)
+    if i.idle_min is None:
+        return Verdict("wait", "no-activity-data", warning)
+    if i.idle_min < s.idle_min:
+        return Verdict("wait", f"not-idle:{i.idle_min:.0f}m<{s.idle_min:g}m", warning)
+    if i.last_rotation_age_min is not None and i.last_rotation_age_min < s.cooldown_min:
+        return Verdict("wait", f"cooldown:{i.last_rotation_age_min:.0f}m<{s.cooldown_min:g}m", warning)
+    return Verdict("rotate", f"context:{ctx}>={s.threshold_tokens},idle:{i.idle_min:.0f}m", warning)
+
+
+# --- transcript --------------------------------------------------------------------------------
+
+def transcript_root(workdir: Path | None = None) -> Path:
+    if os.environ.get(TRANSCRIPT_DIR_ENV):
+        return Path(os.environ[TRANSCRIPT_DIR_ENV])
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(workdir or Path.cwd()))
+    return Path.home() / ".claude" / "projects" / slug
+
+
+def main_transcript(root: Path | None = None) -> Path | None:
+    """Newest top-level transcript of a `--agent cimcime` session (its `agent-setting` record), so a
+    subagent transcript or another session in the same directory (a `claude -p` usage refresh, a
+    developer's CLI session) is not mistaken for the channel session. Falls back to the newest
+    top-level transcript when none carries the marker."""
+    root = root or transcript_root()
+    try:
+        files = sorted(root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for f in files:
+        try:
+            with f.open("rb") as fh:
+                head = fh.read(_HEAD_BYTES)
+        except OSError:
+            continue
+        if AGENT_MARKER in head.replace(b" ", b""):
+            return f
+    return files[0] if files else None
+
+
+def context_tokens(path: Path) -> int | None:
+    """Context size of the session's latest model call, as usage_report counts it:
+    input_tokens + cache_creation_input_tokens + cache_read_input_tokens of the newest main-thread
+    (not isSidechain) assistant record that has usage. A compaction boundary after that call wins
+    (its postTokens). None when the session has made no call yet."""
+    try:
+        lines = path.read_bytes().splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        if b'"usage"' not in raw and b"compact_boundary" not in raw:
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("isSidechain"):
+            continue
+        if rec.get("type") == "system" and rec.get("subtype") == "compact_boundary":
+            post = (rec.get("compactMetadata") or {}).get("postTokens")
+            if isinstance(post, int):
+                return post
+            continue
+        msg = rec.get("message")
+        if rec.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+            u = msg["usage"]
+            return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return None
+
+
+def session_id_of(path: Path) -> str:
+    return path.stem
+
+
+# --- rotation log ------------------------------------------------------------------------------
+
+def _stamp(now: float) -> str:
+    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def append_log(directory: Path, line: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / LOG_FILE).open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def rotations(directory: Path) -> list[dict]:
+    """Rotations that reached the restart step, oldest first: {at, session, line}."""
+    try:
+        lines = (directory / LOG_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "rotated":
+            kv = dict(p.split("=", 1) for p in parts[2:] if "=" in p)
+            try:
+                at = datetime.fromisoformat(parts[0].replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            out.append({"at": at, "session": kv.get("session"), "line": line})
+    return out
+
+
+# --- one driver pass ---------------------------------------------------------------------------
+
+def _owner_last_inbound_age(db: Path, now: float) -> float | None:
+    import sqlite3
+
+    if not db.is_file():
+        return None
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        row = conn.execute("SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if not row:
+        return None
+    from cimcime.watchdog import _parse
+
+    return (now - _parse(row[0]).timestamp()) / 60
+
+
+def tick(
+    directory: Path,
+    now: float | None = None,
+    *,
+    dry_run: bool = False,
+    settings: Settings | None = None,
+    transcript: Callable[[], Path | None] | None = None,
+    activity_files: Callable[[], list[Path]] | None = None,
+    unanswered: Callable[[], object] | None = None,
+    owner_msg_age: Callable[[], float | None] | None = None,
+    usage: Callable[[], dict] | None = None,
+    running: Callable[[], bool] | None = None,
+    restart: Callable[[], bool] | None = None,
+    message_db: Path | None = None,
+    memory_path: Path | None = None,
+) -> tuple[str, bool]:
+    """One rotation check. Returns (log fragment, restarted). Inputs are read lazily: while the
+    context is below the threshold nothing but the transcript is read. Off (default) or `dry_run`:
+    never acts, the fragment says what it would have done."""
+    from cimcime import continuity, handoff, memory, message_log, monitor, service, usage_guard, watchdog
+    from cimcime.workqueue import WorkQueue
+
+    s = settings or Settings.load()
+    now = time.time() if now is None else now
+    message_db = message_db or message_log.default_path()
+    path = (transcript or main_transcript)()
+    ctx = context_tokens(path) if path else None
+    sid = session_id_of(path) if path else None
+
+    def fragment(v: Verdict) -> str:
+        label = v.action
+        if v.action == "rotate":
+            label = "would-rotate" if (dry_run or not s.enabled) else "rotate"
+        text = f"{label} reason={v.reason} ctx={ctx if ctx is not None else 'unknown'}"
+        return text + (" ceiling=exceeded" if v.warning else "")
+
+    if ctx is None or ctx < s.threshold_tokens:
+        return fragment(decide(Inputs(ctx), s)), False
+
+    work = monitor.session_work(path) if path else {"in_flight": [], "background": []}
+    newest = continuity.newest_activity((activity_files or continuity._default_activity_files)())
+    past = rotations(directory)
+    queue = WorkQueue(directory)
+    inputs = Inputs(
+        context_tokens=ctx,
+        idle_min=None if newest is None else (now - newest) / 60,
+        tool_in_flight=len(work["in_flight"]),
+        background_running=len(work["background"]),
+        owner_unanswered=bool((unanswered or (lambda: watchdog.oldest_unanswered(message_db)))()),
+        owner_msg_age_min=(owner_msg_age or (lambda: _owner_last_inbound_age(message_db, now)))(),
+        usage_verdict=(usage or (lambda: usage_guard.check(directory, now)))().get("verdict"),
+        service_running=bool((running or service.is_running)()),
+        queue_paused=queue.paused(),
+        rotated_this_session=any(r["session"] == sid for r in past),
+        last_rotation_age_min=(now - past[-1]["at"]) / 60 if past else None,
+    )
+    v = decide(inputs, s)
+    if v.action != "rotate" or dry_run or not s.enabled:
+        return fragment(v), False
+
+    # Rotation: brief first, verified, logged; restart last. Any failure before the restart aborts it.
+    mem_path = memory_path or memory.default_path()
+    try:
+        st = handoff.gather(directory, message_db, path, now, session_id=sid, context_tokens=ctx,
+                            outbound_count=s.outbound_count, promise_window_h=s.promise_window_h)
+        if st.queue_error:
+            raise RuntimeError("queue-unreadable")
+        written = handoff.write(mem_path, st, s.brief_max_tokens)
+        active = [i["id"] for i in st.queue_items if i["status"] == "active"]
+        problem = handoff.verify(mem_path, written["summary_id"], active)
+        if problem:
+            raise RuntimeError(problem)
+        append_log(directory, f"{_stamp(now)} rotated session={sid} ctx={ctx} brief=summaries#{written['summary_id']}"
+                              f" reason={v.reason}")
+    except Exception as exc:  # noqa: BLE001 - no restart without a stored, verified brief
+        why = re.sub(r"\s+", "-", f"{type(exc).__name__}:{exc}")[:200]
+        try:
+            append_log(directory, f"{_stamp(now)} aborted session={sid} ctx={ctx} reason={why}")
+        except OSError:
+            pass
+        return f"aborted reason={why} ctx={ctx}", False
+    if (restart or service.restart)():
+        return f"rotated reason={v.reason} ctx={ctx} brief=summaries#{written['summary_id']}", True
+    append_log(directory, f"{_stamp(now)} restart-failed session={sid} ctx={ctx}")
+    return f"restart-failed reason={v.reason} ctx={ctx}", False
+
+
+def status_lines(directory: Path, now: float | None = None, settings: Settings | None = None,
+                 transcript: Path | None = None) -> list[str]:
+    """For `cimcime status`: context size, threshold, rotation on/off, last rotation; a warning
+    line when the context is at or above the ceiling."""
+    s = settings or Settings.load()
+    now = time.time() if now is None else now
+    path = transcript if transcript is not None else main_transcript()
+    ctx = context_tokens(path) if path else None
+    past = rotations(directory)
+    last = "never"
+    if past:
+        last = f"{_stamp(past[-1]['at'])} ({(now - past[-1]['at']) / 3600:.1f} h ago, session {past[-1]['session']})"
+    ctx_text = f"{ctx:,}" if ctx is not None else "unknown"
+    mode = "on" if s.enabled else "off, dry-run log only"
+    out = [f"context: {ctx_text} tokens (rotation threshold {s.threshold_tokens:,}, rotation {mode}); last rotation: {last}"]
+    if ctx is not None and ctx >= s.ceiling_tokens:
+        out.append(f"WARNING: context {ctx:,} tokens is above the {s.ceiling_tokens:,} ceiling. Rotation never runs "
+                   "through running work or an unanswered owner message; see `rotation=` in continuity.log for why it waits.")
+    return out

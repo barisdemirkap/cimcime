@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime import service, usage_guard, watchdog
+from cimcime import rotation, service, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
 from cimcime.workqueue import WorkQueue, state_dir
@@ -70,6 +70,7 @@ def run_once(
     now: float | None = None,
     *,
     dry_run: bool = False,
+    rotation_check: Callable[[bool], tuple[str, bool]] | None = None,
     unanswered: Callable[[], object] | None = None,
     activity_files: Callable[[], list[Path]] | None = None,
     usage: Callable[[], dict] | None = None,
@@ -104,6 +105,12 @@ def run_once(
             decision, reason = "skip", "restart-failed"
     elif decision == "nudge":
         reason = "dry-run"
+    if decision != "nudge":  # a nudge already restarted the session this pass
+        restarted = _rotation(trace, rotation_check or (lambda dry: rotation.tick(
+            d, now, dry_run=dry, unanswered=unanswered, activity_files=activity_files, usage=usage,
+            running=running, restart=restart)), dry_run)
+        if restarted:
+            nudges.append(now)  # grace and cooldown apply to the rotated session as to a nudged one
     state["nudges"] = nudges
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
@@ -116,6 +123,17 @@ def run_once(
     if len(lines) > 5000:
         log.write_text("\n".join(lines[-2000:]) + "\n", encoding="utf-8")
     return line
+
+
+def _rotation(trace: dict, check: Callable[[bool], tuple[str, bool]], dry_run: bool) -> bool:
+    """Session rotation (ADR-0022): off by default, so this normally only records what it would do
+    (`rotation=would-rotate reason=...`). Never breaks the pass."""
+    try:
+        fragment, restarted = check(dry_run)
+    except Exception as e:  # noqa: BLE001
+        fragment, restarted = f"error reason={type(e).__name__}", False
+    trace["rotation"] = fragment
+    return restarted
 
 
 def _fmt_trace(trace: dict) -> str:

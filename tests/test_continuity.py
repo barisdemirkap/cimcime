@@ -633,3 +633,19 @@ def test_drill_plist_template_matches_the_cli():
     md.parseString(text.encode())
     assert validate_args(["continuity", "--drill", "--alarm-on-fail"]) is None
     assert "<string>--drill</string>" in text and "<string>--alarm-on-fail</string>" in text
+
+
+def test_validate_args_never_dispatches_commands_that_are_not_parse_first(monkeypatch):
+    """`cimcime doctor` validates installed job arguments; a command that acts before parsing must not run."""
+    from cimcime import cli
+
+    def boom(*a, **k):
+        raise AssertionError("validation dispatched a real command")
+
+    for name in ("_owner_data_command", "_memory_command", "_decision_command", "_voice_command", "_eval_memory_command"):
+        monkeypatch.setattr(cli, name, boom)
+    for cmd in sorted(cli._UNVALIDATED_LOCAL_COMMANDS):
+        assert cli.validate_args([cmd, "--anything"]) is None
+    assert cli._PARSE_FIRST_COMMANDS.isdisjoint(cli._UNVALIDATED_LOCAL_COMMANDS)
+    assert cli.validate_args(["nonsense"]) is not None
+

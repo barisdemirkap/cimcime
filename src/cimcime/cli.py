@@ -734,18 +734,27 @@ class _ArgsParsed(Exception):
     """Raised by validate_args as soon as a parser has accepted the arguments, before anything runs."""
 
 
-_NO_ARGS_COMMANDS = {"doctor", "status", "watchdog", "usage-check"}  # no parser: extra arguments are ignored
+# Local commands checked to call parse_args before doing anything (tests cover both). Only these are
+# dispatched during validation.
+_PARSE_FIRST_COMMANDS = {"continuity", "queue"}
+# Every other local command is accepted unvalidated and is NEVER dispatched: some have no parser, and one
+# that did work before parsing (delete-data, remote, service) would run for real inside `cimcime doctor`.
+_UNVALIDATED_LOCAL_COMMANDS = _MEMORY_COMMANDS | {
+    "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
+    "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "model-select",
+}
 
 
 def validate_args(argv: list[str]) -> str | None:
     """None if the real argparse parser accepts `argv`, else its error message. Never runs the command:
-    the first parse_args call that succeeds aborts the dispatch."""
+    only parse-first commands are dispatched, and the first parse_args call that succeeds aborts them.
+    Other local commands are accepted without a check rather than risk executing them."""
     import contextlib
     import io
 
     if not argv:
         return "no command"
-    if argv[0] in _NO_ARGS_COMMANDS:
+    if argv[0] in _UNVALIDATED_LOCAL_COMMANDS:
         return None
     original = argparse.ArgumentParser.parse_args
 
@@ -757,7 +766,9 @@ def validate_args(argv: list[str]) -> str | None:
     argparse.ArgumentParser.parse_args = parse_then_stop  # type: ignore[method-assign]
     try:
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            if _local_command(argv) is None:
+            if argv[0] in _PARSE_FIRST_COMMANDS:
+                _local_command(argv)
+            else:
                 build_parser().parse_args(argv)
     except _ArgsParsed:
         return None

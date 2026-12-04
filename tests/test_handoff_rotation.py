@@ -577,12 +577,13 @@ def _real_message_readers(t):
 @pytest.mark.parametrize("damage", ["garbage", "missing"])
 def test_tick_never_rotates_when_the_message_log_is_unreadable(world, damage):
     finish_background(world)
+    db = world["db"]
     if damage == "garbage":
-        world["db"].write_bytes(b"this is not a sqlite database" * 100)
+        db.write_bytes(b"this is not a sqlite database" * 100)
     else:
-        world["db"].unlink()
+        db = world["tmp"] / "missing.db"  # not unlink: Windows refuses while the fixture's connection is open
     t = Tick(world, enabled=True)
-    frag, restarted = t.go(**_real_message_readers(t))
+    frag, restarted = t.go(**_real_message_readers(t), message_db=db)
     assert frag.startswith("never reason=message-log-unreadable") and not restarted and t.restarts == []
 
 

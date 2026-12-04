@@ -51,6 +51,9 @@ def run_checks() -> list[Check]:
     checks += data_protection_checks()
     checks += backup_checks()
     checks.append(handoff_startup_check())
+    installed = installed_prompt_check()
+    if installed is not None:
+        checks.append(installed)
     if sys.platform.startswith("linux"):
         checks += linux_vm_checks()
     return checks
@@ -111,6 +114,31 @@ def handoff_startup_check(agent_text: str | None = None, prompt: str | None = No
         where = "STARTUP_PROMPT" if in_prompt else ".claude/agents/cimcime.md"
         return Check("handoff at startup", False, f"only {where} says to run `{HANDOFF_STEP}`; make both agree")
     return Check("handoff at startup", True, "prompt and agent file both read the brief" if in_prompt else "neither reads the brief")
+
+
+INSTALLED_CHANNEL_PLIST = Path.home() / "Library" / "LaunchAgents" / "com.cimcime.telegram-channel.plist"
+
+
+def installed_prompt_check(plist: Path | None = None) -> Check | None:
+    """Does the INSTALLED channel job pass today's STARTUP_PROMPT? A changed prompt reaches the session
+    only after the plist is reinstalled. Read-only text check (launchd plists may carry `--` in comments,
+    which strict XML parsers refuse). None when no such plist is installed; a warning, never a failure."""
+    import html
+
+    from cimcime.service import STARTUP_PROMPT
+
+    path = plist if plist is not None else INSTALLED_CHANNEL_PLIST
+    try:
+        text = html.unescape(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        return Check("installed startup prompt", False, f"{path} unreadable ({type(exc).__name__})", required=False)
+    if STARTUP_PROMPT in text:
+        return Check("installed startup prompt", True, f"{path.name} passes the current STARTUP_PROMPT", required=False)
+    return Check("installed startup prompt", False,
+                 f"{path.name} does not pass the current STARTUP_PROMPT (an older prompt is installed): reinstall the service",
+                 required=False)
 
 
 def _private_perms_check(path: Path) -> Check | None:

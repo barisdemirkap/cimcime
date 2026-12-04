@@ -398,7 +398,7 @@ def tick(
             raise RuntimeError("queue-unreadable")
         written = handoff.write(mem_path, st, s.brief_max_tokens)
         active = [i["id"] for i in st.queue_items if i["status"] == "active"]
-        problem = handoff.verify(mem_path, written["summary_id"], active)
+        problem = handoff.verify(mem_path, written["summary_id"], active, expected=written["rendered"])
         if problem:
             raise RuntimeError(problem)
         append_log(directory, f"{_stamp(now)} rotated session={sid} ctx={ctx} brief=summaries#{written['summary_id']}"

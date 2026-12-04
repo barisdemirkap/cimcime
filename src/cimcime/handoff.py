@@ -45,7 +45,8 @@ class HandoffState:
     context_tokens: int | None = None
     queue_items: list[dict] = field(default_factory=list)  # every item, done ones included
     queue_error: str | None = None
-    message_error: str | None = None  # message log could not be read: unanswered/outbound are unknown, not empty
+    message_error: str | None = None
+    work_known: bool = True  # False: no session transcript, so in-flight/background work is unknown  # message log could not be read: unanswered/outbound are unknown, not empty
     open_decisions: list[dict] = field(default_factory=list)
     unanswered: list[dict] = field(default_factory=list)  # oldest first
     outbound: list[dict] = field(default_factory=list)  # newest last
@@ -113,6 +114,8 @@ def gather(state_dir: Path, message_db: Path, transcript: Path | None, now: floa
     if transcript is not None:
         work = monitor.session_work(transcript)
         st.in_flight, st.background = work["in_flight"], work["background"]
+    else:
+        st.work_known = False
     return st
 
 
@@ -159,7 +162,9 @@ def _sections(st: HandoffState) -> list[tuple[str, list[str], list[str], bool]]:
     ]
     return [
         ("Active queue items (claimed, unfinished)", queue_intro, [_queue_line(i) for i in active] or ["none"], True),
-        ("Background work with no result yet (will be lost on restart)", [], work or ["none"], False),
+        ("Background work with no result yet (will be lost on restart)",
+         [] if st.work_known else ["Background work: unknown (no session transcript was found; check running agents yourself)."],
+         work or (["none"] if st.work_known else ["unknown"]), False),
         ("Unanswered inbound messages (oldest first)", msg_intro, [_message_line(m) for m in st.unanswered] or msg_empty, False),
         ("Open decisions (ADR-0019)", [], decisions or ["none"], False),
         ("Due queue items (pending)", [], [_queue_line(i) for i in due] or ["none"], False),
@@ -229,12 +234,13 @@ def write(memory_path: Path, st: HandoffState, max_tokens: int) -> dict:
         row = mem.handoff(stored["summary_id"])
     finally:
         mem.close()
-    return {**stored, "brief": row["body"] if row else text, "tokens": estimate_tokens(text),
+    return {**stored, "brief": row["body"] if row else text, "rendered": text, "tokens": estimate_tokens(text),
             "key_sha256": hashlib.sha256(key.encode()).hexdigest()[:12]}
 
 
-def verify(memory_path: Path, summary_id: int, active_ids: list[int]) -> str | None:
-    """None when the stored brief exists, is non-empty and names every active queue item; else why not."""
+def verify(memory_path: Path, summary_id: int, active_ids: list[int], expected: str | None = None) -> str | None:
+    """None when the stored brief exists, is non-empty, equals `expected` (the rendered text, so a
+    truncated store is caught) and names every active queue item; else why not."""
     from cimcime.memory import Memory
 
     mem = Memory(memory_path)
@@ -247,6 +253,8 @@ def verify(memory_path: Path, summary_id: int, active_ids: list[int]) -> str | N
     body = row["body"] or ""
     if not body.strip():
         return f"brief summaries#{summary_id} is empty"
+    if expected is not None and body != expected:
+        return f"brief summaries#{summary_id} differs from the rendered brief ({len(body)} of {len(expected)} chars stored)"
     missing = [i for i in active_ids if f"- queue#{i} [active" not in body]
     if missing:
         return "brief misses active queue item(s) " + ",".join(map(str, missing))

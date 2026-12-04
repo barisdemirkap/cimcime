@@ -754,3 +754,62 @@ def test_failed_restart_still_counts_for_the_cooldown(world):
                             usage=lambda: {"verdict": "normal"}, running=lambda: True, restart=t.restart,
                             message_db=world["db"], memory_path=world["mem"])
     assert frag.startswith("wait reason=cooldown:1m")
+
+
+def test_brief_without_a_transcript_says_background_work_is_unknown(world):
+    st = handoff.gather(world["state"], world["db"], None, NOW)
+    text, _ = handoff.render(st, 3_000)
+    section = text.split("## Background work")[1].split("## ")[0]
+    assert "Background work: unknown" in section and "- none" not in section
+    with_tr, _ = handoff.render(gather(world), 3_000)
+    assert "Background work: unknown" not in with_tr
+
+
+def test_verify_catches_a_stored_body_that_differs_from_the_rendered_text(world):
+    import sqlite3
+
+    w = handoff.write(world["mem"], gather(world), 3_000)
+    assert handoff.verify(world["mem"], w["summary_id"], [2], expected=w["rendered"]) is None
+    conn = sqlite3.connect(world["mem"])
+    conn.execute("UPDATE summaries SET body = ? WHERE id = ?", (w["rendered"][:-200], w["summary_id"]))
+    conn.commit()
+    conn.close()
+    assert "differs from the rendered brief" in handoff.verify(world["mem"], w["summary_id"], [2], expected=w["rendered"])
+
+
+def test_tick_verifies_the_stored_body(world, monkeypatch):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    real = handoff.write
+
+    def truncating_write(path, st, n):
+        out = real(path, st, n)
+        return {**out, "rendered": out["rendered"] + "\nextra line the store lost"}
+
+    monkeypatch.setattr(handoff, "write", truncating_write)
+    frag, restarted = t.go()
+    assert frag.startswith("aborted") and "differs" in frag and not restarted
+
+
+def _installed(tmp_path, prompt):
+    p = tmp_path / "com.cimcime.telegram-channel.plist"
+    p.write_text("<plist><!-- --chrome: comment launchd tolerates --><array><string>/bin/sh</string><string>-c</string>"
+                 f"<string>tail -f /dev/null | script claude --append-system-prompt 'x &lt;channel&gt;' '{prompt}'</string>"
+                 "</array></plist>", encoding="utf-8")
+    return p
+
+
+def test_doctor_compares_the_installed_plist_prompt_with_startup_prompt(tmp_path):
+    ok = doctor.installed_prompt_check(_installed(tmp_path, service.STARTUP_PROMPT))
+    assert ok.ok and not ok.required
+    old = doctor.installed_prompt_check(_installed(tmp_path, "Session start. Run your startup protocol now: old"))
+    assert not old.ok and not old.required and "reinstall the service" in old.detail
+    assert doctor.installed_prompt_check(tmp_path / "missing.plist") is None
+    template = Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist"
+    assert doctor.installed_prompt_check(template).ok
+
+
+def test_doctor_run_checks_includes_the_installed_prompt_line(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "INSTALLED_CHANNEL_PLIST", _installed(tmp_path, "stale prompt"))
+    names = [c.name for c in doctor.run_checks()]
+    assert "installed startup prompt" in names

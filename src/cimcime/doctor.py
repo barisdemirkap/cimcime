@@ -48,6 +48,7 @@ def run_checks() -> list[Check]:
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
     checks.append(continuity_check())
+    checks.append(launchd_args_check())
     checks += data_protection_checks()
     checks += backup_checks()
     if sys.platform.startswith("linux"):
@@ -89,6 +90,51 @@ def continuity_check(due: int | None = None, installed: bool | None = None) -> C
     if due and not installed:
         return Check("continuity driver", False, f"{due} due queue item(s) but the driver is not installed: run `cimcime service install`", required=False)
     return Check("continuity driver", True, "installed" if installed else "not installed (queue empty)", required=False)
+
+
+def _read_plist(path: Path) -> dict | None:
+    """Parse a plist. launchd tolerates things strict XML does not (`--` inside a comment), so when
+    plistlib refuses, ask macOS's own plutil before giving up."""
+    import plistlib
+
+    try:
+        return plistlib.loads(path.read_bytes())
+    except Exception:  # noqa: BLE001 - expat errors are not ValueErrors
+        pass
+    try:
+        r = subprocess.run(["plutil", "-convert", "json", "-o", "-", str(path)], capture_output=True, text=True, timeout=15)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def launchd_args_check(agents_dir: Path | None = None, validate=None) -> Check:
+    """Do our installed launchd jobs (com.cimcime.*) pass arguments the installed CLI accepts?
+
+    A job calling `cimcime continuity --drill` before the CLI knew `--drill` failed silently for two days.
+    Only plists whose program is the `cimcime` entry point are checked, by running the real argparse
+    parser on the arguments (cli.validate_args) without executing the command. Required: a job that
+    cannot start is a broken job.
+    """
+    if validate is None:
+        from cimcime.cli import validate_args as validate
+    agents = agents_dir if agents_dir is not None else Path.home() / "Library" / "LaunchAgents"
+    checked, bad = 0, []
+    for plist in sorted(agents.glob("com.cimcime.*.plist")):
+        data = _read_plist(plist)
+        if data is None:
+            bad.append(f"{plist.name}: unreadable plist")
+            continue
+        argv = [str(a) for a in data.get("ProgramArguments", [])]
+        if not argv or Path(argv[0]).name != "cimcime":
+            continue
+        checked += 1
+        error = validate(argv[1:])
+        if error:
+            bad.append(f"{plist.name}: `cimcime {' '.join(argv[1:])}` rejected: {error}")
+    if bad:
+        return Check("launchd job arguments", False, "; ".join(bad) + ". The job fails on every run: reinstall or fix the plist")
+    return Check("launchd job arguments", True, f"{checked} cimcime job(s) pass arguments the CLI accepts" if checked else "no cimcime launchd jobs to check")
 
 
 def _private_perms_check(path: Path) -> Check | None:

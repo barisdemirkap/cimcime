@@ -85,6 +85,7 @@ class Settings:
 class Inputs:
     context_tokens: int | None
     idle_min: float | None = None  # minutes since the newest terminal/transcript write
+    message_log_readable: bool = True  # False: unanswered/recent owner messages cannot be ruled out
     tool_in_flight: int = 0
     turn_open: bool = False  # last main-thread record is not an assistant message that ended its turn
     activity_resolved: bool = True  # False: the terminal log could not be found, idleness is unknowable
@@ -120,6 +121,8 @@ def decide(i: Inputs, s: Settings) -> Verdict:
     never = None
     if i.queue_paused:
         never = "queue-paused"
+    elif not i.message_log_readable:
+        never = "message-log-unreadable"
     elif i.background_running:
         never = f"background-work-running:{i.background_running}"
     elif i.tool_in_flight:
@@ -277,22 +280,14 @@ def rotations(directory: Path) -> list[dict]:
 # --- one driver pass ---------------------------------------------------------------------------
 
 def _owner_last_inbound_age(db: Path, now: float) -> float | None:
-    import sqlite3
+    """Minutes since the newest inbound message; None when there is none. Raises
+    watchdog.MessageLogUnreadable when the log cannot be read (never "no message")."""
+    from cimcime.watchdog import _parse, read_messages_checked
 
-    if not db.is_file():
+    rows = read_messages_checked(db, "SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC LIMIT 1")
+    if not rows:
         return None
-    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)
-    try:
-        row = conn.execute("SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC LIMIT 1").fetchone()
-    except sqlite3.Error:
-        return None
-    finally:
-        conn.close()
-    if not row:
-        return None
-    from cimcime.watchdog import _parse
-
-    return (now - _parse(row[0]).timestamp()) / 60
+    return (now - _parse(rows[0][0]).timestamp()) / 60
 
 
 def tick(
@@ -339,6 +334,12 @@ def tick(
     newest = continuity.newest_activity(files) if files is not None else None
     past = rotations(directory)
     queue = WorkQueue(directory)
+    try:
+        owner_unanswered = bool((unanswered or (lambda: watchdog.oldest_unanswered_checked(message_db)))())
+        owner_age = (owner_msg_age or (lambda: _owner_last_inbound_age(message_db, now)))()
+        log_readable = True
+    except watchdog.MessageLogUnreadable:
+        owner_unanswered, owner_age, log_readable = False, None, False
     inputs = Inputs(
         context_tokens=ctx,
         idle_min=None if newest is None else (now - newest) / 60,
@@ -346,8 +347,9 @@ def tick(
         turn_open=bool(work.get("turn_open")),
         activity_resolved=files is not None,
         background_running=len(work["background"]),
-        owner_unanswered=bool((unanswered or (lambda: watchdog.oldest_unanswered(message_db)))()),
-        owner_msg_age_min=(owner_msg_age or (lambda: _owner_last_inbound_age(message_db, now)))(),
+        message_log_readable=log_readable,
+        owner_unanswered=owner_unanswered,
+        owner_msg_age_min=owner_age,
         usage_verdict=(usage or (lambda: usage_guard.check(directory, now)))().get("verdict"),
         service_running=bool((running or service.is_running)()),
         queue_paused=queue.paused(),

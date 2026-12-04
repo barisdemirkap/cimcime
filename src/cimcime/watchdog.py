@@ -71,6 +71,42 @@ def oldest_unanswered(db: Path, now: datetime | None = None) -> Unanswered | Non
     return None
 
 
+class MessageLogUnreadable(Exception):
+    """The message log is missing, locked or not a database: "no message" cannot be concluded."""
+
+
+READ_TIMEOUT_S = 1.0  # a reader that must decide something waits this long for a writer's lock
+
+
+def read_messages_checked(db: Path, sql: str) -> list[tuple]:
+    """Rows of a read-only query on the message log; raises MessageLogUnreadable instead of returning
+    nothing when the file is missing or cannot be read."""
+    if not db.is_file():
+        raise MessageLogUnreadable(f"not found: {db}")
+    try:
+        conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=READ_TIMEOUT_S)
+    except sqlite3.Error as exc:
+        raise MessageLogUnreadable(f"{type(exc).__name__}: {exc}") from exc
+    try:
+        return conn.execute(sql).fetchall()
+    except sqlite3.Error as exc:
+        raise MessageLogUnreadable(f"{type(exc).__name__}: {exc}") from exc
+    finally:
+        conn.close()
+
+
+def oldest_unanswered_checked(db: Path, now: datetime | None = None) -> Unanswered | None:
+    """oldest_unanswered for callers that must not read "could not read" as "no message" (session
+    rotation): None only when the log was read and holds no unanswered inbound message."""
+    now = now or datetime.now(timezone.utc)
+    rows = read_messages_checked(db, "SELECT chat_id, id, direction, sent_at FROM messages ORDER BY id ASC")
+    last_out = max((_parse(r[3]) for r in rows if r[2] == "outbound"), default=None)
+    for chat, rid, direction, sent in rows:
+        if direction == "inbound" and (last_out is None or _parse(sent) > last_out):
+            return Unanswered(str(chat), str(rid), int((now - _parse(sent)).total_seconds() // 60))
+    return None
+
+
 def decide(age_min: int, key: str, state: dict, signal: str | None = None) -> tuple[bool, bool]:
     """Return (alert, restart). Restart only for a prompt (fast) or confirmed idleness (slower).
 

@@ -567,3 +567,66 @@ def test_continuity_passes_rotation_its_own_activity_files(tmp_path, monkeypatch
     continuity.run_once(tmp_path, NOW, usage=lambda: {"verdict": "normal"}, running=lambda: True,
                         restart=lambda: True, refresh=lambda: "", unanswered=lambda: None)
     assert seen["activity_files"] is None
+
+
+def _real_message_readers(t):
+    """Tick.go injects fake message readers; these tests need the real ones."""
+    return dict(unanswered=None, owner_msg_age=None)
+
+
+@pytest.mark.parametrize("damage", ["garbage", "missing"])
+def test_tick_never_rotates_when_the_message_log_is_unreadable(world, damage):
+    finish_background(world)
+    if damage == "garbage":
+        world["db"].write_bytes(b"this is not a sqlite database" * 100)
+    else:
+        world["db"].unlink()
+    t = Tick(world, enabled=True)
+    frag, restarted = t.go(**_real_message_readers(t))
+    assert frag.startswith("never reason=message-log-unreadable") and not restarted and t.restarts == []
+
+
+def test_tick_never_rotates_when_the_message_log_is_locked(world):
+    import sqlite3
+
+    finish_background(world)
+    lock = sqlite3.connect(world["db"], isolation_level=None)
+    lock.execute("BEGIN EXCLUSIVE")
+    try:
+        t = Tick(world, enabled=True)
+        frag, restarted = t.go(**_real_message_readers(t))
+    finally:
+        lock.execute("ROLLBACK")
+        lock.close()
+    assert frag.startswith("never reason=message-log-unreadable") and not restarted
+
+
+def test_tick_reads_the_real_message_log_when_it_is_fine(world):
+    finish_background(world)
+    t = Tick(world, enabled=True)
+    frag, _ = t.go(**_real_message_readers(t))
+    assert frag.startswith("never reason=owner-message-unanswered")  # world has an unanswered inbound
+
+
+def test_brief_says_when_the_message_log_is_unreadable(world):
+    world["db"].write_bytes(b"garbage" * 200)
+    text, _ = handoff.render(gather(world), 3_000)
+    unanswered = text.split("## Unanswered inbound messages")[1].split("## ")[0]
+    assert "MESSAGE LOG UNREADABLE" in unanswered and "- none" not in unanswered
+    outbound = text.split("## Where a promise can live: last")[1].split("## ")[0]
+    assert "MESSAGE LOG UNREADABLE" in outbound and "- none" not in outbound
+    tiny, _ = handoff.render(gather(world), 100)
+    assert "MESSAGE LOG UNREADABLE" in tiny  # survives the cut
+
+
+def test_watchdog_oldest_unanswered_keeps_its_contract(tmp_path):
+    from cimcime import watchdog
+
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"garbage" * 200)
+    assert watchdog.oldest_unanswered(bad) is None
+    assert watchdog.oldest_unanswered(tmp_path / "missing.db") is None
+    with pytest.raises(watchdog.MessageLogUnreadable):
+        watchdog.oldest_unanswered_checked(bad)
+    with pytest.raises(watchdog.MessageLogUnreadable):
+        watchdog.oldest_unanswered_checked(tmp_path / "missing.db")

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -57,12 +58,21 @@ def test_never_blocks_on_garbage():
     assert main(io.StringIO("not json")) == 0
 
 
+def _home_env(home):
+    # Minimal environment for a bare interpreter. Windows needs USERPROFILE (Path.home) and SYSTEMROOT
+    # (winsock/ssl init); without them the child dies before our code runs, which is not what this tests.
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    if sys.platform == "win32":
+        env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    return env
+
+
 def test_runs_as_bare_script(tmp_path):
     db = tmp_path / "m.db"
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT)],
         input=json.dumps(_payload()), text=True, capture_output=True,
-        env={"CIMCIME_MESSAGE_LOG": str(db), "PATH": ""},
+        env={"CIMCIME_MESSAGE_LOG": str(db), "PATH": "", **_home_env(tmp_path)},
     )
     assert proc.returncode == 0
     assert len(MessageLog(db).recent("42")) == 1

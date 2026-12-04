@@ -1,4 +1,6 @@
 import os
+import sys
+import pytest
 from types import SimpleNamespace
 
 from cimcime.doctor import data_protection_checks
@@ -8,6 +10,7 @@ def _run(out):
     return lambda *a, **k: SimpleNamespace(stdout=out, stderr="", returncode=0)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits do not exist on Windows (chmod is a no-op there); doctor's perms check is POSIX-only in meaning")
 def test_filevault_and_perms(tmp_path):
     db = tmp_path / ".config" / "alfred" / "alfred.db"
     db.parent.mkdir(parents=True)

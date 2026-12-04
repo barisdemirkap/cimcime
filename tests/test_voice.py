@@ -177,27 +177,27 @@ def test_chatterbox_and_yazgi_failing_reach_macos(monkeypatch, tmp_path):
 
 # ---- mixed-language synthesis ----
 def _mixed_setup(monkeypatch, tmp_path):
-    import subprocess
+    """Stub the engines and the ffmpeg seam (_find_tool/_run): these tests check span routing, not audio."""
     monkeypatch.delenv(voice.VOICE_DISABLED_ENV, raising=False)
     monkeypatch.setattr(voice, "VOICE_DISABLED_FLAG", tmp_path / "none")
-    calls = []
-
-    def tone(path, secs):
-        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"sine=d={secs}", str(path)],
-                       check=True, capture_output=True)
+    monkeypatch.setattr(voice, "_find_tool", lambda name, fallback=None: name)
+    calls = type("Calls", (list,), {})()
+    commands = []
 
     def tr(text, out, tmp):
         calls.append(("tr", text))
-        tone(out, 0.3)
+        out.write_bytes(b"tr")
         return "yazgi"
 
     def en(text, out, tmp):
         calls.append(("en", text))
-        tone(out, 0.2)
+        out.write_bytes(b"en")
         return "edge-en"
 
     monkeypatch.setattr(voice, "_synthesize_turkish", tr)
     monkeypatch.setattr(voice, "_synthesize_english", en)
+    monkeypatch.setattr(voice, "_run", lambda cmd, timeout: commands.append(cmd))
+    calls.commands = commands
     return calls
 
 
@@ -209,7 +209,8 @@ def test_mixed_routes_english_spans_to_english_engine(monkeypatch, tmp_path):
     assert calls[1][1] == "Apache Tomcat"
     assert all("{" not in c[1] for c in calls)
     assert engine == "yazgi+edge-en"
-    assert voice.audio_duration_seconds(out) > 0.7  # three segments concatenated
+    concat = next(c for c in calls.commands if any("concat=n=" in a for a in c))
+    assert concat.count("-i") == 3  # three segments concatenated
 
 
 def test_mixed_autodetect_without_markers(monkeypatch, tmp_path):
@@ -236,6 +237,7 @@ def test_english_failure_falls_back_to_macos_samantha(monkeypatch, tmp_path):
                         lambda *a, **k: (_ for _ in ()).throw(voice.VoiceError("offline")))
     monkeypatch.setattr(voice, "_synthesize_local_voice",
                         lambda text, voice_name, out: calls.append((text, voice_name)))
+    monkeypatch.setattr(voice, "_find_tool", lambda name, fallback=None: name)
     monkeypatch.setattr(voice, "_run", lambda cmd, timeout: None)
     eng = voice._synthesize_english("remote code execution", tmp_path / "e.wav", tmp_path)
     assert eng == "macos-say-en" and calls == [("remote code execution", "Samantha")]

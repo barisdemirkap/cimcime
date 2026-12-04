@@ -7,6 +7,7 @@ Hermetic: temp SQLite files, a synthetic transcript shaped like the real one cap
 import json
 import os
 import stat
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -70,6 +71,7 @@ def _assistant(text=None, tool=None, tokens=0, sidechain=False):
 
 # --- storage -------------------------------------------------------------------------------
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits do not exist on Windows (chmod is a no-op there)")
 def test_memory_db_is_created_owner_only(mem, tmp_path):
     mode = stat.S_IMODE(os.stat(tmp_path / "mem" / "memory.db").st_mode)
     assert mode == 0o600

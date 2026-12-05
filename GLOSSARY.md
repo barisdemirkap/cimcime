@@ -126,3 +126,18 @@ item in one call; `queue done` on the linked item closes the decision with the n
 `open-decisions` lists what is still owed and flags an open decision whose queue item is missing or
 already done as inconsistent. Queue items also carry a free-text `source` (provenance only, default
 `unknown`).
+
+## Awaiting owner
+
+A queue item status (ADR-0023) for work blocked on an answer only the owner can give. Set with
+`queue await <id> --note`, cleared with `queue release <id>`. Never due, so never claimed, nudged or
+alarmed on; listed apart in `queue list`, `status` and the handoff brief.
+
+## Worker meter and daily cap
+
+A **worker** is a subagent run. The **worker meter** (`cimcime worker-meter`, ADR-0023) sums its
+tokens (input + cache write + cache read + output) per UTC day by agent type and model from the
+subagent transcripts. The **daily worker cap** (`[workers] daily_token_cap`, off by default) makes
+`model-select` refuse dev kinds with reason `worker-daily-cap` once reached. **Calibration**
+(`cimcime usage-calibrate`) estimates tokens per percentage point of the 5-hour and 7-day windows, or
+says why it cannot.

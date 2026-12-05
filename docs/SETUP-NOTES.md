@@ -23,3 +23,23 @@ Install the `PreToolUse` hook from `docs/approval-hook.md` and confirm with `cim
 
 ## Usage limits
 Use `cimcime usage-check` rather than any cached number; stale data (older than 15 minutes) is reported as `unknown`, and large jobs should wait for a fresh reading.
+
+## Owner-only settings live in settings.local.json (action needed before merging the least-privilege change)
+The shared `.claude/settings.json` is least-privilege for every user (see [PERMISSIONS.md](PERMISSIONS.md)).
+Everything specific to the owner's always-on Mac moved to `.claude/settings.owner.example.json`:
+`Bash(launchctl:*)`, the actions-runner `svc.sh` rules, `mcp__claude-in-chrome__*`, and the
+`PostToolUse` hook that logs Telegram replies (it calls `python3`).
+
+The owner must copy that file to `.claude/settings.local.json` in **every checkout the live session
+runs from** (including the self-hosted runner's deploy checkout) **before** the change merges.
+Without it the Telegram reply hook stops: outbound replies are no longer logged, and the watchdog
+reports every answered message as unanswered. `.claude/settings.local.json` is gitignored, and the
+deploy workflow checks out with `clean: false`, so the file survives deploys.
+
+```sh
+cp .claude/settings.owner.example.json .claude/settings.local.json   # merge by hand if one exists
+```
+
+`scripts/apply-permissions.sh` is the owner's **always-on profile, not for normal users**: it
+pre-approves bare `Bash`, `Write`, `Edit` and more in `~/.claude/settings.json` for every session on
+the machine. Run it only on a dedicated machine or account.

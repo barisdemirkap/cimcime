@@ -34,6 +34,10 @@ router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] 
 10. Reviewer is not the builder: if the result equals built_by, move to the adjacent tier (up first when normal,
     down first otherwise), never to fable outside normal and never below opus for Fable kinds; if no tier
     is left, refused. So self_review at watch is refused (opus built it, below opus is not allowed): queue it.
+11. Daily worker cap (ADR-0023, off unless `[workers] daily_token_cap` or `$CIMCIME_WORKER_DAILY_CAP` is set):
+    when today's subagent tokens (UTC day, `cimcime worker-meter`) reach the cap, every kind that is neither
+    pinned nor translation/lookup/formatting is refused with a reason starting `worker-daily-cap`; a refusal
+    from rules 1-10 keeps its own reason. The CLI adds `worker_cap: {cap, used, reached}` when the cap is on.
 
 Examples: architecture/any/normal -> fable; same under watch -> opus; security/very_high/watch -> sonnet;
 edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus -> fable; edit/stop_dev -> refused.

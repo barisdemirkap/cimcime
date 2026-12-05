@@ -189,7 +189,11 @@ need a ping to continue.
    end your turn; the driver restarts an idle session once the item is due.
 3. Never end a turn with a promise like "I'll resume at 14:30" or "I'll continue after the limit
    resets" unless a queue item with that `not_before` exists. A promise without a queue item is a bug.
-4. Put what a fresh session needs into the item `--note` (a restart loses this conversation); see also
+4. When an item is blocked on the owner (a gate, an answer only the owner can give), park it with
+   `queue await <id> --note "<what the owner must answer, decision/message id>"`, ask once on Telegram,
+   and move on. It is never due and never nudged; `queue list` and `status` show it under
+   `awaiting_owner`. When the owner answers, `queue release <id> --note "<owner msg id>"` makes it due.
+5. Put what a fresh session needs into the item `--note` (a restart loses this conversation); see also
    the decision log, message log and memory. The owner can stop all of this with `queue pause`.
 
 **Remote devices (ADR-0021)**: devices the owner runs elsewhere (a site gateway, a server) are

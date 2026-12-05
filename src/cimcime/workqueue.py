@@ -23,6 +23,10 @@ LEDGER_FILE = "queue-ledger.jsonl"
 LEDGER_TASK_CHARS = 120
 STALL_AFTER_S = 30 * 60  # a due item unclaimed this long counts as lost time (stall alarm, ledger summary)
 STALE_CLAIM_S = 60 * 60  # an 'active' claim older than this (and an idle session) is abandoned work
+# ADR-0023: blocked on the owner. Never due (so never claimed by `next`, never nudged, never a stall), shown
+# apart in `queue list` and `status`. Old code reads it as a non-done, never-due item, so queue.json stays
+# compatible both ways.
+AWAITING_OWNER = "awaiting_owner"
 
 
 def state_dir() -> Path:
@@ -95,6 +99,9 @@ class WorkQueue:
     def list(self, include_done: bool = False) -> list[dict]:
         items = self._load()["items"]
         return items if include_done else [i for i in items if i["status"] != "done"]
+
+    def awaiting(self) -> list[dict]:
+        return [i for i in self._load()["items"] if i["status"] == AWAITING_OWNER]
 
     def get(self, item_id: int) -> dict | None:
         return next((i for i in self._load()["items"] if i["id"] == item_id), None)
@@ -188,6 +195,30 @@ class WorkQueue:
             item = self._get(data, item_id)
             item.update(status="pending", not_before=until, claimed_at=None,
                         note=note if note is not None else item.get("note"))
+            self._save(data)
+            return item
+
+    def await_owner(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+        """Park an open item until the owner answers (ADR-0023). A done item cannot be parked."""
+        with self._locked():
+            data = self._load()
+            item = self._get(data, item_id)
+            if item["status"] == "done":
+                raise ValueError(f"queue item {item_id} is done")
+            item.update(status=AWAITING_OWNER, claimed_at=None, awaiting_since=time.time() if now is None else now,
+                        note=note if note is not None else item.get("note"))
+            self._save(data)
+            return item
+
+    def release(self, item_id: int, note: str | None = None) -> dict:
+        """The owner answered: an awaiting item goes back to pending (due at once unless not_before is later)."""
+        with self._locked():
+            data = self._load()
+            item = self._get(data, item_id)
+            if item["status"] != AWAITING_OWNER:
+                raise ValueError(f"queue item {item_id} is {item['status']}, not {AWAITING_OWNER}")
+            item.update(status="pending", claimed_at=None, note=note if note is not None else item.get("note"))
+            item.pop("awaiting_since", None)
             self._save(data)
             return item
 

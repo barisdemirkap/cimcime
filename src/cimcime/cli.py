@@ -341,14 +341,20 @@ def _queue_parser() -> argparse.ArgumentParser:
     df.add_argument("id", type=int)
     df.add_argument("--until", required=True)
     df.add_argument("--note")
+    aw = sub.add_parser("await", help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
+    aw.add_argument("id", type=int)
+    aw.add_argument("--note", help="what the owner has to answer, e.g. the decision or message id")
+    rl = sub.add_parser("release", help="the owner answered: an awaiting item goes back to pending")
+    rl.add_argument("id", type=int)
+    rl.add_argument("--note")
     sub.add_parser("pause")
     sub.add_parser("resume")
     return p
 
 
 def _queue_command(argv: list[str]) -> int:
-    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
-    from cimcime.workqueue import WorkQueue, parse_when
+    """queue add|list|next|done|defer|await|release|pause|resume. Always prints JSON (ADR-0018, ADR-0023)."""
+    from cimcime.workqueue import AWAITING_OWNER, WorkQueue, parse_when
 
     args = _queue_parser().parse_args(argv)
     q = WorkQueue()
@@ -357,7 +363,9 @@ def _queue_command(argv: list[str]) -> int:
             nb = parse_when(args.not_before) if args.not_before else None
             out = q.add(args.task, args.priority, nb, args.project, source=args.source)
         elif args.action == "list":
-            out = {"paused": q.paused(), "items": q.list(args.all)}
+            items = q.list(args.all)
+            out = {"paused": q.paused(), "items": [i for i in items if i["status"] != AWAITING_OWNER],
+                   "awaiting_owner": [i for i in items if i["status"] == AWAITING_OWNER]}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
         elif args.action == "done":
@@ -366,6 +374,10 @@ def _queue_command(argv: list[str]) -> int:
                 out = {**out, "decision": _close_linked_decision(out, args.note)}
         elif args.action == "defer":
             out = q.defer(args.id, parse_when(args.until), args.note)
+        elif args.action == "await":
+            out = q.await_owner(args.id, args.note)
+        elif args.action == "release":
+            out = q.release(args.id, args.note)
         else:
             q.set_paused(args.action == "pause")
             out = {"paused": args.action == "pause"}

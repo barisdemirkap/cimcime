@@ -77,7 +77,7 @@ def drop_decision(log: DecisionLog, queue: WorkQueue, decision_id: int, reason: 
 
 
 def queue_state(item: dict | None, now: float) -> str:
-    """pending | active | deferred (pending with a future not_before) | done | missing."""
+    """pending | active | deferred (pending with a future not_before) | awaiting_owner | done | missing."""
     if item is None:
         return "missing"
     if item["status"] == "pending" and item.get("not_before") is not None and item["not_before"] > now:

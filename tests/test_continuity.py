@@ -883,3 +883,81 @@ def test_drill_plist_template_arguments_are_accepted_by_the_cli():
     args = _template("com.cimcime.continuity-drill.plist")["ProgramArguments"]
     assert args[0] == "CIMCIME_BIN" and "--drill" in args
     assert validate_args(args[1:]) == ("accepted", "")
+
+
+# -- awaiting_owner (ADR-0023) -------------------------------------------------
+
+def test_awaiting_item_is_never_claimed_nudged_or_deferred(env):
+    env.q.await_owner(1, note="needs owner yes on decision 640", now=NOW - 50)
+    assert env.q.get(1)["status"] == "awaiting_owner" and env.q.get(1)["awaiting_since"] == NOW - 50
+    assert env.q.due(NOW + 10 * 86400) == [] and env.q.next(NOW + 10 * 86400) is None
+    assert env.q.defer_due(NOW + 3600, NOW) == 0
+    assert "reason=no-due-items" in env.go() and env.restarts == 0
+    assert [i["id"] for i in env.q.awaiting()] == [1]
+    env.q.release(1, note="owner said yes (m2500)")
+    assert env.q.get(1)["status"] == "pending" and "awaiting_since" not in env.q.get(1)
+    assert env.q.next(NOW)["id"] == 1
+
+
+def test_awaiting_rules(env):
+    with pytest.raises(ValueError):
+        env.q.release(1)  # pending, not awaiting
+    env.q.done(1)
+    with pytest.raises(ValueError):
+        env.q.await_owner(1)
+    with pytest.raises(KeyError):
+        env.q.await_owner(99)
+
+
+def test_no_stall_alarm_for_an_item_awaiting_the_owner(stalled):
+    stalled.q.await_owner(2, note="blocked on owner")
+    a = Alarm()
+    assert "stall-alarm" not in stalled.go(NOW + 7200, alarm=a) and a.sent == []
+
+
+def test_old_queue_json_reads_and_awaiting_survives_old_readers(tmp_path):
+    """Backward compatibility: a pre-ADR-0023 queue.json loads unchanged; an awaiting item is, to old code
+    (status checks only on pending/active/done), an open item that is never due."""
+    (tmp_path / "queue.json").write_text(json.dumps({"paused": False, "next_id": 2, "items": [
+        {"id": 1, "task": "t", "priority": 0, "project": None, "not_before": None, "status": "pending",
+         "created_at": NOW, "claimed_at": None, "note": None}]}))
+    q = WorkQueue(tmp_path)
+    assert q.awaiting() == [] and q.due(NOW)[0]["id"] == 1
+    q.await_owner(1, now=NOW)
+    raw = json.loads((tmp_path / "queue.json").read_text())["items"][0]
+    assert raw["status"] == "awaiting_owner" and not WorkQueue.is_due(raw, NOW + 86400)
+
+
+def test_cli_queue_await_list_and_release(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    _local_command(["queue", "add", "a"])
+    _local_command(["queue", "add", "b"])
+    capsys.readouterr()
+    assert _local_command(["queue", "await", "1", "--note", "decision 640: owner yes"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "awaiting_owner"
+    _local_command(["queue", "list"])
+    out = json.loads(capsys.readouterr().out)
+    assert [i["id"] for i in out["items"]] == [2] and [i["id"] for i in out["awaiting_owner"]] == [1]
+    assert out["awaiting_owner"][0]["note"] == "decision 640: owner yes"
+    _local_command(["queue", "next"])
+    assert json.loads(capsys.readouterr().out)["id"] == 2
+    _local_command(["queue", "next"])
+    assert json.loads(capsys.readouterr().out)["item"] is None
+    assert _local_command(["queue", "release", "2"]) == 1  # active, not awaiting
+    assert _local_command(["queue", "release", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "pending"
+
+
+def test_status_lists_awaiting_items_apart(tmp_path, monkeypatch):
+    from cimcime import monitor
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(monitor.service, "is_running", lambda: True)
+    assert "awaiting owner: none" in monitor.snapshot(workdir=tmp_path)
+    q = WorkQueue(tmp_path)
+    q.add("deploy to prod")
+    q.await_owner(1, note="gate: owner approval", now=NOW)
+    from datetime import datetime, timezone
+
+    text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 600, timezone.utc), workdir=tmp_path)
+    assert "awaiting owner: 1" in text and "#1 (10 min): deploy to prod | gate: owner approval" in text

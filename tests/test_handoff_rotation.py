@@ -157,8 +157,8 @@ def test_brief_content_and_section_order(world):
     titles = [line for line in text.splitlines() if line.startswith("## ")]
     assert [t.split(" (")[0].split(":")[0] for t in titles] == [
         "## Active queue items", "## Background work with no result yet", "## Unanswered inbound messages",
-        "## Open decisions", "## Due queue items", "## Where a promise can live", "## Where a promise can live",
-        "## Deferred queue items"]
+        "## Open decisions", "## Due queue items", "## Queue items awaiting the owner", "## Where a promise can live",
+        "## Where a promise can live", "## Deferred queue items"]
     active = text.split("## Active queue items")[1].split("## ")[0]
     assert "- queue#2 [active p5]" in active and "note: branch feat/a pushed, PR open, waiting for CI" in active
     assert "agent-live" in text and "build the widget" in text and "agent-done" not in text and "bash-1" not in text
@@ -848,3 +848,11 @@ def test_a_pass_that_rotated_is_logged_as_a_rotation_not_a_skip(tmp_path):
                                unanswered=lambda: None, activity_files=lambda: [], usage=lambda: {"verdict": "normal"},
                                running=lambda: True, restart=lambda: True, refresh=lambda: "")
     assert "decision=skip reason=no-activity-data" in line
+
+
+def test_brief_lists_items_awaiting_the_owner(world):
+    WorkQueue(world["state"]).await_owner(1, note="owner yes needed", now=NOW - 60)
+    text, _ = handoff.render(gather(world), 3_000)
+    section = text.split("## Queue items awaiting the owner")[1].split("## ")[0]
+    assert "queue#1" in section and "owner yes needed" in section
+    assert "queue#1" not in text.split("## Due queue items")[1].split("## ")[0]

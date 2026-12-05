@@ -38,11 +38,29 @@ It runs on **macOS, Linux and Windows**.
 curl -fsSL https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.sh | sh
 ```
 
-**Windows (PowerShell)**
+**Windows (guided by Claude, no developer experience needed)**
+
+Open PowerShell (a normal window, not "Run as Administrator") and install Git and Claude Code from
+their official sources:
+
+```powershell
+winget install --id Git.Git -e --source winget
+irm https://claude.ai/install.ps1 | iex
+```
+
+Open a new PowerShell window, run `claude`, sign in with your Claude account, and paste:
+
+> Set up Cimcime for me following https://github.com/barisdemirkap/cimcime/blob/master/docs/WINDOWS-SETUP.md
+
+Claude explains every step and asks before each install. Details: [docs/WINDOWS-SETUP.md](docs/WINDOWS-SETUP.md).
+
+**Windows (PowerShell installer, if you prefer to do it yourself)**
 
 ```powershell
 irm https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.ps1 | iex
 ```
+
+It offers to install missing git, gh and uv with winget (asking first) and refuses to run as Administrator.
 
 **Or manually, on any OS**
 
@@ -103,8 +121,9 @@ See [docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) for known issues and hardening st
 
 ## Safety notes
 
-- Cimcime acts autonomously; review `.claude/settings.json` style permissions before running it on
-  a machine with sensitive data. Grant only the tools you are comfortable with.
+- Cimcime acts autonomously; read [docs/PERMISSIONS.md](docs/PERMISSIONS.md) before running it on
+  a machine with sensitive data. The shipped `.claude/settings.json` pre-approves only read-only
+  commands and denies spend, deploy and destructive ones; grant more only if you are comfortable with it.
 - Approval gates are enforced by the agents' instructions and `cimcime.approval_gate`; they are a
   guardrail, not a sandbox. Run it in a dedicated account or machine for real work.
 - Never commit tokens. Report vulnerabilities per [SECURITY.md](SECURITY.md).

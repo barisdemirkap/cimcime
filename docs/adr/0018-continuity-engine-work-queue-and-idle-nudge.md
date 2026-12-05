@@ -56,3 +56,26 @@ The service now passes an initial prompt (`service.STARTUP_PROMPT`, also in the 
 start, so boot, deploy, nudge and watchdog restart all lead into the startup protocol. The deploy workflow
 also stopped restarting the session for pushes that change nothing a running session has loaded, and stopped
 wiping `logs/` on checkout.
+
+## Addendum 2026-12-05: current driver rules (supersedes the numbers in Decision item 2)
+
+The constants live in `continuity.py`; this is what they say today.
+
+- **Cooldown and cap:** at most one nudge per 20 minutes (`COOLDOWN_S`) and 30 per 24 hours (`DAILY_MAX`;
+  8 ran out by 23:30 on 12-03). A nudged session still gets 10 minutes to show activity (`STARTUP_GRACE_S`).
+- **`stop_dev`** (fresh weekly reading at or above 95 %): skip, queue untouched, re-evaluated every pass.
+- **`defer`** (fresh five-hour reading at or above 95 %): due items get `not_before` = that window's reset.
+  A reset that is missing, past, or further ahead than the window's length plus slack (5 h 30 min; 7 days 6 h)
+  is ignored and the fallback of 30 minutes is used.
+- **`unknown`** (stale reading) no longer blocks: only a running session refreshes usage, so blocking
+  deadlocked (12-03 4 h stall). The driver nudges after 30 idle minutes instead of 10
+  (`STALE_USAGE_IDLE_MIN`), and the woken session refuses large jobs while usage is unknown.
+- **Stale inference** (`infer_stale_verdict`, driver only): when the stale reading is at most 5 hours old and
+  every reset time is plausible (finite, positive, within window length plus slack of now):
+  - each window last seen at 85 % or more has reset since: treat as `normal` (10 idle minutes);
+  - a window last seen at 95 % or more has not reset: skip this pass like `stop_dev`. The queue is never
+    written, and the stall alarm treats it like `defer`/`stop_dev`;
+  - otherwise (window at 85-94 % not reset, or anything implausible or too old): the 30-minute rule above.
+  A window last seen below 85 % counts as fine even if not reset; the woken session re-checks usage, and
+  cooldown, grace and the daily cap still bound wakes. Stale reset times are kept under the internal
+  `_resets_at` key, which `cimcime usage-check` strips, so they are never shown or quoted.

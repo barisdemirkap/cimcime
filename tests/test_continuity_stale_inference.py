@@ -11,10 +11,11 @@ from cimcime.workqueue import WorkQueue
 
 NOW = 1_800_000_000.0
 PAST, FUTURE, LATER = NOW - 60, NOW + 3600, NOW + 7 * 86400
+MS_EPOCH, YEAR_2200 = 1796488800000, 7258118400  # an epoch in milliseconds; 2200-01-01 in seconds
 
 
-def stale(five, week, r5=PAST, r7=LATER):
-    return {"verdict": "unknown", "age_s": 9999, "last_seen": {"five_hour": five, "seven_day": week},
+def stale(five, week, r5=PAST, r7=LATER, age=9999):
+    return {"verdict": "unknown", "age_s": age, "last_seen": {"five_hour": five, "seven_day": week},
             "_resets_at": {"five_hour": r5, "seven_day": r7}, "reason": "NOT current"}
 
 
@@ -38,6 +39,30 @@ def stale(five, week, r5=PAST, r7=LATER):
     (stale("x", 20), ("stale", None)),
     ({**stale(97, 40), "_resets_at": {}}, ("stale", None)),           # usage.json source: no reset times
     ({"verdict": "unknown", "reason": "no usage data"}, ("stale", None)),
+    # boundaries (review F5)
+    (stale(95, 40, r5=FUTURE), ("defer", FUTURE)),                    # exactly DEFER_PCT defers
+    (stale(94.9, 40, r5=FUTURE), ("stale", None)),                    # just under DEFER_PCT, at watch level
+    (stale(85, 40, r5=FUTURE), ("stale", None)),                      # exactly WATCH_PCT is watch level
+    (stale(84.9, 40, r5=FUTURE), ("normal", None)),                   # just under WATCH_PCT
+    (stale(97, 40, r5=NOW), ("normal", None)),                        # reset == now counts as reset
+    (stale(97, 40, r5=NOW + 0.5), ("defer", NOW + 0.5)),
+    # implausible reset times make the window unusable (review F1)
+    (stale(97, 40, r5=MS_EPOCH), ("stale", None)),                    # epoch in milliseconds
+    (stale(97, 40, r5=1e18), ("stale", None)),
+    (stale(97, 40, r5=YEAR_2200), ("stale", None)),
+    (stale(97, 40, r5=NOW + 9 * 86400), ("stale", None)),             # five-hour reset 9 days ahead
+    (stale(97, 40, r5=NOW + 5.5 * 3600), ("defer", NOW + 5.5 * 3600)),  # five-hour: window + slack is still ok
+    (stale(97, 40, r5=NOW + 5.5 * 3600 + 1), ("stale", None)),
+    (stale(10, 96, r7=NOW + 7 * 86400 + 6 * 3600), ("defer", NOW + 7 * 86400 + 6 * 3600)),
+    (stale(10, 96, r7=NOW + 7 * 86400 + 6 * 3600 + 1), ("stale", None)),
+    (stale(10, 20, r7=MS_EPOCH), ("stale", None)),                    # garbage even on a low window
+    # reading age bound (review F4)
+    (stale(10, 20, r5=FUTURE, age=5 * 3600), ("normal", None)),
+    (stale(10, 20, r5=FUTURE, age=5 * 3600 + 1), ("stale", None)),
+    (stale(97, 40, r5=PAST, age=30 * 86400), ("stale", None)),        # old reading: no inference even if reset
+    (stale(10, 96, r5=FUTURE, r7=FUTURE, age=30 * 86400), ("stale", None)),
+    ({k: v for k, v in stale(97, 40).items() if k != "age_s"}, ("stale", None)),
+    (stale(97, 40, age="9999"), ("stale", None)),
 ])
 def test_infer_stale_verdict(usage, expected):
     assert infer_stale_verdict(usage, NOW) == expected
@@ -86,12 +111,89 @@ def test_decide_inferred_normal_still_respects_busy(env):
     assert "reason=busy" in line and env.restarts == 0
 
 
-def test_decide_inferred_defer_defers_due_items_until_the_reset(env):
+def test_decide_inferred_defer_skips_and_never_writes_the_queue(env):
     env.usage = stale(97, 40, r5=FUTURE)
     env.idle_min = STALE_USAGE_IDLE_MIN + 5
+    before = env.q.list()
     line = env.go()
-    assert "reason=usage-unknown inferred=defer deferred=1" in line and env.restarts == 0
-    assert not env.q.due(NOW) and env.q.due(FUTURE + 1)
+    assert "reason=usage-unknown inferred=defer until=2027-01-15T09:00:00Z" in line and env.restarts == 0
+    assert "deferred=" not in line
+    assert env.q.list() == before and len(env.q.due(NOW)) == 1  # no not_before written: re-evaluated next pass
+    # the next pass sees a fresh normal reading: work resumes at once, nothing left parked
+    env.usage = {"verdict": "normal"}
+    assert "decision=nudge" in env.go() and env.restarts == 1
+
+
+class Alarm:
+    def __init__(self):
+        self.sent = []
+
+    def __call__(self, text):
+        self.sent.append(text)
+        return True
+
+
+def test_no_stall_alarm_while_a_stale_reading_infers_defer(env):
+    env.q.add("old", now=NOW - 7200, not_before=NOW - 3 * 3600)  # due for 3 h, far past STALL_AFTER_S
+    env.usage = stale(97, 40, r5=FUTURE)
+    a = Alarm()
+    for k in range(3):
+        line = continuity.run_once(env.dir, NOW + k * 300, unanswered=lambda: None, activity_files=lambda: [],
+                                   usage=lambda: env.usage, running=lambda: True, restart=lambda: True,
+                                   refresh=lambda: "r", alarm=a)
+        assert "inferred=defer" in line and "stall-alarm" not in line
+    assert a.sent == []
+
+
+def test_stall_alarm_still_fires_for_an_inferred_stale_reading(env):
+    """Control for the test above: the exemption is only for an inferred defer."""
+    env.q.add("old", now=NOW - 7200, not_before=NOW - 3 * 3600)
+    env.usage = stale(97, 40, r5=MS_EPOCH)  # unusable reset: inferred stale, session not idle long enough
+    env.idle_min = IDLE_MIN + 5
+    a = Alarm()
+    act = env.tmp / "act.out"
+    act.write_text("x")
+    t = NOW - env.idle_min * 60
+    os.utime(act, (t, t))
+    line = continuity.run_once(env.dir, NOW, unanswered=lambda: None, activity_files=lambda: [act],
+                               usage=lambda: env.usage, running=lambda: True, restart=lambda: True,
+                               refresh=lambda: "r", alarm=a)
+    assert "usage_inferred=stale" in line and "stall-alarm=sent" in line and len(a.sent) == 1
+
+
+@pytest.mark.parametrize("r5", [MS_EPOCH, 1e18, YEAR_2200, NOW + 9 * 86400])
+def test_decide_implausible_reset_never_parks_the_queue_or_crashes(env, r5):
+    env.usage = stale(97, 40, r5=r5)
+    env.idle_min = STALE_USAGE_IDLE_MIN + 5
+    line = env.go()
+    assert "usage_inferred=stale" in line and "decision=nudge" in line
+    assert all(i.get("not_before") is None or i["not_before"] < NOW for i in env.q.list())
+
+
+def _fresh_defer(five=97, week=40, r5=None, r7=None):
+    return {"verdict": "defer", "five_hour": five, "seven_day": week, "resets_at": {"five_hour": r5, "seven_day": r7}}
+
+
+@pytest.mark.parametrize("usage, expected", [
+    (_fresh_defer(r5=NOW + 3600), NOW + 3600),
+    (_fresh_defer(r5=MS_EPOCH), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(r5=1e18), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(r5=YEAR_2200), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(r5=NOW + 9 * 86400), NOW + continuity.DEFER_FALLBACK_S),  # five-hour reset 9 days ahead
+    (_fresh_defer(r5=float("inf")), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(r5=NOW), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(five=10, week=96, r7=NOW + 6 * 86400), NOW + 6 * 86400),
+    (_fresh_defer(five=10, week=96, r7=NOW + 9 * 86400), NOW + continuity.DEFER_FALLBACK_S),
+])
+def test_defer_until_from_ignores_implausible_resets(usage, expected):
+    assert continuity.defer_until_from(usage, NOW) == expected
+
+
+def test_fresh_defer_with_ms_epoch_reset_parks_30_minutes_and_logs(env):
+    env.usage = _fresh_defer(r5=MS_EPOCH)
+    line = env.go()
+    assert "reason=usage-defer deferred=1 until=2027-01-15T08:30:00Z" in line
+    assert env.q.list()[0]["not_before"] == NOW + continuity.DEFER_FALLBACK_S
 
 
 def test_decide_inferred_stale_keeps_the_30_minute_wait(env):

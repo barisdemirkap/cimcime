@@ -1,11 +1,7 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git status:*)",
-      "Bash(git log:*)",
-      "Bash(git diff:*)",
-      "Bash(git branch --show-current)",
-      "Bash(gh auth status:*)",
+      "Bash(gh auth status)",
       "Bash(cimcime doctor:*)",
       "Bash(cimcime get-phase:*)",
       "Bash(cimcime phase-check:*)",

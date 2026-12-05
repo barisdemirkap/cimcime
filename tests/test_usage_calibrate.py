@@ -105,3 +105,53 @@ def test_cli_end_to_end_from_transcripts(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["results"]["five_hour"]["tokens_per_pp"] == 1000
     assert out["results"]["seven_day"]["tokens_per_pp"] == 1000  # 3 rises of 5 pp, split by gaps over 40 min
+    assert "has not seen a full 7-day window" in out["coverage"]
+
+
+def _uneven():
+    """3 segments of 5 pp: 500, 1000 and 3000 tokens per pp (a factor of 6 apart)."""
+    rs, calls = [], []
+    for k, per_pp in enumerate([500, 1000, 3000]):
+        base = k * 2 * H
+        rs += [_r(base, 10, 10), _r(base + 600, 15, 15), _r(base + 1200, 0, 0)]
+        calls.append(_call(base + 300, 5 * per_pp))
+    return rs, calls
+
+
+def test_per_segment_spread_is_printed_and_flagged():
+    """F3: the pooled figure comes with per-segment min/median/max; a wide spread is unreliable."""
+    rs, calls = _uneven()
+    r = uc.calibrate(rs, calls, "five_hour")
+    assert r["ok"] and r["tokens_per_pp"] == 1500
+    assert (r["segment_min"], r["segment_median"], r["segment_max"]) == (500, 1000, 3000)
+    assert r["spread"] == 6 and r["reliable"] is False
+    text = uc.format_result(r)
+    assert "per segment min 500 / median 1,000 / max 3,000" in text
+    assert "UNRELIABLE for setting a cap" in text and "factor of 6" in text
+
+
+def test_printed_range_is_never_narrower_than_the_segments():
+    """F3: rounding alone gave 1,286 .. 1,800 here; the segments span 500 .. 3,000."""
+    rs, calls = _uneven()
+    r = uc.calibrate(rs, calls, "five_hour")
+    assert (r["rounding_low"], r["rounding_high"]) == (round(22500 / 18), round(22500 / 12))
+    assert (r["low"], r["high"]) == (500, 3000)
+    assert "range 500 .. 3,000" in uc.format_result(r)
+
+
+def test_even_segments_are_reliable():
+    rs, calls = _rising(4, 5)
+    r = uc.calibrate(rs, calls, "five_hour")
+    assert r["reliable"] and r["spread"] == 1 and "UNRELIABLE" not in uc.format_result(r)
+
+
+def test_caveat_is_not_a_lower_bound_claim():
+    """F3: a reset hidden inside a check gap overstates tokens per pp, so the figure is no lower bound."""
+    assert "Lower bound" not in uc.CAVEAT and "overstates" in uc.CAVEAT and "not a bound" in uc.CAVEAT.lower()
+
+
+def test_short_history_says_7_day_window_not_seen():
+    assert "has not seen a full 7-day window" in uc.coverage_note([_r(0, 1, 1), _r(4 * 86400, 2, 2)])
+    assert "covers 4.0 days" in uc.coverage_note([_r(0, 1, 1), _r(4 * 86400, 2, 2)])
+    assert uc.coverage_note([_r(0, 1, 1), _r(8 * 86400, 2, 2)]) is None
+    assert uc.coverage_note([]) is None

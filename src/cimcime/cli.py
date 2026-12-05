@@ -450,6 +450,14 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv[0] == "worker-meter":
+        from cimcime import worker_meter
+
+        return worker_meter.run(argv[1:])
+    if argv[0] == "usage-calibrate":
+        from cimcime import usage_calibrate
+
+        return usage_calibrate.run(argv[1:])
     if argv and argv[0] == "handoff":
         return _handoff_command(argv[1:])
     if argv and argv[0] == "remote":
@@ -487,12 +495,19 @@ def _local_command(argv: list[str]) -> int | None:
             verdict = usage_guard.check().get("verdict", "unknown")
             if verdict not in VERDICTS:
                 verdict = "unknown"
+        from cimcime import worker_meter
+
+        cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
         try:
-            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by)
+            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by,
+                             worker_cap_reached=bool(cap and cap.get("reached")))
         except ValueError as e:
             print(json.dumps({"error": str(e), "verdict": verdict}))
             return 2
-        print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}))
+        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}
+        if cap is not None:
+            out["worker_cap"] = cap
+        print(json.dumps(out))
         return 1 if r.refused else 0
     if argv[0] == "continuity":
         from cimcime import continuity
@@ -655,7 +670,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff",
+    "handoff", "worker-meter", "usage-calibrate",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

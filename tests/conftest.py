@@ -34,3 +34,9 @@ def _no_real_telegram(monkeypatch):
 def _no_real_memory_db(monkeypatch, tmp_path_factory):
     """Tests must never write summaries or handoff briefs into the real memory database."""
     monkeypatch.setenv("CIMCIME_MEMORY_DB", str(tmp_path_factory.mktemp("memory") / "memory.db"))
+
+
+@pytest.fixture(autouse=True)
+def _worker_cap_off(monkeypatch):
+    """The real cimcime.toml may turn the worker daily cap on (ADR-0023); tests start with it off."""
+    monkeypatch.setenv("CIMCIME_WORKER_DAILY_CAP", "0")

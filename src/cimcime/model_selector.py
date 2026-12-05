@@ -35,9 +35,23 @@ class Selection:
     refused: bool = False
 
 
-def select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None = None) -> Selection:
+# ADR-0023: once the daily worker token cap is reached, every non-pinned kind outside these is refused
+# (reason starts with WORKER_CAP_REASON) so the caller queues it; message work keeps running.
+WORKER_CAP_REASON = "worker-daily-cap"
+
+
+def select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None = None,
+                 worker_cap_reached: bool = False) -> Selection:
     """built_by: the model that built the work under review; the result never equals it (a reviewer is
-    not the builder). self_review defaults it to opus, the model the Cimcime session runs on (m2334)."""
+    not the builder). self_review defaults it to opus, the model the Cimcime session runs on (m2334).
+    worker_cap_reached: the caller's daily worker token cap is used up (ADR-0023); off by default."""
+    sel = _select_model(kind, complexity, risk, verdict, built_by)
+    if worker_cap_reached and not sel.refused and not kind.startswith("pinned:") and kind not in SMALL_OK_AT_STOP_DEV:
+        return Selection(None, f"{WORKER_CAP_REASON}: daily worker token cap reached ({kind} refused): queue it", True)
+    return sel
+
+
+def _select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None) -> Selection:
     if built_by is None and kind == "self_review":
         built_by = "opus"
     if built_by is not None and built_by not in LADDER:

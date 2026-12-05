@@ -385,7 +385,7 @@ def test_runs_as_a_bare_script():
 def test_example_settings_wire_the_hook_and_fail_closed():
     cfg = json.loads((ROOT / "docs" / "examples" / "claude-settings.approval-gate.example.json").read_text())
     entry = cfg["hooks"]["PreToolUse"][0]
-    assert entry["matcher"] == "Bash"
+    assert set(entry["matcher"].split("|")) == {"Bash", "PowerShell"}
     cmd = entry["hooks"][0]["command"]
     assert "approval_hook.py" in cmd and cmd.rstrip().endswith("|| exit 2")
 

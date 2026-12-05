@@ -60,16 +60,29 @@ def run_checks() -> list[Check]:
     return checks
 
 
-def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
-    """Is the ADR-0016 approval-gate hook wired into a Claude Code settings file? (warn only: installing is the owner's step)"""
+def approval_hook_check(home: Path | None = None, cwd: Path | None = None, windows: bool | None = None) -> Check:
+    """Is the ADR-0016 approval-gate hook wired into a Claude Code settings file? (warn only: installing is the owner's step)
+
+    On Windows Claude Code also runs commands through its PowerShell tool, so a Bash-only matcher
+    leaves those ungated (ADR-0023)."""
     home, cwd = home or Path.home(), cwd or Path.cwd()
+    windows = sys.platform == "win32" if windows is None else windows
     for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
         try:
-            hooks = json.loads(path.read_text()).get("hooks", {}).get("PreToolUse", [])
+            hooks = json.loads(path.read_text(encoding="utf-8")).get("hooks", {}).get("PreToolUse", [])
             for entry in hooks:
-                if "Bash" in str(entry.get("matcher", "")) and any(
+                matcher = str(entry.get("matcher", ""))
+                if "Bash" in matcher and any(
                     "approval_hook" in str(h.get("command", "")) for h in entry.get("hooks", [])
                 ):
+                    if windows and "PowerShell" not in matcher:
+                        return Check(
+                            "approval hook",
+                            False,
+                            f"installed in {path} for Bash only: PowerShell tool calls are not gated. "
+                            'Set the matcher to "Bash|PowerShell" (see docs/approval-hook.md)',
+                            required=False,
+                        )
                     return Check("approval hook", True, f"installed in {path}", required=False)
         except (OSError, ValueError, AttributeError, TypeError):
             continue

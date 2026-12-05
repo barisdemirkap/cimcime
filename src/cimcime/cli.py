@@ -514,7 +514,13 @@ def _local_command(argv: list[str]) -> int | None:
                 verdict = "unknown"
         from cimcime import worker_meter
 
-        cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
+        try:
+            cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
+        except Exception as exc:  # noqa: BLE001 - belt and braces: cap_status never raises by contract
+            cap = {"cap": None, "used": None, "reached": None,
+                   "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
+        if cap and cap.get("error"):
+            print(f"warning: {cap['error']}", file=sys.stderr)
         try:
             r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by,
                              worker_cap_reached=bool(cap and cap.get("reached")))
@@ -524,6 +530,9 @@ def _local_command(argv: list[str]) -> int | None:
         out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}
         if cap is not None:
             out["worker_cap"] = cap
+        if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:
+            # queue the job with --not-before <resets_at>: nothing is due again before the cap resets
+            out["resets_at"], out["resets_at_epoch"] = cap["resets_at"], cap["resets_at_epoch"]
         print(json.dumps(out))
         return 1 if r.refused else 0
     if argv[0] == "continuity":

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ CAP_REASON = "worker-daily-cap"
 def _epoch(ts: str) -> float | None:
     try:
         return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return None
 
 
@@ -45,42 +46,68 @@ def agent_type(transcript: Path) -> str:
         return "unknown"
 
 
-def load_calls(files: list[tuple[Path, bool]]) -> list[dict]:
-    """One dict per API call: t (epoch), day, model, agent, sub, tokens {field: n}. files: (path, is_subagent)."""
+def load_calls(files: list[tuple[Path, bool]], skipped: dict | None = None) -> list[dict]:
+    """One dict per API call: t (epoch), day, model, agent, sub, tokens {field: n}. files: (path, is_subagent).
+
+    Never raises on bad input: an unreadable file, undecodable bytes (replaced), a malformed line or a
+    record with a non-numeric usage field is skipped. `skipped`, when given, is filled with counts
+    {"files": n, "records": n} so a caller can report them."""
+    if skipped is None:
+        skipped = {}
+    skipped.setdefault("files", 0)
+    skipped.setdefault("records", 0)
     calls: dict[str, dict] = {}
     for path, is_sub in files:
         agent = agent_type(path) if is_sub else "main"
         try:
-            fh = path.open(encoding="utf-8")
-        except OSError:
-            continue
-        with fh:
-            for line in fh:
-                if '"assistant"' not in line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(rec, dict) or rec.get("type") != "assistant" or not isinstance(rec.get("message"), dict):
-                    continue
-                msg = rec["message"]
-                key = msg.get("id") or rec.get("uuid")
-                t = _epoch(rec.get("timestamp") or "")
-                if not key or t is None:
-                    continue
-                c = calls.setdefault(key, {"t": t, "model": msg.get("model") or "unknown", "agent": agent,
-                                           "sub": is_sub, "tokens": None})
-                usage = msg.get("usage")
-                if isinstance(usage, dict):
-                    c["tokens"] = {f: int(usage.get(f) or 0) for f in TOKEN_FIELDS}
+            with path.open(encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if '"assistant"' not in line:
+                        continue
+                    try:
+                        _merge_record(calls, json.loads(line), agent, is_sub)
+                    except (ValueError, TypeError, AttributeError, OverflowError):
+                        skipped["records"] += 1
+        except OSError:  # also a read error mid-file: what was read so far stays
+            skipped["files"] += 1
     out = []
     for c in calls.values():
         if c["tokens"] is None:
             continue
-        c["day"] = datetime.fromtimestamp(c["t"], timezone.utc).strftime("%Y-%m-%d")
+        try:
+            c["day"] = datetime.fromtimestamp(c["t"], timezone.utc).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError, OSError):
+            skipped["records"] += 1
+            continue
         out.append(c)
     return out
+
+
+def _count(value) -> int:
+    """A usage field as a non-negative int; anything else (string, float junk, bool) raises ValueError."""
+    if value is None:
+        return 0
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"bad usage value {value!r}")
+    return value
+
+
+def _merge_record(calls: dict, rec, agent: str, is_sub: bool) -> None:
+    if not isinstance(rec, dict) or rec.get("type") != "assistant" or not isinstance(rec.get("message"), dict):
+        return
+    msg = rec["message"]
+    key = msg.get("id") or rec.get("uuid")
+    t = _epoch(rec.get("timestamp") or "")
+    if not key or not isinstance(key, str) or t is None:
+        return
+    usage = msg.get("usage")
+    tokens = {f: _count(usage.get(f)) for f in TOKEN_FIELDS} if isinstance(usage, dict) else None  # raises first
+    c = calls.setdefault(key, {"t": t, "model": str(msg.get("model") or "unknown"), "agent": agent,
+                               "sub": is_sub, "tokens": None})
+    if tokens is not None:
+        c["tokens"] = tokens
 
 
 def total(c: dict) -> int:
@@ -123,11 +150,16 @@ def _day_start(now: float) -> float:
     return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def tokens_today(root: Path, now: float | None = None) -> int:
+def next_reset(now: float) -> float:
+    """Next UTC midnight: when today's worker tokens start again from zero."""
+    return _day_start(now) + 86400
+
+
+def tokens_today(root: Path, now: float | None = None, skipped: dict | None = None) -> int:
     now = time.time() if now is None else now
     start = _day_start(now)
     today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
-    calls = load_calls(project_files(root, since=start, subagents_only=True))
+    calls = load_calls(project_files(root, since=start, subagents_only=True), skipped)
     return sum(total(c) for c in calls if c["day"] == today)
 
 
@@ -145,18 +177,22 @@ def _workers_config() -> dict:
 
 def cap_setting() -> tuple[int | None, str | None]:
     """(cap, error). cap None = off (the default). $CIMCIME_WORKER_DAILY_CAP overrides
-    `[workers] daily_token_cap` in cimcime.toml; 0, empty or absent is off. An invalid value is off and
-    reported, so a typo never blocks dispatch."""
+    `[workers] daily_token_cap` in cimcime.toml; 0, empty or absent is off. Only a positive integer (a TOML
+    integer, or a string of digits) is a cap; anything else (true/false, a float, a negative, text) is off
+    and reported, so a typo never blocks dispatch."""
     raw = os.environ.get(CAP_ENV)
     if raw is None:
         raw = _workers_config().get("daily_token_cap")
-    if raw in (None, "", 0, "0"):
+    if raw is None or (isinstance(raw, str) and raw.strip() in ("", "0")) or (type(raw) is int and raw == 0):
         return None, None
-    try:
-        cap = int(raw)
-    except (TypeError, ValueError):
-        return None, f"invalid worker daily cap {raw!r}: cap off"
-    return (cap, None) if cap > 0 else (None, f"invalid worker daily cap {raw!r}: cap off")
+    invalid = f"invalid worker daily cap {raw!r} (needs a positive integer): cap off"
+    if type(raw) is int:  # not bool, not float
+        cap = raw
+    elif isinstance(raw, str) and raw.strip().isdigit():
+        cap = int(raw.strip())
+    else:
+        return None, invalid
+    return (cap, None) if cap > 0 else (None, invalid)
 
 
 def transcript_root() -> Path:
@@ -169,12 +205,29 @@ def transcript_root() -> Path:
 
 
 def cap_status(now: float | None = None, root: Path | None = None) -> dict | None:
-    """None when the cap is off; else {cap, used, reached} (plus error when the setting is invalid)."""
-    cap, error = cap_setting()
+    """None when the cap is off; else {cap, used, reached, resets_at, resets_at_epoch} (plus `skipped` when
+    malformed transcript lines were ignored). An invalid setting gives {cap: None, error}. Never raises: if
+    the meter itself fails, the cap is *unknown* ({used: None, reached: None, error}) and blocks nothing."""
+    now = time.time() if now is None else now
+    try:
+        cap, error = cap_setting()
+    except Exception as exc:  # noqa: BLE001 - a broken setting must never block dispatch
+        return {"cap": None, "error": f"worker daily cap setting unreadable ({type(exc).__name__}: {exc}): cap off"}
     if cap is None:
         return {"cap": None, "error": error} if error else None
-    used = tokens_today(root or transcript_root(), now)
-    return {"cap": cap, "used": used, "reached": used >= cap}
+    reset = next_reset(now)
+    out = {"cap": cap, "resets_at": datetime.fromtimestamp(reset, timezone.utc).isoformat().replace("+00:00", "Z"),
+           "resets_at_epoch": int(reset)}
+    skipped: dict = {}
+    try:
+        used = tokens_today(root or transcript_root(), now, skipped)
+    except Exception as exc:  # noqa: BLE001 - a meter failure must never refuse work
+        return {**out, "used": None, "reached": None,
+                "error": f"worker meter failed ({type(exc).__name__}: {exc}): cap unknown, nothing refused"}
+    out.update(used=used, reached=used >= cap)
+    if skipped.get("files") or skipped.get("records"):
+        out["skipped"] = skipped
+    return out
 
 
 # --- CLI ----------------------------------------------------------------------------------------------
@@ -199,6 +252,8 @@ def run(argv: list[str]) -> int:
     since_epoch = _epoch(a.since + "T00:00:00+00:00") if a.since else None
     report = daily(load_calls(project_files(root, since=since_epoch, subagents_only=True)), a.since)
     status = cap_status()
+    if status and status.get("error"):
+        print(f"warning: {status['error']}", file=sys.stderr)
     if a.as_json:
         print(json.dumps({"days": report, "cap": status}, indent=2))
     else:

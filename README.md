@@ -50,7 +50,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Open a new PowerShell window, run `claude`, sign in with your Claude account, and paste:
 
-> Set up Cimcime for me following https://github.com/barisdemirkap/cimcime/blob/master/docs/WINDOWS-SETUP.md
+> Set up Cimcime for me following https://raw.githubusercontent.com/barisdemirkap/cimcime/master/docs/WINDOWS-SETUP.md
 
 Claude explains every step and asks before each install. Details: [docs/WINDOWS-SETUP.md](docs/WINDOWS-SETUP.md).
 

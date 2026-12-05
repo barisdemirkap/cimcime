@@ -6,14 +6,15 @@ This guide sets up Cimcime on Windows 10 or 11 for someone who is not a develope
 How a new user starts (also at the top of the README's Windows section):
 
 1. Open **PowerShell** from the Start menu. A normal window, **not** "Run as Administrator".
-2. Install Git (Claude Code on Windows uses its Git Bash), then Claude Code, from their official sources:
+2. Install Git, then Claude Code, from their official sources. Claude Code itself runs without Git
+   (it falls back to PowerShell), but this guide's steps need Git and Git Bash:
    ```powershell
    winget install --id Git.Git -e --source winget
    irm https://claude.ai/install.ps1 | iex
    ```
 3. Close PowerShell, open a new window, type `claude` and sign in with your own Claude account.
 4. Paste this sentence into Claude:
-   > Set up Cimcime for me following https://github.com/barisdemirkap/cimcime/blob/master/docs/WINDOWS-SETUP.md
+   > Set up Cimcime for me following https://raw.githubusercontent.com/barisdemirkap/cimcime/master/docs/WINDOWS-SETUP.md
 
 Claude takes it from there.
 
@@ -32,8 +33,10 @@ Claude takes it from there.
   an elevated PowerShell. Nothing here needs it. If the current window is elevated (check below),
   stop and ask the user to reopen a normal one.
 - **Never change system settings.** No `Set-ExecutionPolicy`, no registry edits (`reg add`), no
-  Defender or SmartScreen changes. `-ExecutionPolicy Bypass` is allowed only on the single official
-  Claude Code installer command in Troubleshooting, and it affects only that one command.
+  Defender or SmartScreen changes. `-ExecutionPolicy Bypass` appears on exactly two installer
+  commands in this guide, and on each it affects only that one command: the official Claude Code
+  installer (Troubleshooting, run by the user) and Cimcime's own `install.ps1` (Step 5, for people
+  setting up without Claude). You never run either with Bypass yourself.
 - **Interactive commands run in the user's own window.** You cannot type into a login prompt. For
   `gh auth login`, show the command and ask the user to run it in a separate PowerShell window, then
   tell you when it is done.
@@ -67,7 +70,7 @@ Only for tools that Step 1 showed as missing. Ask about each one separately. Sug
 
 | Tool | What to tell the user | Command |
 |---|---|---|
-| Git | "Git keeps track of file versions. Cimcime's code is downloaded with it, and Claude Code uses its Git Bash to run commands. It is free and open source, published by the Git for Windows project." | `winget install --id Git.Git -e --source winget` |
+| Git | "Git keeps track of file versions. Cimcime's code is downloaded with it, and this guide's commands run in its Git Bash. It is free and open source, published by the Git for Windows project." | `winget install --id Git.Git -e --source winget` |
 | GitHub CLI | "The GitHub command-line tool. Cimcime keeps its to-do list as issues in a GitHub repository in your account. Published by GitHub." | `winget install --id GitHub.cli -e --source winget` |
 | uv | "A small tool that installs Python programs. It installs the `cimcime` command. Published by Astral." | `winget install --id astral-sh.uv -e --source winget` |
 
@@ -107,13 +110,18 @@ git clone https://github.com/barisdemirkap/cimcime "$HOME/cimcime"
 uv tool install "$HOME/cimcime"
 ```
 
+Keep the clone (and any folder you work in) out of folders that OneDrive syncs, such as Documents,
+Desktop or anything under `OneDrive`: syncing can lock or duplicate files while Cimcime writes them.
+`$HOME/cimcime` is in the user folder itself, which OneDrive normally does not sync; if the user
+says their whole user folder is synced, pick another folder outside it, for example `C:\cimcime`.
+
 If uv says it needs to download Python, that is expected (uv's own managed Python; the Microsoft
 Store `python` is not used). If `cimcime` is not found afterwards, run `uv tool update-shell` and
 repeat Step 3.
 
-`install.ps1` in the clone does the same as Steps 2 and 5 for people without Claude:
-`powershell -ExecutionPolicy Bypass -File "$HOME\cimcime\install.ps1"`. With Claude, the steps above
-are preferred.
+`install.ps1` in the clone does the same as Steps 2 and 5 **for people setting up without Claude**;
+Claude does not run it. They run it themselves in their own window, with Bypass for this one command
+only: `powershell -ExecutionPolicy Bypass -File "$HOME\cimcime\install.ps1"`.
 
 ## Step 6. Give Cimcime its own GitHub repository
 
@@ -168,15 +176,15 @@ run `uv tool update-shell` and reopen.
 Microsoft Corporation), then reopen PowerShell. On a managed work laptop winget may be blocked;
 then ask the IT department, do not work around it.
 
-**"running scripts is disabled on this system" (execution policy).** Do not change the policy. Only
-for the official Claude Code installer, run it this way, which relaxes the policy for this one
-command only:
+**"running scripts is disabled on this system" (execution policy).** Do not change the policy. For
+the official Claude Code installer, the user runs it this way in their own window, which relaxes the
+policy for this one command only (the same applies to `install.ps1` in Step 5):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://claude.ai/install.ps1 | iex"
 ```
 
-Everything else in this guide avoids `.ps1` files on purpose.
+Apart from these two installers, this guide avoids `.ps1` files on purpose.
 
 **SmartScreen, "Windows protected your PC".** Nothing in this guide should trigger it. If it appears,
 click "More info" and check the publisher. Continue only if it is one of the expected publishers

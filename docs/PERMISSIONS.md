@@ -20,20 +20,40 @@ asks, you can answer yes once, yes and don't ask again for this kind of command,
 The shipped [`.claude/settings.json`](../.claude/settings.json) applies to everyone who opens Claude
 Code in this folder. It is deliberately narrow:
 
-- **Allowed without asking:** read-only commands only: `git status`, `git log`, `git diff`,
-  `gh auth status`, `cimcime doctor`, and the read-only `cimcime` subcommands `get-phase`,
-  `phase-check`, `category-status`, `get-topic`, `recent-messages`, `recent-decisions`,
-  `recent-delegations`, `unanswered-messages`.
-- **Always blocked (deny list), even if you said yes before:** spending money or deploying
-  (`terraform apply/destroy`, `kubectl apply/delete`, `helm install/upgrade`, `aws`, `gcloud`, `az`,
-  `stripe`, `fly deploy`, `vercel --prod`), publishing to package registries (`npm publish`,
+- **Allowed without asking:** `gh auth status` (exactly that, no flags) and the read-only `cimcime`
+  subcommands `doctor`, `get-phase`, `phase-check`, `category-status`, `get-topic`, `recent-messages`,
+  `recent-decisions`, `recent-delegations`, `unanswered-messages`, also in their
+  `uv run python -m cimcime.cli ...` form. Those subcommands only read, but `uv run` may first sync
+  the project environment (install or update packages in `.venv`) before running them.
+  There are no `git` rules on purpose: Claude Code already runs plain read-only `git status`, `git log`
+  and `git diff` without asking, and a `git log` prefix rule would also approve
+  `git log --output=<file>`, which writes a file.
+- **Blocked in their usual form (deny list), even if you said yes before:** spending money or
+  deploying (`terraform apply/destroy`, `kubectl apply/delete`, `helm install/upgrade`, `aws`, `gcloud`,
+  `az`, `stripe`, `fly deploy`, `vercel --prod`), publishing to package registries (`npm publish`,
   `twine upload`, `uv publish`, `docker push`, `gh release create`), wiping large folders
   (`rm -rf /...`, `rm -rf ~...`, `Remove-Item -Recurse -Force`), and getting admin rights or changing
   Windows settings (`Start-Process -Verb RunAs`, `runas`, `Set-ExecutionPolicy`, `reg add`, `reg delete`).
+  Each rule exists for both of Claude Code's shells, Bash and (on Windows) PowerShell.
 - Everything else Claude asks you about first.
 
-A test (`tests/test_project_settings.py`) fails if a broad rule such as bare `Bash`, `Write`, `Edit` or an
-`mcp__*` wildcard is ever added to this file.
+**The deny list is a best-effort guardrail against mistakes, not a security boundary.** Its rules are
+text patterns, so other spellings of the same command get through to the normal ask-first question
+instead of being blocked, for example `rm -fr`, `rm -r -f`, `rm -rf "$HOME"`, `Remove-Item -r -fo`,
+the aliases `ri`/`rm`/`del`/`rd /s /q`, `cmd /c ...`, `bash -c '...'`, a full path such as
+`/usr/bin/aws`, `terraform -chdir=x apply`, a cloud CLI wrapped in `powershell -Command "..."`, and
+possibly different upper/lower case in PowerShell. Read what Claude asks before you say yes.
+
+The other direction also happens: the Windows rules (`Remove-Item`, `Start-Process`,
+`Set-ExecutionPolicy`, `reg`, `runas`) match those words anywhere in a command, so a harmless command
+that only mentions them, such as `grep Set-ExecutionPolicy install.ps1` or a message that quotes
+`reg add`, is also refused with a "denied" message. That is the deny list working as designed, not
+Cimcime being broken; the program rules (`aws`, `az`, `stripe`, ...) only match at the start of a
+command, so merely mentioning them is fine.
+
+A test (`tests/test_project_settings.py`) fails if a broad rule such as bare `Bash`, `PowerShell`,
+`Write`, `Edit` or an `mcp__*` wildcard is ever added to this file, if an allow rule would approve a
+file-writing flag such as `git log --output=<file>`, or if a deny rule loses its PowerShell twin.
 
 ## Windows: there is no "Full Disk Access" switch
 
@@ -49,10 +69,15 @@ Windows user account can. So the protection on Windows comes from three things:
    - create a **separate Windows user** just for Cimcime, so it cannot see your personal files, or
    - run it inside **WSL** (Linux inside Windows) or **Windows Sandbox** (a throwaway Windows that is
      wiped when closed; Windows Pro/Enterprise only).
-3. **The deny list** above, which blocks spend, deploy and destructive commands outright.
+3. **The deny list** above, which blocks the usual forms of spend, deploy and destructive commands.
 
 These are guardrails against mistakes, not a security boundary against a determined attacker. Don't
 keep secrets you can't afford to leak on the same account.
+
+During the first-time setup ([WINDOWS-SETUP.md](WINDOWS-SETUP.md)) Claude is started outside this
+folder, so neither this deny list nor the project's `CLAUDE.md` applies yet. The guide's own rules and
+Claude Code's ask-first default are the guard for those steps, and the guide is fetched from this
+repository's `master` branch, so it is only as trustworthy as the people who can change that branch.
 
 ## Approval gates on top
 

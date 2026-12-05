@@ -15,8 +15,12 @@ VERDICTS = ("normal", "watch", "defer", "stop_dev", "unknown")
 KIND_TIER = {
     "translation": "haiku", "lookup": "haiku", "formatting": "haiku",
     "edit": "sonnet", "tests": "sonnet",
-    "planning": "opus", "review": "opus", "architecture": "opus", "security": "opus",
+    "planning": "opus", "review": "opus", "security": "opus",
 }
+
+# Owner msg 975: at stop_dev (weekly >= 95%) no new dev agents; only work needed to answer messages runs.
+SMALL_OK_AT_STOP_DEV = ("translation", "lookup", "formatting")
+LADDER = ("haiku", "sonnet", "opus", "fable")
 
 
 # Owner m2278 + m2338: decisions, architecture, data/model structure design, complex problem solving and
@@ -31,7 +35,30 @@ class Selection:
     refused: bool = False
 
 
-def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selection:
+def select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None = None) -> Selection:
+    """built_by: the model that built the work under review; the result never equals it (a reviewer is
+    not the builder). self_review defaults it to opus, the model the Cimcime session runs on (m2334)."""
+    if built_by is None and kind == "self_review":
+        built_by = "opus"
+    if built_by is not None and built_by not in LADDER:
+        raise ValueError(f"built_by must be one of {LADDER}, got {built_by!r}")
+    sel = _select(kind, complexity, risk, verdict)
+    if sel.refused or built_by is None or sel.model != built_by:
+        return sel
+    i = LADDER.index(sel.model)
+    # Step away from the builder: up first while usage is normal, otherwise down first; never fable outside
+    # normal, never below opus for the Fable kinds.
+    order = (i + 1, i - 1) if verdict == "normal" else (i - 1, i + 1)
+    floor = LADDER.index("opus") if kind in FABLE_KINDS else 0
+    for j in order:
+        if not floor <= j < len(LADDER) or (LADDER[j] == "fable" and verdict != "normal"):
+            continue
+        return Selection(LADDER[j], f"{sel.reason}; {sel.model} built it, reviewer moved to {LADDER[j]}")
+    return Selection(None, f"{sel.reason}; built by {built_by}, no other allowed tier under usage verdict "
+                           f"{verdict}: refused, queue it", True)
+
+
+def _select(kind: str, complexity: str, risk: str, verdict: str) -> Selection:
     if complexity not in COMPLEXITY:
         raise ValueError(f"complexity must be one of {COMPLEXITY}, got {complexity!r}")
     if risk not in RISK:
@@ -39,13 +66,21 @@ def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selecti
     if verdict not in VERDICTS:
         raise ValueError(f"verdict must be one of {VERDICTS}, got {verdict!r}")
 
+    large = complexity in ("high", "very_high")
+    if verdict == "unknown" and large:
+        # cimcime.md usage-data rule: stale data means the limit is unknown; no large job until a fresh reading.
+        return Selection(None, "usage verdict unknown (data stale): large dispatch refused until a fresh reading", True)
+
     if kind.startswith("pinned:"):
         # Owner m2336: an agent pinned to a model steps down one tier from the watch threshold on
         # (fable -> opus -> sonnet -> haiku); below it the pinned model is used as is.
-        ladder = ("haiku", "sonnet", "opus", "fable")
+        ladder = LADDER
         pinned = kind.split(":", 1)[1]
         if pinned not in ladder:
             raise ValueError(f"pinned model must be one of {ladder}, got {pinned!r}")
+        if verdict == "stop_dev" and complexity != "low":
+            return Selection(None, f"usage verdict stop_dev: no new dev agents (pinned {pinned}, {complexity}); "
+                                   "only --complexity low (e.g. the translator) runs", True)
         if verdict in ("defer", "stop_dev"):
             if complexity in ("high", "very_high"):
                 return Selection(None, f"usage verdict {verdict}: large dispatch ({complexity}) refused", True)
@@ -56,25 +91,24 @@ def select_model(kind: str, complexity: str, risk: str, verdict: str) -> Selecti
         return Selection(lower, f"pinned {pinned} -> {lower}: usage verdict {verdict} (one tier down, owner m2336)")
 
     notes: list[str] = []
-    large = complexity in ("high", "very_high")
     if kind in FABLE_KINDS:
-        # Owner m2278: every decision is made with the strongest model; never below opus.
+        # Owner m2278/m2338: these kinds use the strongest model; never below opus.
         if verdict in ("defer", "stop_dev"):
             return Selection(None, f"usage verdict {verdict}: {kind} deferred", True)
         if verdict == "normal":
             return Selection("fable", f"{kind} -> fable (owner m2278/m2338), usage normal")
         return Selection("opus", f"{kind} -> opus: usage verdict {verdict}, fable disallowed")
+    tier = KIND_TIER.get(kind)
+    if tier is None:
+        raise ValueError(f"kind must be one of {sorted(KIND_TIER) + list(FABLE_KINDS)} or pinned:<model>, got {kind!r}")
+    if verdict == "stop_dev" and kind not in SMALL_OK_AT_STOP_DEV:
+        return Selection(None, f"usage verdict stop_dev: no new dev agents ({kind} refused)", True)
     if verdict in ("defer", "stop_dev"):
         if large:
             return Selection(None, f"usage verdict {verdict}: large dispatch ({complexity}) refused", True)
         return Selection("haiku", f"usage verdict {verdict}: small task capped at haiku", False)
 
-    tier = KIND_TIER.get(kind)
-    if tier is None:
-        tier = "sonnet"
-        notes.append(f"unknown kind {kind!r}, defaulted to sonnet")
-    else:
-        notes.append(f"{kind} -> {tier}")
+    notes.append(f"{kind} -> {tier}")
     idx = TIERS.index(tier)
 
     if (large or risk == "high") and idx < 2:

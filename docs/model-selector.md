@@ -2,28 +2,41 @@
 
 Picks a model alias (`haiku`, `sonnet`, `opus`, `fable`) plus a reason string for a task.
 Code: `src/cimcime/model_selector.py` (pure, stdlib only, no Cimcime imports, so Medici's
-router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V]`
-(prints JSON; exit 1 when refused; verdict defaults to `unknown`).
+router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V] [--built-by M]`
+(prints JSON; exit 1 when refused, exit 2 with `{"error": ...}` on invalid input; verdict defaults to the live
+`usage-check` verdict, and to `unknown` when that is missing or unrecognised).
 
 ## Inputs
-- kind: translation, lookup, formatting | edit, tests | planning, review, architecture, security.
-  Anything else defaults to sonnet and says so in the reason.
-- complexity: low, med, high, very_high. risk: low, high.
-- verdict: the `cimcime usage-check` result: normal, watch, defer, stop_dev, unknown.
-  Invalid values raise ValueError.
+- kind: translation, lookup, formatting | edit, tests | planning, review, security (table kinds);
+  decision, architecture, design, data_model, complex_problem, self_review (Fable kinds, owner m2278/m2338);
+  `pinned:<haiku|sonnet|opus|fable>` for agents pinned in their own frontmatter (owner m2336).
+  Anything else raises ValueError: a typo must not silently route a Fable-only job to a cheaper model.
+- complexity: low, med, high, very_high. risk: low, high. Bulk or category dispatch passes `--complexity high`.
+- verdict: normal, watch, defer, stop_dev, unknown. Invalid values raise ValueError.
+- built_by (optional): the model that built the work under review. `self_review` defaults it to opus,
+  because the Cimcime session runs on Opus (owner m2334).
 
 ## Output
 `Selection(model, reason, refused)`. `model` is None when refused.
 
 ## Rules, applied in order
-1. verdict defer or stop_dev: complexity high/very_high is refused. Low/med is allowed but capped at haiku.
-2. Base tier by kind: haiku for translation/lookup/formatting, sonnet for edit/tests, opus for planning/review/architecture/security.
-3. Bump one tier (cap opus) if complexity is high/very_high or risk is high. Applied once.
-4. verdict watch or unknown: downgrade one tier (floor haiku); fable never. Unknown is treated as watch and the reason says so.
-5. Verdict normal, complexity very_high, tier already opus: fable.
+1. verdict unknown (usage data stale) and complexity high/very_high: refused until a fresh reading.
+2. Pinned kinds: stop_dev refuses anything but complexity low (e.g. the translator); defer/stop_dev refuse
+   high/very_high and cap the rest at haiku; normal uses the pinned model; watch/unknown step down one tier
+   (fable -> opus -> sonnet -> haiku).
+3. Fable kinds: normal -> fable; watch/unknown -> opus (never lower); defer/stop_dev -> refused.
+4. stop_dev (owner msg 975, no new dev agents): every table kind except translation/lookup/formatting is refused.
+5. defer/stop_dev: complexity high/very_high is refused; low/med is capped at haiku.
+6. Base tier by kind: haiku for translation/lookup/formatting, sonnet for edit/tests, opus for planning/review/security.
+7. Bump one tier (cap opus) if complexity is high/very_high or risk is high. Applied once.
+8. watch or unknown: downgrade one tier (floor haiku); fable never. The reason says which verdict.
+9. normal, complexity very_high, tier already opus: fable.
+10. Reviewer is not the builder: if the result equals built_by, move to the adjacent tier (up first when normal,
+    down first otherwise), never to fable outside normal and never below opus for Fable kinds; if no tier
+    is left, refused. So self_review at watch is refused (opus built it, below opus is not allowed): queue it.
 
-Examples: architecture/very_high/normal -> fable; same under watch -> sonnet;
-edit/low/low/normal -> sonnet; edit/high -> opus; translation/low/risk high -> sonnet.
+Examples: architecture/any/normal -> fable; same under watch -> opus; security/very_high/watch -> sonnet;
+edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus -> fable; edit/stop_dev -> refused.
 
 ## Limits
 - Static table; no cost, latency, or past-outcome feedback.
@@ -42,4 +55,4 @@ edit/low/low/normal -> sonnet; edit/high -> opus; translation/low/risk high -> s
 
 ## Decisions (owner m2278)
 
-Kind `decision` bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
+Kind `decision` (and the other Fable kinds) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.

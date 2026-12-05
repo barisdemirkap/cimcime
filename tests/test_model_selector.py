@@ -36,10 +36,18 @@ def test_watch_downgrades_one_tier_never_fable():
     assert sel("security", "very_high", verdict="watch").model == "sonnet"
 
 
-def test_unknown_is_watch_and_says_so():
+def test_unknown_small_is_watch_and_says_so():
     u, w = sel("security", verdict="unknown"), sel("security", verdict="watch")
     assert u.model == w.model
     assert "unknown" in u.reason.lower() and "watch" in u.reason.lower()
+
+
+@pytest.mark.parametrize("kind", ["edit", "security", "pinned:sonnet", "self_review", "decision"])
+@pytest.mark.parametrize("complexity", ["high", "very_high"])
+def test_unknown_refuses_large(kind, complexity):
+    """Stale usage data: no large job until a fresh reading (Fable review 2026-12-05, finding 1)."""
+    r = sel(kind, complexity, verdict="unknown")
+    assert r.refused and r.model is None and "unknown" in r.reason
 
 
 @pytest.mark.parametrize("verdict", ["defer", "stop_dev"])
@@ -49,10 +57,28 @@ def test_defer_and_stop_refuse_large(verdict):
         assert r.refused and r.model is None and verdict in r.reason
 
 
-@pytest.mark.parametrize("verdict", ["defer", "stop_dev"])
-def test_defer_small_capped_at_haiku(verdict):
-    r = sel("edit", "low", verdict=verdict)
+def test_defer_small_capped_at_haiku():
+    r = sel("edit", "low", verdict="defer")
     assert not r.refused and r.model == "haiku"
+
+
+@pytest.mark.parametrize("kind", ["edit", "tests", "planning", "review", "security"])
+@pytest.mark.parametrize("complexity", ["low", "med"])
+def test_stop_dev_refuses_dev_kinds_even_small(kind, complexity):
+    """Owner msg 975: stop_dev means no new dev agents (finding 2)."""
+    r = sel(kind, complexity, verdict="stop_dev")
+    assert r.refused and "stop_dev" in r.reason
+
+
+@pytest.mark.parametrize("kind", ["translation", "lookup", "formatting"])
+def test_stop_dev_allows_message_work_on_haiku(kind):
+    r = sel(kind, "low", verdict="stop_dev")
+    assert not r.refused and r.model == "haiku"
+
+
+def test_stop_dev_pinned_only_low_complexity():
+    assert sel("pinned:sonnet", "low", verdict="stop_dev").model == "haiku"
+    assert sel("pinned:sonnet", "med", verdict="stop_dev").refused
 
 
 def test_high_risk_and_high_complexity_bump_one_tier():
@@ -62,9 +88,58 @@ def test_high_risk_and_high_complexity_bump_one_tier():
     assert sel("security", risk="high").model == "opus"
 
 
-def test_unknown_kind_defaults_sonnet_with_reason():
-    r = sel("mystery")
-    assert r.model == "sonnet" and "mystery" in r.reason
+@pytest.mark.parametrize("kind", ["mystery", "self-review", "archtecture", "desicion"])
+def test_unknown_kind_raises(kind):
+    """A typo must not silently route a Fable-only job to sonnet (finding 4)."""
+    with pytest.raises(ValueError):
+        sel(kind)
+
+
+def test_cli_unknown_kind_exits_2(capsys):
+    from cimcime.cli import _local_command as main
+
+    assert main(["model-select", "desicion", "--verdict", "normal"]) == 2
+    assert '"error"' in capsys.readouterr().out
+
+
+def test_bump_and_watch_combined():
+    assert sel("edit", "high", "high", "watch").model == "sonnet"
+
+
+def test_pinned_high_at_watch_steps_down():
+    assert sel("pinned:opus", "high", verdict="watch").model == "sonnet"
+
+
+def test_invalid_pinned_raises():
+    with pytest.raises(ValueError):
+        sel("pinned:gpt")
+
+
+# Reviewer is not the builder (finding 3).
+def test_self_review_never_returns_opus():
+    for v in ("normal", "watch", "unknown", "defer", "stop_dev"):
+        for c in ("low", "med"):
+            assert sel("self_review", c, verdict=v).model != "opus"
+    assert sel("self_review").model == "fable"
+    assert sel("self_review", verdict="watch").refused  # opus built it; below opus not allowed
+
+
+def test_built_by_moves_reviewer():
+    assert select_model("review", "med", "low", "normal", built_by="opus").model == "fable"
+    assert select_model("review", "med", "low", "watch", built_by="sonnet").model == "haiku"
+    assert select_model("edit", "med", "low", "watch", built_by="haiku").model == "sonnet"
+    assert select_model("review", "med", "low", "normal", built_by="sonnet").model == "opus"  # differs already
+    with pytest.raises(ValueError):
+        select_model("review", "med", "low", "normal", built_by="gpt")
+
+
+def test_cli_built_by(capsys):
+    import json
+
+    from cimcime.cli import _local_command as main
+
+    assert main(["model-select", "review", "--verdict", "normal", "--built-by", "opus"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "fable"
 
 
 @pytest.mark.parametrize("args", [("edit", "huge", "low", "normal"), ("edit", "low", "mid", "normal"), ("edit", "low", "low", "bogus")])
@@ -141,5 +216,7 @@ def test_unpinned_kinds_step_down_at_watch():
 @pytest.mark.parametrize("kind", ["architecture", "design", "data_model", "complex_problem", "self_review"])
 def test_fable_kinds(kind):
     assert select_model(kind, "med", "low", "normal").model == "fable"
-    assert select_model(kind, "med", "low", "watch").model == "opus"
+    watch = select_model(kind, "med", "low", "watch")
+    # self_review: Cimcime (opus) built the work, so opus cannot review it; below opus is not allowed.
+    assert watch.refused if kind == "self_review" else watch.model == "opus"
     assert select_model(kind, "med", "low", "defer").refused

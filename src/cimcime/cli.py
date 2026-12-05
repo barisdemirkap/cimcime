@@ -477,6 +477,7 @@ def _local_command(argv: list[str]) -> int | None:
         mp.add_argument("--complexity", choices=COMPLEXITY, default="med")
         mp.add_argument("--risk", choices=RISK, default="low")
         mp.add_argument("--verdict", choices=VERDICTS, default=None, help="default: the live usage-check verdict")
+        mp.add_argument("--built-by", default=None, help="model that built the work under review; result differs")
         a = mp.parse_args(argv[1:])
         verdict = a.verdict
         if verdict is None:
@@ -485,7 +486,11 @@ def _local_command(argv: list[str]) -> int | None:
             verdict = usage_guard.check().get("verdict", "unknown")
             if verdict not in VERDICTS:
                 verdict = "unknown"
-        r = select_model(a.kind, a.complexity, a.risk, verdict)
+        try:
+            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by)
+        except ValueError as e:
+            print(json.dumps({"error": str(e), "verdict": verdict}))
+            return 2
         print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}))
         return 1 if r.refused else 0
     if argv[0] == "continuity":

@@ -1038,3 +1038,17 @@ def test_status_shows_awaiting_age(tmp_path, monkeypatch):
     q.await_owner(1, now=NOW)
     text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 26 * 3600, timezone.utc), workdir=tmp_path)
     assert "#1 (awaiting 26h (stale)): deploy" in text
+
+
+def test_agent_file_and_handoff_docstring_match_adr_0023():
+    """F9: the agent file adds no outbound category, uses defer/await consistently and tells the session
+    to queue a cap refusal until resets_at; the handoff docstring lists the awaiting section."""
+    from pathlib import Path
+
+    from cimcime import handoff
+
+    agent = (Path(__file__).resolve().parents[1] / ".claude" / "agents" / "cimcime.md").read_text(encoding="utf-8")
+    assert "ask once on Telegram" not in agent and " park" not in agent
+    assert "creates no new kind of outbound message" in agent
+    assert "worker-daily-cap" in agent and "--not-before <resets_at>" in agent
+    assert "awaiting the owner" in handoff.__doc__ and "8. deferred queue items" in handoff.__doc__

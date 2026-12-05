@@ -130,8 +130,9 @@ already done as inconsistent. Queue items also carry a free-text `source` (prove
 ## Awaiting owner
 
 A queue item status (ADR-0023) for work blocked on an answer only the owner can give. Set with
-`queue await <id> --note`, cleared with `queue release <id>`. Never due, so never claimed, nudged or
-alarmed on; listed apart in `queue list`, `status` and the handoff brief.
+`queue await <id> --note`, cleared only with `queue release <id>` (`queue defer` refuses it). Never
+due, so never claimed, nudged or alarmed on; its waiting time is not lost time. Shown with its age in
+`queue list`, `status` and the handoff brief.
 
 ## Worker meter and daily cap
 

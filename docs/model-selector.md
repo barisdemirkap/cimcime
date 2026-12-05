@@ -37,7 +37,11 @@ router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] 
 11. Daily worker cap (ADR-0023, off unless `[workers] daily_token_cap` or `$CIMCIME_WORKER_DAILY_CAP` is set):
     when today's subagent tokens (UTC day, `cimcime worker-meter`) reach the cap, every kind that is neither
     pinned nor translation/lookup/formatting is refused with a reason starting `worker-daily-cap`; a refusal
-    from rules 1-10 keeps its own reason. The CLI adds `worker_cap: {cap, used, reached}` when the cap is on.
+    from rules 1-10 keeps its own reason. The CLI adds `worker_cap: {cap, used, reached, resets_at, resets_at_epoch}`
+    when the cap is on, and a cap refusal repeats `resets_at` / `resets_at_epoch` (next UTC midnight) at the top
+    level: queue the job with `--not-before <resets_at>`. The cap must be a positive integer; anything else is
+    off with a warning on stderr. Malformed transcript lines are skipped (`worker_cap.skipped`); if metering fails
+    outright the cap is unknown (`used`/`reached` null, `error` set, warning on stderr) and nothing is refused.
 
 Examples: architecture/any/normal -> fable; same under watch -> opus; security/very_high/watch -> sonnet;
 edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus -> fable; edit/stop_dev -> refused.

@@ -28,3 +28,9 @@ def _no_real_telegram(monkeypatch):
     monkeypatch.setattr(watchdog, "read_token", lambda: None)
     monkeypatch.setattr(watchdog, "send_alert", forbidden)
     monkeypatch.setattr(watchdog, "api_ok", lambda token: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_memory_db(monkeypatch, tmp_path_factory):
+    """Tests must never write summaries or handoff briefs into the real memory database."""
+    monkeypatch.setenv("CIMCIME_MEMORY_DB", str(tmp_path_factory.mktemp("memory") / "memory.db"))

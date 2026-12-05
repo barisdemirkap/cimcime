@@ -172,6 +172,69 @@ def _tail(path: Path, n: int) -> list[str]:
         return []
 
 
+DISPATCH_TOOLS = ("Agent", "Task")
+UNSET_MODEL = "unset"
+
+
+def dispatch_counts(root: Path, now: datetime, hours: int = 24) -> dict[str, int]:
+    """Agent dispatches per requested model in the last `hours`, across every transcript under `root`
+    (top-level sessions and their subagents/ directories, so a category-agent's topic dispatches count
+    too). Each tool_use id counts once even when a record is copied into several files. A dispatch
+    without a `model` input is counted as "unset": it ran on the agent's frontmatter model or the
+    session default, i.e. it bypassed `model-select` (owner m2332). Files not written in the window
+    are skipped without reading them."""
+    cutoff = now.timestamp() - hours * 3600
+    seen: set[str] = set()
+    counts: dict[str, int] = {}
+    try:
+        files = [f for f in root.rglob("*.jsonl") if f.stat().st_mtime >= cutoff]
+    except OSError:
+        return counts
+    for f in files:
+        try:
+            lines = f.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            if '"tool_use"' not in line or not any(f'"name":"{t}"' in line.replace(" ", "") for t in DISPATCH_TOOLS):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or d.get("type") != "assistant":
+                continue
+            ts = d.get("timestamp")
+            try:
+                if not ts or watchdog._parse(ts).timestamp() < cutoff:
+                    continue
+            except ValueError:
+                continue
+            content = (d.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_use" or block.get("name") not in DISPATCH_TOOLS:
+                    continue
+                use_id = block.get("id") or f"{f}:{ts}"
+                if use_id in seen:
+                    continue
+                seen.add(use_id)
+                model = (block.get("input") or {}).get("model") or UNSET_MODEL
+                counts[model] = counts.get(model, 0) + 1
+    return counts
+
+
+def dispatch_line(counts: dict[str, int], hours: int = 24) -> str:
+    if not counts:
+        return f"agent dispatches ({hours}h): none"
+    parts = ", ".join(f"{m} {n}" for m, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    line = f"agent dispatches ({hours}h): {parts}"
+    if counts.get(UNSET_MODEL):
+        line += f" [{counts[UNSET_MODEL]} without model-select]"
+    return line
+
+
 def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     out = [f"Cimcime status @ {now:%Y-%m-%d %H:%M:%SZ}"]
@@ -201,6 +264,13 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
                                      transcript=rotation.main_transcript(rotation.transcript_root(workdir)))
     except Exception as exc:  # status must never crash
         out.append(f"context: unknown ({type(exc).__name__})")
+
+    try:
+        from cimcime import rotation
+
+        out.append(dispatch_line(dispatch_counts(rotation.transcript_root(workdir), now)))
+    except Exception as exc:  # status must never crash
+        out.append(f"agent dispatches: unknown ({type(exc).__name__})")
 
     un = watchdog.oldest_unanswered(default_path(), now)
     out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}")

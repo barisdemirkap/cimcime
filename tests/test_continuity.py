@@ -937,7 +937,9 @@ def test_cli_queue_await_list_and_release(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["status"] == "awaiting_owner"
     _local_command(["queue", "list"])
     out = json.loads(capsys.readouterr().out)
-    assert [i["id"] for i in out["items"]] == [2] and [i["id"] for i in out["awaiting_owner"]] == [1]
+    # `items` keeps awaiting items too (old readers still see them); `awaiting_owner` lists them apart
+    assert [i["id"] for i in out["items"]] == [1, 2] and [i["id"] for i in out["awaiting_owner"]] == [1]
+    assert out["items"][0]["status"] == "awaiting_owner" and out["awaiting_owner"][0]["age"] == "awaiting 0 min"
     assert out["awaiting_owner"][0]["note"] == "decision 640: owner yes"
     _local_command(["queue", "next"])
     assert json.loads(capsys.readouterr().out)["id"] == 2
@@ -960,4 +962,79 @@ def test_status_lists_awaiting_items_apart(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
     text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 600, timezone.utc), workdir=tmp_path)
-    assert "awaiting owner: 1" in text and "#1 (10 min): deploy to prod | gate: owner approval" in text
+    assert "awaiting owner: 1" in text and "#1 (awaiting 10 min): deploy to prod | gate: owner approval" in text
+
+
+def test_defer_refuses_an_awaiting_item(env):
+    """F1: `queue defer` must not un-park an owner-gated item; only `release` does."""
+    env.q.await_owner(1, note="gate", now=NOW)
+    with pytest.raises(ValueError, match="queue release 1"):
+        env.q.defer(1, NOW - 86400)
+    assert env.q.get(1)["status"] == "awaiting_owner" and env.q.next(NOW + 86400) is None
+
+
+def test_cli_defer_on_awaiting_item_is_an_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    _local_command(["queue", "add", "a"])
+    _local_command(["queue", "await", "1", "--note", "gate"])
+    capsys.readouterr()
+    assert _local_command(["queue", "defer", "1", "--until", "2020-01-01T00:00:00Z"]) == 1
+    assert "queue release 1" in capsys.readouterr().err
+    assert WorkQueue(tmp_path).get(1)["status"] == "awaiting_owner"
+
+
+def test_released_item_does_not_count_awaiting_time_as_lost(tmp_path):
+    """F2: the ledger, `queue wait` and the stall clock start at the release, not at creation."""
+    from cimcime.workqueue import ledger_summary
+
+    q = WorkQueue(tmp_path)
+    q.add("gated", now=NOW - 48 * 3600)
+    q.await_owner(1, now=NOW - 48 * 3600 + 60)
+    q.release(1, now=NOW - 120)
+    assert WorkQueue.due_at(q.get(1), NOW) == NOW - 120
+    q.next(NOW)
+    assert "1 claimed, median 2 min, max 2 min, 0 waited over 30 min" in ledger_summary(tmp_path, 7, NOW)
+
+
+def test_no_stall_alarm_right_after_release(stalled):
+    """F2: an item released just now is not 'due for hours' to the stall alarm."""
+    stalled.q.add("gated", now=NOW - 5 * 3600)
+    stalled.q.done(2)
+    stalled.q.await_owner(3, now=NOW - 5 * 3600)
+    stalled.q.release(3, now=NOW - 60)
+    a = Alarm()
+    assert "stall-alarm" not in stalled.go(alarm=a) and a.sent == []
+
+
+def test_await_again_keeps_awaiting_since_and_done_clears_it(env):
+    """F7."""
+    env.q.await_owner(1, note="first ask", now=NOW - 3600)
+    env.q.await_owner(1, note="asked again", now=NOW)
+    item = env.q.get(1)
+    assert item["awaiting_since"] == NOW - 3600 and item["note"] == "asked again"
+    env.q.done(1)
+    assert "awaiting_since" not in env.q.get(1)
+
+
+def test_awaiting_age_format_and_stale_flag():
+    """F8: a stale ask is visible."""
+    from cimcime.workqueue import awaiting_age
+
+    assert awaiting_age({"awaiting_since": NOW - 600}, NOW) == "awaiting 10 min"
+    assert awaiting_age({"awaiting_since": NOW - 26 * 3600}, NOW) == "awaiting 26h (stale)"
+    assert awaiting_age({"awaiting_since": NOW - 5 * 86400}, NOW) == "awaiting 5d (stale)"
+    assert awaiting_age({}, NOW) is None
+
+
+def test_status_shows_awaiting_age(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from cimcime import monitor
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(monitor.service, "is_running", lambda: True)
+    q = WorkQueue(tmp_path)
+    q.add("deploy")
+    q.await_owner(1, now=NOW)
+    text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 26 * 3600, timezone.utc), workdir=tmp_path)
+    assert "#1 (awaiting 26h (stale)): deploy" in text

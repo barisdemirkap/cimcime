@@ -354,7 +354,9 @@ def _queue_parser() -> argparse.ArgumentParser:
 
 def _queue_command(argv: list[str]) -> int:
     """queue add|list|next|done|defer|await|release|pause|resume. Always prints JSON (ADR-0018, ADR-0023)."""
-    from cimcime.workqueue import AWAITING_OWNER, WorkQueue, parse_when
+    import time
+
+    from cimcime.workqueue import AWAITING_OWNER, WorkQueue, awaiting_age, parse_when
 
     args = _queue_parser().parse_args(argv)
     q = WorkQueue()
@@ -363,9 +365,12 @@ def _queue_command(argv: list[str]) -> int:
             nb = parse_when(args.not_before) if args.not_before else None
             out = q.add(args.task, args.priority, nb, args.project, source=args.source)
         elif args.action == "list":
+            # `items` keeps every open item, awaiting ones included (backward compatible for old readers);
+            # `awaiting_owner` repeats those apart, each with its age, so a stale ask is visible.
             items = q.list(args.all)
-            out = {"paused": q.paused(), "items": [i for i in items if i["status"] != AWAITING_OWNER],
-                   "awaiting_owner": [i for i in items if i["status"] == AWAITING_OWNER]}
+            now = time.time()
+            out = {"paused": q.paused(), "items": items,
+                   "awaiting_owner": [{**i, "age": awaiting_age(i, now)} for i in items if i["status"] == AWAITING_OWNER]}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
         elif args.action == "done":

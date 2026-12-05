@@ -238,7 +238,7 @@ def dispatch_line(counts: dict[str, int], hours: int = 24) -> str:
 def awaiting_lines(now: datetime) -> list[str]:
     """Queue items blocked on the owner (ADR-0023), oldest first. Never raises."""
     try:
-        from cimcime.workqueue import WorkQueue
+        from cimcime.workqueue import WorkQueue, awaiting_age
 
         items = sorted(WorkQueue().awaiting(), key=lambda i: i.get("awaiting_since") or 0)
     except Exception as exc:  # status must never crash
@@ -247,8 +247,7 @@ def awaiting_lines(now: datetime) -> list[str]:
         return ["awaiting owner: none"]
     out = [f"awaiting owner: {len(items)}"]
     for i in items:
-        since = i.get("awaiting_since")
-        age = f"{int((now.timestamp() - since) // 60)} min" if isinstance(since, (int, float)) else "?"
+        age = awaiting_age(i, now.timestamp()) or "awaiting ?"
         note = f" | {_short(i['note'], 80)}" if i.get("note") else ""
         out.append(f"  - #{i['id']} ({age}): {_short(i['task'], 80)}{note}")
     return out

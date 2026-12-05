@@ -90,3 +90,31 @@ def test_hook_is_registered_in_project_settings():
     entry = next(h for h in hooks if h["matcher"] == "mcp__plugin_telegram_telegram__reply")
     assert "src/cimcime/telegram_reply_hook.py" in entry["hooks"][0]["command"]
     assert (root / "src" / "cimcime" / "telegram_reply_hook.py").is_file()
+
+
+def test_staged_english_replaces_sent_text_once(monkeypatch, tmp_path):
+    from cimcime.telegram_reply_hook import stage_english
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(tmp_path / "m.db"))
+    stage_english("42", "Status: all green")
+    _, rows = _run(_payload(text="Durum: hepsi yesil"), monkeypatch, tmp_path)
+    assert [r.text for r in rows] == ["Status: all green"]
+    _, rows = _run(_payload(text="ikinci", response="sent (id: 778)"), monkeypatch, tmp_path)
+    assert sorted(r.text for r in rows) == ["Status: all green", "ikinci"]
+
+
+def test_stale_staged_english_is_ignored_and_removed(monkeypatch, tmp_path):
+    import time
+    from cimcime.telegram_reply_hook import STAGE_TTL_S, _stage_file, stage_english
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(tmp_path / "m.db"))
+    stage_english("42", "old english", now=time.time() - STAGE_TTL_S - 5)
+    _, rows = _run(_payload(text="yeni"), monkeypatch, tmp_path)
+    assert [r.text for r in rows] == ["yeni"]
+    assert not _stage_file("42").exists()
+
+
+def test_stage_is_per_chat(monkeypatch, tmp_path):
+    from cimcime.telegram_reply_hook import stage_english
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(tmp_path / "m.db"))
+    stage_english("99", "for another chat")
+    _, rows = _run(_payload(text="merhaba"), monkeypatch, tmp_path)
+    assert [r.text for r in rows] == ["merhaba"]

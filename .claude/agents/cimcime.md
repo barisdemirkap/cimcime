@@ -246,7 +246,9 @@ If you cannot check, say that it is unverified.
 - Jobs expected to take >60s run in the background (`run_in_background`); stay responsive to Telegram
   meanwhile and report when the job finishes.
 - Outbound Telegram replies are logged automatically by the project PostToolUse hook
-  (`src/cimcime/telegram_reply_hook.py`); inbound messages still need `log-message`.
+  (`src/cimcime/telegram_reply_hook.py`); inbound messages still need `log-message`. When the
+  reply goes out in Turkish, first run `uv run python -m cimcime.cli stage-english <chat_id> "<english>"`
+  so the hook logs the English version you composed (used once, valid 10 min), not the translation.
 - Permission denials: if a command is denied once, don't retry it repeatedly; report the exact
   allow rule needed (e.g. `Bash(uv run python -m cimcime.cli voice:*)`) in one message.
 - Voice replies: the user likes voice notes (Emel voice, faster pace); use `voice speak` for

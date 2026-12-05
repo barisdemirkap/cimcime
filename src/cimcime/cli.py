@@ -71,6 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
     log_message.add_argument("--message-id")
     log_message.add_argument("--sent-at")
 
+    stage_en = subparsers.add_parser("stage-english", help="English copy of the next Telegram reply, logged by the reply hook instead of the sent text")
+    stage_en.add_argument("chat_id")
+    stage_en.add_argument("text")
+
     recent_messages = subparsers.add_parser("recent-messages")
     recent_messages.add_argument("chat_id")
     recent_messages.add_argument("--limit", type=int, default=20)
@@ -202,6 +206,12 @@ def _handle_log_message(store: StateStore, args: argparse.Namespace) -> dict:
     return {"logged": True}
 
 
+def _handle_stage_english(store: StateStore, args: argparse.Namespace) -> dict:
+    """Stages the English version of the next reply; the PostToolUse reply hook logs it instead."""
+    from cimcime.telegram_reply_hook import STAGE_TTL_S, stage_english
+    return {"staged": str(stage_english(args.chat_id, args.text)), "ttl_s": STAGE_TTL_S}
+
+
 def _handle_recent_messages(store: StateStore, args: argparse.Namespace) -> dict:
     """Read-only: the last `limit` messages with this chat, oldest first."""
     messages = MessageLog(default_path()).recent(args.chat_id, args.limit)
@@ -283,6 +293,7 @@ _HANDLERS = {
     "set-phase": _handle_set_phase,
     "seed": _handle_seed,
     "log-message": _handle_log_message,
+    "stage-english": _handle_stage_english,
     "recent-messages": _handle_recent_messages,
     "log-decision": _handle_log_decision,
     "recent-decisions": _handle_recent_decisions,

@@ -10,14 +10,24 @@ ROOT = Path(__file__).parent.parent
 SETTINGS = ROOT / ".claude" / "settings.json"
 OWNER_EXAMPLE = ROOT / ".claude" / "settings.owner.example.json"
 
-BARE_TOOLS = {"Bash", "Bash(*)", "Bash(:*)", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit",
-              "WebFetch", "WebSearch", "Agent"}
-REQUIRED_DENY = {
-    "Bash(*terraform apply*)", "Bash(*kubectl apply*)", "Bash(*npm publish*)", "Bash(*twine upload*)",
-    "Bash(*docker push*)", "Bash(*aws *)", "Bash(*gcloud *)", "Bash(*az *)", "Bash(rm -rf /*)",
-    "Bash(rm -rf ~*)", "Bash(*Remove-Item*-Recurse*-Force*)", "Bash(*Start-Process*-Verb RunAs*)",
-    "Bash(*Set-ExecutionPolicy*)", "Bash(*reg add*)",
-}
+BARE_TOOLS = {"Bash", "Bash(*)", "Bash(:*)", "PowerShell", "PowerShell(*)", "PowerShell(:*)", "Read", "Write",
+              "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Agent"}
+# Windows-relevant deny rules. On native Windows Claude Code also has a PowerShell tool, matched by
+# `PowerShell(...)` rules, not `Bash(...)` ones (review F3), so every one needs both forms.
+WINDOWS_DENY = ("*Remove-Item*-Recurse*-Force*", "*Remove-Item*-Force*-Recurse*", "*Start-Process*-Verb RunAs*",
+                "*Set-ExecutionPolicy*", "*reg add*", "*reg delete*", "*runas *")
+SPEND_DENY = ("terraform apply*", "kubectl apply*", "npm publish*", "twine upload*", "docker push*", "aws *",
+              "gcloud *", "az *")
+REQUIRED_DENY = (
+    {f"{tool}({p})" for tool in ("Bash", "PowerShell") for p in WINDOWS_DENY + SPEND_DENY}
+    | {"Bash(rm -rf /*)", "Bash(rm -rf ~*)"}
+)
+# A leading `*` makes a deny rule match the text anywhere, so it also hard-blocks commands that merely
+# mention it (`grep Set-ExecutionPolicy install.ps1`, a PR body). Deny rules are applied per split
+# subcommand, so program rules are anchored (`aws *`). The Windows ones stay unanchored on purpose:
+# from the Bash tool they usually arrive wrapped in `powershell -NoProfile -Command "..."` (review F6;
+# documented in docs/PERMISSIONS.md).
+UNANCHORED_OK = set(WINDOWS_DENY)
 OWNER_ONLY = ("launchctl", "svc.sh", "claude-in-chrome", "telegram")
 
 
@@ -100,6 +110,53 @@ def test_nothing_owner_specific_is_shipped():
 def test_deny_list_is_kept():
     deny = set(_settings()["permissions"]["deny"])
     assert REQUIRED_DENY <= deny, f"missing deny rules: {sorted(REQUIRED_DENY - deny)}"
+
+
+def test_deny_rules_are_anchored_unless_windows():
+    for rule in _settings()["permissions"]["deny"]:
+        pattern = rule[rule.index("(") + 1:-1]
+        if pattern.startswith("*"):
+            assert pattern in UNANCHORED_OK, f"leading-* deny rule blocks unrelated text: {rule}"
+
+
+def test_every_windows_and_spend_deny_rule_has_a_powershell_twin():
+    deny = _settings()["permissions"]["deny"]
+    for rule in deny:
+        if rule.startswith("Bash(") and not rule.startswith(("Bash(rm ", "Bash(sudo ")):
+            assert "PowerShell" + rule[len("Bash"):] in deny, f"no PowerShell twin for {rule}"
+
+
+BLOCKED = [
+    ("Bash", "terraform apply -auto-approve"),
+    ("Bash", "aws s3 rm s3://bucket --recursive"),
+    ("Bash", "az group delete -n rg"),
+    ("Bash", "stripe charges create"),
+    ("Bash", "rm -rf /c/Users/me"),
+    ("Bash", 'powershell -NoProfile -Command "Remove-Item C:\\x -Recurse -Force"'),
+    ("Bash", 'powershell -NoProfile -Command "Start-Process powershell -Verb RunAs"'),
+    ("Bash", 'powershell -NoProfile -Command "Set-ExecutionPolicy Unrestricted"'),
+    ("Bash", "reg add HKCU\\Software\\X /v Y /d 1"),
+    ("PowerShell", "Remove-Item C:\\x -Recurse -Force"),
+    ("PowerShell", "Remove-Item -Force -Recurse C:\\x"),
+    ("PowerShell", "Start-Process powershell -Verb RunAs"),
+    ("PowerShell", "Set-ExecutionPolicy -Scope CurrentUser Unrestricted"),
+    ("PowerShell", "reg add HKCU\\Software\\X /v Y /d 1"),
+    ("PowerShell", "reg delete HKCU\\Software\\X /f"),
+    ("PowerShell", "runas /user:Administrator cmd"),
+    ("PowerShell", "aws s3 rm s3://bucket --recursive"),
+    ("PowerShell", "terraform destroy"),
+]
+
+
+def test_deny_blocks_the_usual_forms():
+    for tool, command in BLOCKED:
+        assert _denied(tool, command), f"not denied: {tool}({command})"
+
+
+def test_deny_does_not_block_mere_mentions_of_cloud_tools():
+    for command in ('gh issue comment 5 --body "notes on aws lambda, az cli and stripe webhooks"',
+                    "grep -n terraform README.md", "echo biraz az"):
+        assert not _denied("Bash", command), f"falsely denied: {command} via {_denied('Bash', command)}"
 
 
 def test_owner_example_holds_the_moved_entries():

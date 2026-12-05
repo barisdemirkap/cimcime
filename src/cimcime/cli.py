@@ -467,7 +467,8 @@ def _local_command(argv: list[str]) -> int | None:
     if argv[0] == "usage-check":
         from cimcime import usage_guard
 
-        print(json.dumps(usage_guard.check()))
+        # "_"-prefixed keys are driver-only (stale reset times): never print them.
+        print(json.dumps({k: v for k, v in usage_guard.check().items() if not k.startswith("_")}))
         return 0
     if argv[0] == "model-select":
         from cimcime.model_selector import COMPLEXITY, RISK, VERDICTS, select_model

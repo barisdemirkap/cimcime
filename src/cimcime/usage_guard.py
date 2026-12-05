@@ -45,7 +45,10 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
         return {"verdict": "unknown", "reason": "no usage data; do not start large jobs, do not quote numbers"}
     age = int(now - best["t"])
     if age > MAX_AGE_S:
+        # `_resets_at` is for the continuity driver's inference only (continuity.infer_stale_verdict). Keys starting
+        # with "_" are internal: `cimcime usage-check` strips them so a stale reset time is never shown or quoted.
         return {"verdict": "unknown", "age_s": age, "last_seen": {"five_hour": best["five_hour"], "seven_day": best["seven_day"]},
+                "_resets_at": best["resets"],
                 "reason": f"data is {age}s old (> {MAX_AGE_S}s): NOT current. Never quote these numbers or any reset time derived from them as current; say the limit is unknown."}
     peak = max(best["five_hour"], best["seven_day"])
     if best["seven_day"] >= DEFER_PCT:

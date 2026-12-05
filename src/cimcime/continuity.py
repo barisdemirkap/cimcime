@@ -5,12 +5,14 @@ one runs its startup protocol (`unanswered-messages`, then `queue next`). All of
 queue not paused; a due item exists; no unanswered owner message (the watchdog owns that case);
 the service is running; terminal AND transcript idle >= IDLE_MIN (any activity = busy = never
 restart, running background agents must not be killed); usage verdict normal/watch and fresh;
+a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
 cooldowns (1 per 30 min, 8 per 24 h, and 10 min for a new session to show activity).
 Every pass appends one line to continuity.log.
 """
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -43,6 +45,43 @@ def defer_until_from(usage: dict, now: float) -> float:
     except (TypeError, ValueError):
         pass
     return now + DEFER_FALLBACK_S
+
+
+def _epoch(value) -> float | None:
+    try:
+        t = float(value)
+    except (TypeError, ValueError):
+        return None
+    return t if math.isfinite(t) and t > 0 else None
+
+
+def infer_stale_verdict(usage: dict, now: float) -> tuple[str, float | None]:
+    """Driver-only reading of an 'unknown' (stale) usage verdict from its last reading's reset times.
+
+    Returns ("defer", until) when a window last seen at >= DEFER_PCT has not reset yet (wait for its reset),
+    ("normal", None) when every window last seen at >= WATCH_PCT has reset since and no reset time is missing,
+    and ("stale", None) otherwise: missing or garbage data, or a window last seen at watch level that has not
+    reset (today's behaviour, STALE_USAGE_IDLE_MIN). A window last seen below WATCH_PCT counts as fine even if
+    it has not reset: a stale reading means no session ran, so usage cannot have grown much since.
+    Never shown or quoted: the woken session still runs usage-check itself (ADR-0018).
+    """
+    last, resets = usage.get("last_seen"), usage.get("_resets_at")
+    if not isinstance(last, dict) or not isinstance(resets, dict):
+        return "stale", None
+    blocked: list[float] = []
+    fine = True
+    for key in ("five_hour", "seven_day"):
+        pct, reset = last.get(key), _epoch(resets.get(key))
+        if not isinstance(pct, (int, float)) or isinstance(pct, bool) or reset is None:
+            return "stale", None
+        if reset <= now or pct < usage_guard.WATCH_PCT:
+            continue
+        if pct >= DEFER_PCT:
+            blocked.append(reset)
+        fine = False
+    if blocked:
+        return "defer", max(blocked)
+    return ("normal", None) if fine else ("stale", None)
 
 
 def newest_activity(files: list[Path]) -> float | None:
@@ -320,6 +359,13 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     stale_ok = verdict == "unknown"
     if verdict not in ("normal", "watch") and not stale_ok:
         return "skip", f"usage-{verdict}"
+    if stale_ok:  # the last reading's reset times may settle it (driver only, never quoted)
+        inferred, until = infer_stale_verdict(u, now)
+        trace["usage_inferred"] = inferred
+        if inferred == "defer":
+            n = queue.defer_due(until, now)
+            return "skip", f"usage-unknown inferred=defer deferred={n} until={datetime.fromtimestamp(until, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        stale_ok = inferred == "stale"
     newest = newest_activity(activity_files())
     if newest is None:
         return "skip", "no-activity-data"

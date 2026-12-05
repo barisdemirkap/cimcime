@@ -1,26 +1,58 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git:*)",
-      "Bash(gh:*)",
-      "Bash(launchctl:*)",
-      "Bash(./svc.sh:*)",
-      "Bash(~/actions-runner/actions-runner/svc.sh:*)",
-      "mcp__claude-in-chrome__*"
-    ]
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "mcp__plugin_telegram_telegram__reply",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/src/cimcime/telegram_reply_hook.py\"",
-            "timeout": 15
-          }
-        ]
-      }
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git diff:*)",
+      "Bash(git branch --show-current)",
+      "Bash(gh auth status:*)",
+      "Bash(cimcime doctor:*)",
+      "Bash(cimcime get-phase:*)",
+      "Bash(cimcime phase-check:*)",
+      "Bash(cimcime category-status:*)",
+      "Bash(cimcime get-topic:*)",
+      "Bash(cimcime recent-messages:*)",
+      "Bash(cimcime recent-decisions:*)",
+      "Bash(cimcime recent-delegations:*)",
+      "Bash(cimcime unanswered-messages:*)",
+      "Bash(uv run python -m cimcime.cli doctor:*)",
+      "Bash(uv run python -m cimcime.cli get-phase:*)",
+      "Bash(uv run python -m cimcime.cli phase-check:*)",
+      "Bash(uv run python -m cimcime.cli category-status:*)",
+      "Bash(uv run python -m cimcime.cli get-topic:*)",
+      "Bash(uv run python -m cimcime.cli recent-messages:*)",
+      "Bash(uv run python -m cimcime.cli recent-decisions:*)",
+      "Bash(uv run python -m cimcime.cli recent-delegations:*)",
+      "Bash(uv run python -m cimcime.cli unanswered-messages:*)"
+    ],
+    "deny": [
+      "Bash(*terraform apply*)",
+      "Bash(*terraform destroy*)",
+      "Bash(*kubectl apply*)",
+      "Bash(*kubectl delete*)",
+      "Bash(*helm install*)",
+      "Bash(*helm upgrade*)",
+      "Bash(*gh release create*)",
+      "Bash(*npm publish*)",
+      "Bash(*twine upload*)",
+      "Bash(*uv publish*)",
+      "Bash(*docker push*)",
+      "Bash(*aws *)",
+      "Bash(*gcloud *)",
+      "Bash(*az *)",
+      "Bash(*stripe*)",
+      "Bash(*fly deploy*)",
+      "Bash(*vercel --prod*)",
+      "Bash(sudo rm -rf*)",
+      "Bash(rm -rf /*)",
+      "Bash(rm -rf ~*)",
+      "Bash(*Remove-Item*-Recurse*-Force*)",
+      "Bash(*Remove-Item*-Force*-Recurse*)",
+      "Bash(*Start-Process*-Verb RunAs*)",
+      "Bash(*Set-ExecutionPolicy*)",
+      "Bash(*reg add*)",
+      "Bash(*reg delete*)",
+      "Bash(*runas *)"
     ]
   }
 }

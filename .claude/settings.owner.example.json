@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(launchctl:*)",
+      "Bash(./svc.sh:*)",
+      "Bash(~/actions-runner/actions-runner/svc.sh:*)",
+      "mcp__claude-in-chrome__*"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "mcp__plugin_telegram_telegram__reply",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/src/cimcime/telegram_reply_hook.py\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

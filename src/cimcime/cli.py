@@ -310,10 +310,8 @@ def _topic_to_dict(record: TopicRecord) -> dict:
     }
 
 
-def _queue_command(argv: list[str]) -> int:
-    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
-    from cimcime.workqueue import WorkQueue, parse_when
-
+def _queue_parser() -> argparse.ArgumentParser:
+    """Pure parser for `cimcime queue` (also used by validate_args)."""
     p = argparse.ArgumentParser(prog="cimcime queue")
     sub = p.add_subparsers(dest="action", required=True)
     a = sub.add_parser("add")
@@ -334,7 +332,14 @@ def _queue_command(argv: list[str]) -> int:
     df.add_argument("--note")
     sub.add_parser("pause")
     sub.add_parser("resume")
-    args = p.parse_args(argv)
+    return p
+
+
+def _queue_command(argv: list[str]) -> int:
+    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
+    from cimcime.workqueue import WorkQueue, parse_when
+
+    args = _queue_parser().parse_args(argv)
     q = WorkQueue()
     try:
         if args.action == "add":
@@ -406,14 +411,36 @@ def _decision_command(argv: list[str]) -> int:
     return 0
 
 
+def _continuity_parser() -> argparse.ArgumentParser:
+    """Pure parser for `cimcime continuity` (also used by validate_args)."""
+    cp = argparse.ArgumentParser(prog="cimcime continuity")
+    cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
+    cp.add_argument("--drill", action="store_true",
+                    help="dry run of the driver's decision that changes nothing; exit 1 if it cannot decide")
+    cp.add_argument("--alarm-on-fail", action="store_true", help="with --drill: tell the owner on Telegram when the drill fails")
+    return cp
+
+
+def _continuity_rule_error(args: argparse.Namespace) -> str | None:
+    """Rules argparse cannot express, shared by the command and validate_args."""
+    if args.alarm_on_fail and not args.drill:
+        return "--alarm-on-fail needs --drill"
+    return None
+
+
 def _local_command(argv: list[str]) -> int | None:
-    """Commands that need no GitHub store (and so no configured repo)."""
-    if argv and argv[0] in _MEMORY_COMMANDS:
+    """Commands that need no GitHub store (and so no configured repo). Only names in _LOCAL_COMMANDS
+    are handled here; anything else goes to the main parser."""
+    if not argv or argv[0] not in _LOCAL_COMMANDS:
+        return None
+    if argv[0] in _MEMORY_COMMANDS:
         return _memory_command(argv)
     if argv and argv[0] == "usage-report":
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv and argv[0] == "handoff":
+        return _handoff_command(argv[1:])
     if argv and argv[0] == "remote":
         from cimcime import remote
 
@@ -424,8 +451,6 @@ def _local_command(argv: list[str]) -> int | None:
         return _owner_data_command(argv)
     if argv and argv[0] in {"open-decisions", "decision"}:
         return _decision_command(argv)
-    if not argv or argv[0] not in {"doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select"}:
-        return None
     if argv[0] == "voice":
         return _voice_command(argv[1:])
     if argv[0] == "usage-check":
@@ -455,9 +480,24 @@ def _local_command(argv: list[str]) -> int | None:
     if argv[0] == "continuity":
         from cimcime import continuity
 
-        cp = argparse.ArgumentParser(prog="cimcime continuity")
-        cp.add_argument("--dry-run", action="store_true", help="decide and log, never restart the session")
-        print(continuity.run_once(dry_run=cp.parse_args(argv[1:]).dry_run))
+        cp = _continuity_parser()
+        cargs = cp.parse_args(argv[1:])
+        rule = _continuity_rule_error(cargs)
+        if rule:
+            cp.error(rule)
+        if cargs.drill:
+            ok, detail = continuity.drill()
+            if ok:
+                print(f"drill ok: {detail}")
+                return 0
+            print(f"drill FAILED: {detail}", file=sys.stderr)
+            if cargs.alarm_on_fail:
+                try:
+                    continuity.send_alarm(f"Cimcime: the daily continuity drill failed, due work may be waiting unseen ({detail})")
+                except Exception as exc:  # noqa: BLE001 - the failure exit code still has to come out
+                    print(f"drill alarm not sent: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        print(continuity.run_once(dry_run=cargs.dry_run))
         return 0
     if argv[0] == "queue":
         return _queue_command(argv[1:])
@@ -510,6 +550,32 @@ def _local_command(argv: list[str]) -> int | None:
     except (ValueError, FileExistsError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _handoff_command(argv: list[str]) -> int:
+    """handoff [--latest] [--max-tokens N] [--json] (ADR-0022). Without --latest: build the brief from the
+    queue, decision log, message log and current session transcript, store it in memory.db (idempotent)
+    and print it. With --latest: print the newest stored brief and its age. No model call, no network."""
+    from cimcime import handoff, memory, rotation
+    from cimcime.workqueue import state_dir
+
+    s = rotation.Settings.load()
+    p = argparse.ArgumentParser(prog="cimcime handoff")
+    p.add_argument("--latest", action="store_true", help="print the newest stored brief instead of writing one")
+    p.add_argument("--max-tokens", type=int, default=s.brief_max_tokens, help="hard size cap of the brief")
+    p.add_argument("--json", action="store_true", dest="as_json")
+    args = p.parse_args(argv)
+    if args.latest:
+        text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
+        print(json.dumps({"brief": text}, ensure_ascii=False) if args.as_json else text)
+        return 0
+    path = rotation.main_transcript()
+    st = handoff.gather(state_dir(), default_path(), path, session_id=rotation.session_id_of(path) if path else None,
+                        context_tokens=rotation.context_tokens(path) if path else None,
+                        outbound_count=s.outbound_count, promise_window_h=s.promise_window_h)
+    out = handoff.write(memory.default_path(), st, args.max_tokens)
+    print(json.dumps(out, ensure_ascii=False) if args.as_json else out["brief"])
     return 0
 
 
@@ -568,6 +634,12 @@ def _eval_memory_command(argv: list[str]) -> int:
 
 
 _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-brief", "memory-embed", "memory-checkpoint", "memory-compact"}
+# Every command _local_command handles. A new local command must be added here or it is never dispatched.
+_LOCAL_COMMANDS = _MEMORY_COMMANDS | {
+    "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
+    "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
+    "handoff",
+}
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
 _HOOK_TRIGGER = {"Stop": "stop", "PreCompact": "precompact"}
@@ -710,6 +782,59 @@ def _voice_command(argv: list[str]) -> int:
     except voice.VoiceError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
+
+
+# validate_args: local commands with an extracted pure parser (and their post-parse rules). Every other
+# local command is "not validated": some act before parsing, and none may run inside `cimcime doctor`.
+_ARG_PARSERS = {"continuity": _continuity_parser, "queue": _queue_parser}
+_ARG_RULES = {"continuity": _continuity_rule_error}
+NOT_VALIDATED_COMMANDS = _LOCAL_COMMANDS - set(_ARG_PARSERS)
+
+
+def _main_commands() -> set[str]:
+    """Subcommand names of the main (GitHub store) parser."""
+    parser = build_parser()
+    return {name for a in parser._actions if isinstance(a, argparse._SubParsersAction) for name in a.choices}
+
+
+def _quiet(parser: argparse.ArgumentParser, errors: list[str]) -> argparse.ArgumentParser:
+    """Make this parser and its subparsers record errors and print nothing (instance attributes only,
+    so nothing global changes); argparse still raises SystemExit, which validate_args catches."""
+    def error(message):
+        errors.append(message)
+        raise SystemExit(2)
+
+    parser.error = error  # type: ignore[method-assign]
+    parser._print_message = lambda message, file=None: None  # type: ignore[method-assign]
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for sub in action.choices.values():
+                _quiet(sub, errors)
+    return parser
+
+
+def validate_args(argv: list[str]) -> tuple[str, str]:
+    """Would the CLI accept `argv`? Returns ("accepted", ""), ("rejected", reason) or
+    ("not validated", reason). Only builds parsers and parses: never dispatches or runs a command."""
+    if not argv:
+        return "rejected", "no command"
+    cmd = argv[0]
+    if cmd in _ARG_PARSERS:
+        build, args = _ARG_PARSERS[cmd], argv[1:]
+    elif cmd in _LOCAL_COMMANDS:
+        return "not validated", "no extracted parser for this command"
+    else:
+        build, args = build_parser, argv
+    errors: list[str] = []
+    try:
+        ns = _quiet(build(), errors).parse_args(args)
+    except SystemExit as exc:
+        if exc.code in (0, None):  # --help
+            return "accepted", ""
+        return "rejected", errors[-1] if errors else "rejected"
+    rule = _ARG_RULES.get(cmd)
+    problem = rule(ns) if rule else None
+    return ("rejected", problem) if problem else ("accepted", "")
 
 
 def main() -> None:

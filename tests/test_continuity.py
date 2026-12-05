@@ -300,3 +300,586 @@ def test_continuity_log_line_shows_all_predicates(tmp_path):
         running=lambda: True, refresh=lambda: "r",
     )
     assert "preds[" in line and "paused=" in line
+
+
+# -- lost-time ledger ----------------------------------------------------------
+
+def _ledger(d):
+    return [json.loads(x) for x in (d / "queue-ledger.jsonl").read_text().splitlines()]
+
+
+def test_claim_appends_a_ledger_row(tmp_path):
+    q = WorkQueue(tmp_path)
+    q.add("x" * 300, not_before=NOW - 500, now=NOW - 9000)
+    q.next(NOW)
+    (row,) = _ledger(tmp_path)
+    assert set(row) == {"id", "task", "due_at", "claimed_at", "wait_s"}
+    assert row["id"] == 1 and len(row["task"]) == 120
+    assert row["due_at"] == NOW - 500 and row["claimed_at"] == NOW and row["wait_s"] == 500
+
+
+def test_ledger_waits_from_creation_without_not_before_and_skips_empty_claims(tmp_path):
+    q = WorkQueue(tmp_path)
+    assert q.next(NOW) is None and not (tmp_path / "queue-ledger.jsonl").exists()
+    q.add("a", now=NOW - 90)
+    q.next(NOW)
+    assert _ledger(tmp_path)[0]["wait_s"] == 90
+    q.set_paused(True)
+    q.add("b", now=NOW - 90)
+    q.next(NOW)  # paused: nothing claimed, no row
+    assert len(_ledger(tmp_path)) == 1
+
+
+def test_ledger_stale_reclaim_waits_from_the_stale_window(tmp_path):
+    q = WorkQueue(tmp_path)
+    q.add("a", now=NOW)
+    q.next(NOW)
+    q.next(NOW + STALE_CLAIM_S + 120)
+    assert _ledger(tmp_path)[1]["wait_s"] == 120
+
+
+def test_ledger_write_failure_never_blocks_the_claim(tmp_path):
+    q = WorkQueue(tmp_path)
+    q.add("a", now=NOW)
+    (tmp_path / "queue-ledger.jsonl").mkdir()  # appending to a directory raises OSError
+    assert q.next(NOW)["status"] == "active"
+
+
+def test_any_ledger_failure_never_loses_a_claimed_item(tmp_path, monkeypatch):
+    """The claim is saved before the ledger row: whatever the ledger raises, the item must still be returned."""
+    from cimcime import workqueue
+
+    q = WorkQueue(tmp_path)
+    q.add("a", now=NOW)
+    real = workqueue.json.dumps
+
+    def dumps(obj, *a, **k):
+        if isinstance(obj, dict) and "wait_s" in obj:
+            raise TypeError("not serializable")
+        return real(obj, *a, **k)
+
+    monkeypatch.setattr(workqueue.json, "dumps", dumps)
+    item = q.next(NOW)
+    assert item is not None and item["status"] == "active"
+
+
+def test_ledger_summary_median_max_and_over_30_min(tmp_path):
+    from cimcime.workqueue import ledger_summary
+
+    rows = [{"id": i, "task": "t", "due_at": 0, "claimed_at": NOW - age, "wait_s": w}
+            for i, (age, w) in enumerate([(100, 60), (200, 600), (300, 2400), (8 * 86400, 99999)])]
+    (tmp_path / "queue-ledger.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n")
+    line = ledger_summary(tmp_path, 7, NOW)
+    assert "3 claimed" in line and "median 10 min" in line and "max 40 min" in line and "1 waited over 30 min" in line
+    assert "no items claimed" in ledger_summary(tmp_path / "none", 7, NOW)
+
+
+def test_status_snapshot_has_the_weekly_ledger_line(tmp_path, monkeypatch):
+    from cimcime import monitor
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(monitor.service, "is_running", lambda: True)
+    assert "queue wait (last 7d): no items claimed" in monitor.snapshot(workdir=tmp_path)
+
+
+# -- stall alarm ---------------------------------------------------------------
+
+class Alarm:
+    def __init__(self, ok=True):
+        self.sent, self.ok = [], ok
+
+    def __call__(self, text):
+        self.sent.append(text)
+        return self.ok
+
+
+@pytest.fixture
+def stalled(env):
+    """A due item that has waited 40 min, session idle but the driver is cooling down (a skip)."""
+    env.q.add("old", now=NOW - 3600, not_before=NOW - 40 * 60)
+    env.q.done(1)  # drop the fixture's own 100 s item so the 40 min item is the only due one
+    env.nudged_at = NOW - 5 * 60
+    (env.dir / "continuity.state.json").write_text(json.dumps({"nudges": [env.nudged_at]}))
+    return env
+
+
+def test_stall_alarm_once_per_stall(stalled):
+    a = Alarm()
+    assert "stall-alarm=sent" in stalled.go(alarm=a)
+    assert len(a.sent) == 1 and "item 2" in a.sent[0] and "40 min" in a.sent[0]
+    stalled.go(NOW + 300, alarm=a)
+    stalled.go(NOW + 7200, alarm=a)
+    assert len(a.sent) == 1
+    # stall over (item claimed), then a new stall alarms again
+    stalled.q.next(NOW + 7300)
+    stalled.q.done(2)
+    stalled.go(NOW + 7400, alarm=a)  # nothing due: the stall is over, the memory of it is cleared
+    assert "stall_alarm_sent_at" not in json.loads((stalled.dir / "continuity.state.json").read_text())
+    later = NOW + continuity.STALL_ALARM_GAP_S
+    state = json.loads((stalled.dir / "continuity.state.json").read_text())
+    state["nudges"] = [later - 60 * i for i in range(30)]
+    (stalled.dir / "continuity.state.json").write_text(json.dumps(state))
+    stalled.q.add("newer", now=later, not_before=later)
+    stalled.go(later + 31 * 60, alarm=a)  # daily-cap skip, new item waited 31 min, 6 h after the first alarm
+    assert len(a.sent) == 2 and "item 3" in a.sent[1]
+
+
+def test_no_stall_alarm_up_to_30_minutes(env):
+    env.q.add("recent", now=NOW, not_before=NOW - 30 * 60)
+    env.q.done(1)
+    (env.dir / "continuity.state.json").write_text(json.dumps({"nudges": [NOW - 60]}))
+    a = Alarm()
+    env.go(alarm=a)
+    assert a.sent == []
+
+
+@pytest.mark.parametrize("verdict", ["defer", "stop_dev"])
+def test_no_stall_alarm_when_usage_rules_defer_work(stalled, verdict):
+    stalled.usage = {"verdict": verdict, "five_hour": 99, "seven_day": 99}
+    a = Alarm()
+    stalled.go(alarm=a)
+    assert a.sent == []
+
+
+def test_no_stall_alarm_when_paused_busy_unanswered_or_service_down(stalled):
+    a = Alarm()
+    stalled.idle_min = 2
+    stalled.go(alarm=a)  # busy
+    stalled.idle_min = 30
+    stalled.unanswered = type("U", (), {"age_min": 1})()
+    stalled.go(alarm=a)
+    stalled.unanswered = None
+    stalled.is_running = False
+    stalled.go(alarm=a)
+    stalled.is_running = True
+    stalled.q.set_paused(True)
+    stalled.go(alarm=a)
+    assert a.sent == []
+
+
+def test_stall_alarm_not_sent_on_dry_run_and_not_when_nudging(stalled):
+    a = Alarm()
+    stalled.go(dry_run=True, alarm=a)
+    (stalled.dir / "continuity.state.json").write_text(json.dumps({"nudges": []}))
+    assert "decision=nudge" in stalled.go(alarm=a)
+    assert a.sent == []
+
+
+def test_failed_alarm_send_is_retried_next_pass_and_never_breaks_the_driver(stalled):
+    assert "stall-alarm=failed" in stalled.go(alarm=Alarm(ok=False))
+
+    def boom(text):
+        raise OSError("down")
+
+    assert "stall-alarm=failed" in stalled.go(NOW + 60, alarm=boom)
+    good = Alarm()
+    assert "stall-alarm=sent" in stalled.go(NOW + 120, alarm=good) and len(good.sent) == 1
+
+
+def test_send_alarm_uses_the_watchdog_sender(monkeypatch):
+    from cimcime import watchdog
+
+    calls = []
+    monkeypatch.setattr(watchdog, "read_token", lambda: "TOKEN")
+    monkeypatch.setattr(watchdog, "owner_chat_id", lambda: "42")
+    monkeypatch.setattr(watchdog, "send_alert", lambda tok, chat, text: calls.append((tok, chat, text)) or True)
+    assert continuity.send_alarm("hi") is True and calls == [("TOKEN", "42", "hi")]
+    monkeypatch.setattr(watchdog, "read_token", lambda: None)
+    assert continuity.send_alarm("hi") is False and len(calls) == 1
+
+
+def test_the_suite_cannot_reach_telegram():
+    with pytest.raises(AssertionError, match="real Telegram"):
+        continuity.watchdog.send_alert("t", "c", "x")
+
+
+# -- drill ---------------------------------------------------------------------
+
+def _drill(tmp_path, **kw):
+    kw.setdefault("unanswered", lambda: None)
+    kw.setdefault("activity_files", lambda: [_file(tmp_path, "act.out", 30)])
+    kw.setdefault("usage", lambda: NORMAL)
+    kw.setdefault("running", lambda: True)
+    return continuity.drill(tmp_path / "state", NOW, **kw)
+
+
+def _snapshot(d):
+    return {p.name: p.read_bytes() for p in d.rglob("*") if p.is_file()}
+
+
+def test_drill_decides_without_changing_anything(tmp_path):
+    q = WorkQueue(tmp_path / "state")
+    q.add("work", now=NOW - 100)
+    before = _snapshot(tmp_path / "state")
+    ok, detail = _drill(tmp_path)
+    assert ok and detail == "decision=nudge reason=due-work"
+    assert _snapshot(tmp_path / "state") == before
+
+
+def test_drill_does_not_reschedule_items_on_a_defer_verdict(tmp_path):
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    before = _snapshot(tmp_path / "state")
+    ok, detail = _drill(tmp_path, usage=lambda: {"verdict": "defer", "five_hour": 99})
+    assert ok and "reason=usage-defer" in detail
+    assert _snapshot(tmp_path / "state") == before
+
+
+def test_drill_ok_with_no_state_at_all(tmp_path):
+    ok, detail = _drill(tmp_path)
+    assert ok and "no-due-items" in detail and not (tmp_path / "state").exists()
+
+
+def test_drill_fails_on_unreadable_queue_and_leaves_no_copy(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "queue.json").write_text("{not json")
+    ok, detail = _drill(tmp_path)
+    assert not ok and "cannot decide" in detail
+    assert [p.name for p in state.iterdir()] == ["queue.json"]
+
+
+def test_drill_fails_on_unreadable_state_file(tmp_path):
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "continuity.state.json").write_text("garbage")
+    ok, detail = _drill(tmp_path)
+    assert not ok and "cannot decide" in detail
+
+
+def test_drill_fails_when_a_predicate_raises(tmp_path):
+    def boom():
+        raise RuntimeError("no launchctl")
+
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    ok, detail = _drill(tmp_path, running=boom)
+    assert not ok and "RuntimeError" in detail
+
+
+def test_cli_drill_ok(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(continuity, "drill", lambda: (True, "decision=skip reason=no-due-items"))
+    assert _local_command(["continuity", "--drill", "--alarm-on-fail"]) == 0
+    assert capsys.readouterr().out.strip() == "drill ok: decision=skip reason=no-due-items"
+
+
+def test_cli_drill_failure_alarms_only_with_the_flag(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(continuity, "drill", lambda: (False, "cannot decide: x"))
+    monkeypatch.setattr(continuity, "send_alarm", lambda t: sent.append(t) or True)
+    assert _local_command(["continuity", "--drill"]) == 1 and sent == []
+    assert "cannot decide: x" in capsys.readouterr().err
+    assert _local_command(["continuity", "--drill", "--alarm-on-fail"]) == 1 and len(sent) == 1
+    assert "cannot decide: x" in sent[0]
+
+
+def test_cli_drill_failure_survives_a_broken_sender(monkeypatch):
+    monkeypatch.setattr(continuity, "drill", lambda: (False, "x"))
+    monkeypatch.setattr(continuity, "send_alarm", lambda t: (_ for _ in ()).throw(OSError("net")))
+    assert _local_command(["continuity", "--drill", "--alarm-on-fail"]) == 1
+
+
+# -- doctor: launchd job arguments ---------------------------------------------
+
+def _plist(dir_, name, args):
+    import plistlib
+
+    dir_.mkdir(parents=True, exist_ok=True)
+    (dir_ / f"{name}.plist").write_bytes(plistlib.dumps({"Label": name, "ProgramArguments": args}))
+
+
+def test_validate_args_uses_the_real_parsers_without_running_anything(tmp_path, monkeypatch):
+    from cimcime import cli
+    from cimcime.cli import validate_args
+
+    def boom(*a, **k):
+        raise AssertionError("validation dispatched a real command")
+
+    monkeypatch.setattr(cli, "_local_command", boom)
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    assert validate_args(["continuity", "--drill", "--alarm-on-fail"]) == ("accepted", "")
+    assert validate_args(["continuity"]) == ("accepted", "")
+    assert validate_args(["continuity", "--help"]) == ("accepted", "")
+    status, msg = validate_args(["continuity", "--nope"])
+    assert status == "rejected" and "unrecognized arguments: --nope" in msg
+    assert validate_args(["queue", "next"]) == ("accepted", "")
+    assert validate_args(["queue", "frobnicate"])[0] == "rejected"
+    assert validate_args(["queue", "done", "x"])[0] == "rejected"
+    assert validate_args(["nonsense"])[0] == "rejected"
+    assert validate_args([])[0] == "rejected"
+    assert list(tmp_path.iterdir()) == []  # nothing ran: no queue, no log, no state
+
+
+def test_validate_args_applies_the_post_parse_rule():
+    """The real CLI exits 2 on --alarm-on-fail without --drill (a rule enforced after parsing)."""
+    from cimcime.cli import validate_args
+
+    status, msg = validate_args(["continuity", "--alarm-on-fail"])
+    assert status == "rejected" and "--alarm-on-fail needs --drill" in msg
+    with pytest.raises(SystemExit) as exc:
+        _local_command(["continuity", "--alarm-on-fail"])
+    assert exc.value.code == 2
+
+
+def test_validate_args_never_patches_argparse(monkeypatch):
+    import argparse
+
+    from cimcime import cli
+
+    original = argparse.ArgumentParser.__dict__["parse_args"]
+    seen = []
+    real = cli._continuity_parser
+
+    def spy():
+        seen.append(argparse.ArgumentParser.__dict__["parse_args"] is original)
+        return real()
+
+    monkeypatch.setitem(cli._ARG_PARSERS, "continuity", spy)
+    cli.validate_args(["continuity", "--drill"])
+    assert seen == [True] and argparse.ArgumentParser.__dict__["parse_args"] is original
+
+
+def test_every_cli_command_is_validated_or_listed_as_not_validated():
+    """A new command must never fall into 'rejected' just because validation does not know it."""
+    from cimcime import cli
+
+    commands = cli._LOCAL_COMMANDS | cli._main_commands()
+    assert {"continuity", "queue", "watchdog", "get-topic", "unanswered-messages"} <= commands
+    for cmd in sorted(commands):
+        status, msg = cli.validate_args([cmd])
+        if cmd in cli._ARG_PARSERS or cmd in cli._main_commands():
+            assert status in ("accepted", "rejected") and "invalid choice" not in msg, cmd
+        else:
+            assert cmd in cli.NOT_VALIDATED_COMMANDS and status == "not validated", cmd
+    assert cli.NOT_VALIDATED_COMMANDS == cli._LOCAL_COMMANDS - set(cli._ARG_PARSERS)
+    # the dispatcher only knows the listed local commands: an unlisted name goes to the main parser
+    assert cli._local_command(["nonsense"]) is None
+
+
+def test_launchd_args_check_reports_unvalidated_jobs_by_name(tmp_path):
+    agents = tmp_path / "agents"
+    _plist(agents, "com.cimcime.continuity", ["/x/.venv/bin/cimcime", "continuity"])
+    _plist(agents, "com.cimcime.watchdog", ["/x/bin/cimcime", "watchdog"])
+    c = doctor.launchd_args_check(agents)
+    assert c.ok and "1 cimcime job" in c.detail
+    assert "not checked" in c.detail and "com.cimcime.watchdog.plist" in c.detail
+
+
+def test_launchd_args_check_survives_a_validator_crash(tmp_path):
+    agents = tmp_path / "agents"
+    _plist(agents, "com.cimcime.continuity", ["/x/.venv/bin/cimcime", "continuity"])
+
+    def crash(argv):
+        raise RuntimeError("boom")
+
+    c = doctor.launchd_args_check(agents, validate=crash)
+    assert c.ok and "not checked" in c.detail and "RuntimeError" in c.detail
+
+
+def test_launchd_args_check_flags_arguments_the_cli_rejects(tmp_path):
+    agents = tmp_path / "agents"
+    _plist(agents, "com.cimcime.continuity", ["/x/.venv/bin/cimcime", "continuity"])
+    _plist(agents, "com.cimcime.continuity-drill", ["/x/.venv/bin/cimcime", "continuity", "--drill", "--bogus"])
+    _plist(agents, "com.cimcime.watchdog", ["/x/bin/cimcime", "watchdog"])
+    _plist(agents, "com.cimcime.telegram-channel", ["/bin/zsh", "-c", "claude --whatever"])
+    _plist(agents, "com.other.thing", ["/x/bin/cimcime", "nonsense"])
+    c = doctor.launchd_args_check(agents)
+    assert not c.ok and c.required
+    assert "continuity-drill" in c.detail and "--bogus" in c.detail
+    assert "telegram-channel" not in c.detail and "com.other" not in c.detail and "watchdog" not in c.detail
+
+
+def test_launchd_args_check_ok_and_empty(tmp_path):
+    agents = tmp_path / "agents"
+    assert doctor.launchd_args_check(agents).ok  # no directory at all
+    _plist(agents, "com.cimcime.continuity-drill", ["/x/bin/cimcime", "continuity", "--drill", "--alarm-on-fail"])
+    c = doctor.launchd_args_check(agents)
+    assert c.ok and "1 cimcime job" in c.detail
+
+
+def test_launchd_args_check_flags_an_unreadable_plist(tmp_path):
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "com.cimcime.broken.plist").write_text("not a plist")
+    assert not doctor.launchd_args_check(agents).ok
+
+
+def test_launchd_args_check_reads_what_launchd_reads_but_plistlib_refuses(tmp_path):
+    if not doctor.shutil.which("plutil"):
+        pytest.skip("plutil is macOS only")
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "com.cimcime.x.plist").write_text(
+        '<?xml version="1.0"?><plist version="1.0"><dict><!-- a -- b --><key>ProgramArguments</key>'
+        "<array><string>/x/cimcime</string><string>continuity</string><string>--bogus</string></array></dict></plist>")
+    c = doctor.launchd_args_check(agents)
+    assert not c.ok and "--bogus" in c.detail
+
+
+# -- stall alarm: review of PR #186 ---------------------------------------------
+
+def _pass(d, t, idle_min, alarm, usage=NORMAL, nudges=None):
+    """One driver pass at time t with the session's newest activity idle_min ago."""
+    f = d.parent / "act.out"
+    f.write_text("x")
+    os.utime(f, (t - idle_min * 60, t - idle_min * 60))
+    if nudges is not None:
+        st = continuity._load(d / "continuity.state.json")
+        st["nudges"] = nudges
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "continuity.state.json").write_text(json.dumps(st))
+    return continuity.run_once(d, t, unanswered=lambda: None, activity_files=lambda: [f], usage=lambda: usage,
+                               running=lambda: True, restart=lambda: True, refresh=lambda: "r", alarm=alarm)
+
+
+def test_overdue_items_drained_in_order_alarm_once(tmp_path):
+    """Four overdue items claimed oldest-first, one per cycle, each cycle a cooldown skip: one alarm, not four."""
+    d = tmp_path / "state"
+    q = WorkQueue(d)
+    for n in range(4):
+        q.add(f"job{n}", now=NOW - 7200, not_before=NOW - 3600 + n)
+    a, t = Alarm(), NOW
+    for _ in range(4):
+        line = _pass(d, t, 11, a, nudges=[t - 12 * 60])
+        assert "cooldown-20m" in line
+        q.done(q.next(t)["id"])
+        t += 1500
+    assert len(a.sent) == 1
+
+
+def test_stall_alarm_gap_between_stalls(stalled):
+    """A new stall right after an old one ended does not page again inside STALL_ALARM_GAP_S."""
+    a = Alarm()
+    stalled.go(alarm=a)
+    stalled.q.done(2)
+    stalled.go(NOW + 600, alarm=a)  # nothing due: stall over
+    stalled.q.add("again", now=NOW + 600, not_before=NOW + 600)
+    state = json.loads((stalled.dir / "continuity.state.json").read_text())
+    state["nudges"] = [NOW + 600 + 39 * 60]
+    (stalled.dir / "continuity.state.json").write_text(json.dumps(state))
+    assert "decision=skip" in stalled.go(NOW + 600 + 41 * 60, alarm=a)  # new item 41 min due, 51 min after the alarm
+    assert len(a.sent) == 1
+    assert continuity.STALL_ALARM_GAP_S == 6 * 3600
+
+
+def test_no_stall_alarm_on_first_cooldown_pass_after_a_long_busy_stretch(tmp_path):
+    """The session was busy for two hours with an item due; the first idle pass (a cooldown) does not page:
+    the wait clock starts when the session was last seen busy."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 7200, not_before=NOW - 7200)
+    a = Alarm()
+    t = NOW - 7200
+    while t < NOW:
+        assert "busy" in _pass(d, t, 0, a)
+        t += 300
+    assert "cooldown-20m" in _pass(d, NOW + 300, 11, a, nudges=[NOW + 300 - 12 * 60])
+    assert a.sent == []
+    # ...but if nothing claims it for 30 more minutes of non-busy passes, it is a stall
+    for k in range(2, 9):
+        _pass(d, NOW + k * 300, 11 + k * 5, a, nudges=[NOW + k * 300 - 5 * 60])
+    assert len(a.sent) == 1
+
+
+def test_restarted_session_that_never_comes_up_still_alarms(tmp_path):
+    """Why the busy clock and not an exemption for cooldown/awaiting-session-start: a session that is
+    restarted every 20 min and never shows activity only ever produces nudge/awaiting/cooldown passes."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW, not_before=NOW)
+    a = Alarm()
+    f = tmp_path / "act.out"
+    f.write_text("x")
+    os.utime(f, (NOW - 86400, NOW - 86400))
+    reasons = set()
+    for k in range(0, 9):
+        t = NOW + k * 300
+        line = continuity.run_once(d, t, unanswered=lambda: None, activity_files=lambda: [f], usage=lambda: NORMAL,
+                                   running=lambda: True, restart=lambda: True, refresh=lambda: "r", alarm=a)
+        reasons.add(line.split("reason=")[1].split()[0])
+    assert reasons <= {"due-work", "awaiting-session-start", "cooldown-20m"}
+    assert len(a.sent) == 1
+
+
+def test_no_stall_alarm_when_session_works_with_unknown_usage(tmp_path):
+    """idle 0 with a stale usage verdict logs usage-unknown, but the session is working: no alarm."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 3600, not_before=NOW - 45 * 60)
+    a = Alarm()
+    assert "usage-unknown idle_min=0" in _pass(d, NOW, 0, a, usage={"verdict": "unknown"})
+    assert a.sent == []
+
+
+def test_stall_alarm_with_unknown_usage_and_an_idle_session(tmp_path):
+    """usage-unknown at or above the idle threshold is not exempt: nothing wakes the session for 30 min."""
+    d = tmp_path / "state"
+    WorkQueue(d).add("waiting", now=NOW - 3600, not_before=NOW - 45 * 60)
+    a = Alarm()
+    assert "usage-unknown idle_min=15" in _pass(d, NOW, 15, a, usage={"verdict": "unknown"})
+    assert len(a.sent) == 1
+
+
+def test_unreadable_queue_alarms_once_from_the_driver_pass(tmp_path):
+    d = tmp_path / "state"
+    d.mkdir()
+    (d / "queue.json").write_text("{not json")
+    a = Alarm()
+    line = _pass(d, NOW, 60, a)
+    assert "queue-unreadable" in line and "stall-alarm=sent" in line
+    assert len(a.sent) == 1 and "unreadable" in a.sent[0]
+    _pass(d, NOW + 300, 60, a)
+    _pass(d, NOW + continuity.STALL_ALARM_GAP_S + 300, 60, a)  # still the same problem: once
+    assert len(a.sent) == 1
+    assert "queue-unreadable" in (d / "continuity.log").read_text()
+    # repaired and empty: the marker clears, a later unreadable queue pages again (after the gap)
+    (d / "queue.json").write_text("{}")
+    _pass(d, NOW + continuity.STALL_ALARM_GAP_S + 600, 60, a)
+    (d / "queue.json").write_text("garbage")
+    _pass(d, NOW + 2 * continuity.STALL_ALARM_GAP_S + 900, 60, a)
+    assert len(a.sent) == 2
+
+
+def test_unreadable_queue_alarm_failure_is_retried(tmp_path):
+    d = tmp_path / "state"
+    d.mkdir()
+    (d / "queue.json").write_text("{not json")
+    assert "stall-alarm=failed" in _pass(d, NOW, 60, Alarm(ok=False))
+    good = Alarm()
+    assert "stall-alarm=sent" in _pass(d, NOW + 300, 60, good) and len(good.sent) == 1
+
+
+def test_drill_fails_when_the_driver_cannot_see_the_session(tmp_path):
+    """From a cwd with no transcripts and no terminal log the driver decides no-activity-data: that is blind."""
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    ok, detail = _drill(tmp_path, activity_files=lambda: [])
+    assert not ok and "no-activity-data" in detail
+
+
+def test_drill_fails_blind_even_when_nothing_is_due(tmp_path):
+    ok, detail = _drill(tmp_path, activity_files=lambda: [tmp_path / "missing.out"])
+    assert not ok and "no-activity-data" in detail
+
+
+def test_drill_skip_for_a_legitimate_reason_is_ok(tmp_path):
+    WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
+    ok, detail = _drill(tmp_path, activity_files=lambda: [_file(tmp_path, "act.out", 2)])
+    assert ok and detail == "decision=skip reason=busy"
+
+
+def _template(name):
+    import plistlib
+
+    return plistlib.loads((Path(__file__).parent.parent / "scripts" / name).read_bytes())
+
+
+def test_drill_plist_template_runs_in_the_repo():
+    """Without a WorkingDirectory launchd starts the job in /, where no session transcript can be found."""
+    assert _template("com.cimcime.continuity-drill.plist")["WorkingDirectory"] == "REPO_PATH"
+    # the same placeholder the installed templates use (install_telegram_launchd.sh substitutes it)
+    root = Path(__file__).parent.parent / "scripts"
+    assert "<key>WorkingDirectory</key><string>REPO_PATH</string>" in (root / "com.cimcime.telegram-channel.plist").read_text()
+    assert "s#REPO_PATH#$REPO#g" in (root / "install_telegram_launchd.sh").read_text()
+
+
+def test_drill_plist_template_arguments_are_accepted_by_the_cli():
+    from cimcime.cli import validate_args
+
+    args = _template("com.cimcime.continuity-drill.plist")["ProgramArguments"]
+    assert args[0] == "CIMCIME_BIN" and "--drill" in args
+    assert validate_args(args[1:]) == ("accepted", "")

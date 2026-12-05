@@ -91,6 +91,13 @@ compaction (`PreCompact`). The **handoff brief** is what a new or compacted sess
 (`SessionStart`, at most 3k tokens): latest handoff, decisions, promise candidates, owner
 preferences, each citing its source row. "Checkpoint and rotate", not in-place compaction.
 
+## Session rotation
+
+Ending the main session at about 150k context tokens, at a safe point (nothing running, the owner not
+waiting, idle a few minutes), after storing a deterministic **rotation brief** (`cimcime handoff`:
+queue, open decisions, messages, background work that will die) that the next session reads first
+(`handoff --latest`). ADR-0022; off by default, the continuity driver logs what it would do.
+
 ## Telegram bridge
 
 Cimcime's human-interface channel in Runtime Phase (per ADR-0005), implemented via Claude

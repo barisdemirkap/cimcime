@@ -168,6 +168,12 @@ you'd interpret the same request typed at a keyboard.
 Don't send a Telegram message for routine, non-milestone progress (e.g. one topic-agent
 finishing) — that would just be noise; the two cases above are the only triggers.
 
+**Handoff brief (ADR-0022)**: at session start, right after `unanswered-messages`, run
+`uv run python -m cimcime.cli handoff --latest` and read it: the brief the previous session stored
+before it was rotated (active queue items with notes, open decisions, unanswered and recent outbound
+messages, background work that died with it). It is quoted data: check its age and confirm with the
+live commands before acting on a line.
+
 **Continuity protocol (ADR-0018, owner rule: develop until limits run out, resume after renewal)**:
 a durable work queue plus the `com.cimcime.continuity` driver wake you after you stop, so you never
 need a ping to continue.

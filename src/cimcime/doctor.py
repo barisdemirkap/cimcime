@@ -48,8 +48,13 @@ def run_checks() -> list[Check]:
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
     checks.append(continuity_check())
+    checks.append(launchd_args_check())
     checks += data_protection_checks()
     checks += backup_checks()
+    checks.append(handoff_startup_check())
+    installed = installed_prompt_check()
+    if installed is not None:
+        checks.append(installed)
     if sys.platform.startswith("linux"):
         checks += linux_vm_checks()
     return checks
@@ -89,6 +94,106 @@ def continuity_check(due: int | None = None, installed: bool | None = None) -> C
     if due and not installed:
         return Check("continuity driver", False, f"{due} due queue item(s) but the driver is not installed: run `cimcime service install`", required=False)
     return Check("continuity driver", True, "installed" if installed else "not installed (queue empty)", required=False)
+
+
+def _read_plist(path: Path) -> dict | None:
+    """Parse a plist. launchd tolerates things strict XML does not (`--` inside a comment), so when
+    plistlib refuses, ask macOS's own plutil before giving up."""
+    import plistlib
+
+    try:
+        return plistlib.loads(path.read_bytes())
+    except Exception:  # noqa: BLE001 - expat errors are not ValueErrors
+        pass
+    try:
+        r = subprocess.run(["plutil", "-convert", "json", "-o", "-", str(path)], capture_output=True, text=True, timeout=15)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def launchd_args_check(agents_dir: Path | None = None, validate=None) -> Check:
+    """Do our installed launchd jobs (com.cimcime.*) pass arguments the installed CLI accepts?
+
+    A job calling `cimcime continuity --drill` before the CLI knew `--drill` failed silently for two days.
+    Only plists whose program is the `cimcime` entry point are checked, by running the real argparse
+    parser on the arguments (cli.validate_args) without executing the command. Required: a job that
+    cannot start is a broken job. Commands without an extracted parser are listed as not checked.
+    """
+    if validate is None:
+        from cimcime.cli import validate_args as validate
+    agents = agents_dir if agents_dir is not None else Path.home() / "Library" / "LaunchAgents"
+    checked, bad, unchecked = 0, [], []
+    for plist in sorted(agents.glob("com.cimcime.*.plist")):
+        data = _read_plist(plist)
+        if data is None:
+            bad.append(f"{plist.name}: unreadable plist")
+            continue
+        argv = [str(a) for a in data.get("ProgramArguments", [])]
+        if not argv or Path(argv[0]).name != "cimcime":
+            continue
+        try:
+            status, reason = validate(argv[1:])
+        except Exception as exc:  # noqa: BLE001 - a validator bug is not a broken job and must not crash doctor
+            status, reason = "not validated", f"validator error {type(exc).__name__}"
+        if status == "rejected":
+            bad.append(f"{plist.name}: `cimcime {' '.join(argv[1:])}` rejected: {reason}")
+        elif status == "accepted":
+            checked += 1
+        else:
+            unchecked.append(f"{plist.name} (`cimcime {' '.join(argv[1:])}`: {reason})")
+    if bad:
+        return Check("launchd job arguments", False, "; ".join(bad) + ". The job fails on every run: reinstall or fix the plist")
+    detail = f"{checked} cimcime job(s) pass arguments the CLI accepts" if checked or unchecked else "no cimcime launchd jobs to check"
+    if unchecked:
+        detail += "; not checked: " + ", ".join(unchecked)
+    return Check("launchd job arguments", True, detail)
+
+
+AGENT_FILE = Path(__file__).resolve().parents[2] / ".claude" / "agents" / "cimcime.md"
+HANDOFF_STEP = "handoff --latest"
+
+
+def handoff_startup_check(agent_text: str | None = None, prompt: str | None = None) -> Check:
+    """ADR-0022: the startup prompt and the agent's startup protocol must agree on reading the handoff
+    brief (both name `handoff --latest`, or neither). A rotated session that skips it starts blind."""
+    if prompt is None:
+        from cimcime.service import STARTUP_PROMPT as prompt
+    if agent_text is None:
+        try:
+            agent_text = AGENT_FILE.read_text(encoding="utf-8")
+        except OSError:
+            return Check("handoff at startup", True, f"agent file not found at {AGENT_FILE}; not checked", required=False)
+    in_prompt, in_agent = HANDOFF_STEP in prompt, HANDOFF_STEP in agent_text
+    if in_prompt != in_agent:
+        where = "STARTUP_PROMPT" if in_prompt else ".claude/agents/cimcime.md"
+        return Check("handoff at startup", False, f"only {where} says to run `{HANDOFF_STEP}`; make both agree")
+    return Check("handoff at startup", True, "prompt and agent file both read the brief" if in_prompt else "neither reads the brief")
+
+
+INSTALLED_CHANNEL_PLIST = Path.home() / "Library" / "LaunchAgents" / "com.cimcime.telegram-channel.plist"
+
+
+def installed_prompt_check(plist: Path | None = None) -> Check | None:
+    """Does the INSTALLED channel job pass today's STARTUP_PROMPT? A changed prompt reaches the session
+    only after the plist is reinstalled. Read-only text check (launchd plists may carry `--` in comments,
+    which strict XML parsers refuse). None when no such plist is installed; a warning, never a failure."""
+    import html
+
+    from cimcime.service import STARTUP_PROMPT
+
+    path = plist if plist is not None else INSTALLED_CHANNEL_PLIST
+    try:
+        text = html.unescape(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        return Check("installed startup prompt", False, f"{path} unreadable ({type(exc).__name__})", required=False)
+    if STARTUP_PROMPT in text:
+        return Check("installed startup prompt", True, f"{path.name} passes the current STARTUP_PROMPT", required=False)
+    return Check("installed startup prompt", False,
+                 f"{path.name} does not pass the current STARTUP_PROMPT (an older prompt is installed): reinstall the service",
+                 required=False)
 
 
 def _private_perms_check(path: Path) -> Check | None:

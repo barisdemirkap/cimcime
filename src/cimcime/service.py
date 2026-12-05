@@ -37,7 +37,7 @@ CHANNEL_PROMPT = (
 # session sat idle until the owner wrote (2026-12-04: 25 nudges, zero self-started sessions).
 # No single quotes: scripts/com.cimcime.telegram-channel.plist single-quotes the same text.
 STARTUP_PROMPT = (
-    "Session start. Run your startup protocol now: unanswered-messages first, then open-decisions, "
+    "Session start. Run your startup protocol now: unanswered-messages first, then handoff --latest, then open-decisions, "
     "then queue next, and keep working through the queue. Verify state with a live check before "
     "you report it."
 )
@@ -48,6 +48,10 @@ class ServiceError(RuntimeError):
     pass
 
 
+# The main session runs on Opus (owner m2334, m2338). CIMCIME_CLAUDE_MODEL overrides it at install time.
+DEFAULT_MODEL = "opus"
+
+
 @dataclass(frozen=True)
 class Spec:
     workdir: Path
@@ -55,7 +59,7 @@ class Spec:
     cimcime: str  # absolute path of the cimcime executable
     path_env: str
     logs: Path
-    model: str = ""  # optional `--model` alias (owner m2270/m2278: Fable); empty = Claude Code default
+    model: str = ""  # `--model` alias; default_spec() fills DEFAULT_MODEL. Empty = Claude Code default
 
     def claude_args(self) -> list[str]:
         args = [
@@ -240,7 +244,7 @@ def build_spec() -> Spec:
     path_env = os.pathsep.join(dict.fromkeys(dirs + base.split(os.pathsep)))
     logs = data_dir() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    return Spec(Path.cwd(), claude, cim, path_env, logs, os.environ.get("CIMCIME_CLAUDE_MODEL", "").strip())
+    return Spec(Path.cwd(), claude, cim, path_env, logs, os.environ.get("CIMCIME_CLAUDE_MODEL", "").strip() or DEFAULT_MODEL)
 
 
 def install(spec: Spec | None = None) -> list[str]:

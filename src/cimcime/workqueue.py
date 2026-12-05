@@ -19,6 +19,9 @@ try:
 except ImportError:  # Windows: single-writer in practice (one orchestrator, one driver)
     fcntl = None  # type: ignore[assignment]
 
+LEDGER_FILE = "queue-ledger.jsonl"
+LEDGER_TASK_CHARS = 120
+STALL_AFTER_S = 30 * 60  # a due item unclaimed this long counts as lost time (stall alarm, ledger summary)
 STALE_CLAIM_S = 60 * 60  # an 'active' claim older than this (and an idle session) is abandoned work
 
 
@@ -104,6 +107,13 @@ class WorkQueue:
             return True
         return item["status"] == "active" and now - (item.get("claimed_at") or 0) >= STALE_CLAIM_S
 
+    @staticmethod
+    def due_at(item: dict, now: float) -> float:
+        """When the item became due: not_before, else creation; a stale 'active' claim is due one stale window after it."""
+        if item["status"] == "active":
+            return (item.get("claimed_at") or 0) + STALE_CLAIM_S
+        return item["not_before"] if item["not_before"] is not None else item.get("created_at") or now
+
     def due(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
         due = [i for i in self._load()["items"] if self.is_due(i, now)]
@@ -135,10 +145,23 @@ class WorkQueue:
             due = sorted((i for i in data["items"] if self.is_due(i, now)), key=lambda i: (-i["priority"], i["id"]))
             if not due:
                 return None
-            due[0]["status"] = "active"
-            due[0]["claimed_at"] = now
+            item = due[0]
+            due_at = self.due_at(item, now)
+            item["status"] = "active"
+            item["claimed_at"] = now
             self._save(data)
-            return due[0]
+            self._ledger_append(item, due_at, now)
+            return item
+
+    def _ledger_append(self, item: dict, due_at: float, now: float) -> None:
+        """Lost-time ledger: one row per claim. Must never block claiming work."""
+        try:
+            row = {"id": item["id"], "task": str(item["task"])[:LEDGER_TASK_CHARS], "due_at": due_at,
+                   "claimed_at": now, "wait_s": max(0, int(now - due_at))}
+            with (self.dir / LEDGER_FILE).open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        except Exception:  # noqa: BLE001 - the claim is already saved; a ledger failure must not lose the item
+            pass
 
     def _get(self, data: dict, item_id: int) -> dict:
         for i in data["items"]:
@@ -187,3 +210,34 @@ class WorkQueue:
             data = self._load()
             data["paused"] = paused
             self._save(data)
+
+
+def ledger_rows(directory: Path | None = None, days: float = 7, now: float | None = None) -> list[dict]:
+    """Ledger rows claimed in the last `days` days; unreadable or malformed lines are skipped."""
+    now = time.time() if now is None else now
+    try:
+        lines = ((directory or state_dir()) / LEDGER_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            claimed, wait = float(row["claimed_at"]), float(row["wait_s"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if now - claimed <= days * 86400:
+            rows.append({**row, "wait_s": wait})
+    return rows
+
+
+def ledger_summary(directory: Path | None = None, days: float = 7, now: float | None = None) -> str:
+    """One line for `cimcime status`: items claimed, median and max wait, how many waited over 30 min."""
+    waits = sorted(r["wait_s"] for r in ledger_rows(directory, days, now))
+    label = f"queue wait (last {days:g}d)"
+    if not waits:
+        return f"{label}: no items claimed"
+    mid = len(waits) // 2
+    median = waits[mid] if len(waits) % 2 else (waits[mid - 1] + waits[mid]) / 2
+    over = sum(1 for w in waits if w > STALL_AFTER_S)
+    return f"{label}: {len(waits)} claimed, median {median / 60:.0f} min, max {waits[-1] / 60:.0f} min, {over} waited over 30 min"

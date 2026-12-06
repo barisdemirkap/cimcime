@@ -23,11 +23,14 @@ it stayed `pending`, so the driver nudged for it and the stall alarm fired on it
    `$CIMCIME_WORKER_DAILY_CAP`; 0, empty or absent is off; only a positive integer is a cap, and anything
    else (true/false, a float, a negative, text) is off with a warning on stderr (a typo must not block
    dispatch). Metering never blocks dispatch either: malformed transcript lines are skipped and counted,
-   and if metering fails outright the cap is *unknown* and nothing is refused. When on and today's worker tokens reach it, `model-select` refuses every
+   and if metering fails outright the cap is *unknown* and nothing is refused. Because a cap that is
+   configured but not enforced must leave a trace, an unreadable transcript file adds a stderr warning
+   (tokens may be undercounted), and `cimcime status` prints a `worker daily cap:` line (off, used / cap,
+   or used unknown with the error). When on and today's worker tokens reach it, `model-select` refuses every
    kind that is neither `pinned:<model>` nor translation/lookup/formatting, with a reason starting
    `worker-daily-cap`, at any complexity. The existing rule "refused -> queue it" then applies; the
    refusal carries `resets_at` (next UTC midnight, ISO and epoch) and the agent file queues the job
-   with `--not-before` set to it, so the queue does not churn on a refused job until midnight. A
+   with `--not-before` set to it (an already claimed item: `queue defer <id> --until` it), so the queue does not churn on a refused job until midnight. A
    refusal from the usage rules keeps its own reason. `model_selector` stays free of Cimcime imports:
    it takes a boolean; the CLI computes it. Rollback: unset the value.
 3. **Calibration** (`cimcime usage-calibrate`, read-only). Pairs the usage monitor's `usage.json`

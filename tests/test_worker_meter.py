@@ -245,3 +245,55 @@ def test_meter_failure_means_cap_unknown_not_refused(monkeypatch, tmp_path, caps
         assert _local_command(["model-select", kind, "--verdict", "normal"]) == 0
         captured = capsys.readouterr()
         assert not json.loads(captured.out)["refused"] and "cap unknown" in captured.err
+
+
+# -- WP4 review round 2: N1 (deep nesting), N2 (unenforced cap leaves a trace) -------------------------
+
+def test_deeply_nested_line_is_skipped_not_meter_off(monkeypatch, tmp_path, capsys):
+    """N1: one line nested past the recursion limit is skipped per line; the cap still refuses."""
+    deep = '{"type":"assistant","x":' + "[" * 100_000 + "]" * 100_000 + "}"
+    _project(tmp_path, {"agent-a": ("general-purpose", [_rec("x", "2026-12-05T02:00:00Z"), deep])})
+    monkeypatch.setenv(wm.CAP_ENV, "116")
+    st = wm.cap_status(NOW, tmp_path)
+    assert st["used"] == 116 and st["reached"] is True and st["skipped"]["records"] >= 1
+    assert "error" not in st
+
+
+def test_unreadable_transcript_file_warns(monkeypatch, tmp_path, capsys):
+    """N2: a transcript file the meter cannot open is counted and surfaced as a warning."""
+    root = _project(tmp_path, {"agent-a": ("general-purpose", [_rec("x", "2026-12-05T02:00:00Z")]),
+                               "agent-b": ("general-purpose", [_rec("y", "2026-12-05T02:00:00Z")])})
+    real_open = type(root).open
+
+    def flaky_open(self, *a, **k):
+        if self.name == "agent-b.jsonl":
+            raise PermissionError("denied")
+        return real_open(self, *a, **k)
+
+    monkeypatch.setattr(type(root), "open", flaky_open)
+    monkeypatch.setenv(wm.CAP_ENV, "1000")
+    st = wm.cap_status(NOW, root)
+    assert st["skipped"]["files"] == 1 and "1 transcript file(s)" in st["warning"]
+    assert wm.cap_warnings(st) == [f"warning: {st['warning']}"]
+    assert "undercounted" in wm.cap_line(st)
+
+
+def test_cap_line_states():
+    assert wm.cap_line(None) == "worker daily cap: off"
+    assert wm.cap_line({"cap": None, "error": "invalid worker daily cap True"}).startswith(
+        "worker daily cap: off (invalid worker daily cap True")
+    unknown = {"cap": 1000, "used": None, "reached": None, "error": "worker meter failed (X): cap unknown"}
+    assert "used unknown (worker meter failed" in wm.cap_line(unknown)
+    ok = {"cap": 1000, "used": 116, "reached": False, "resets_at": "2026-12-06T00:00:00Z", "resets_at_epoch": 0}
+    assert wm.cap_line(ok) == "worker daily cap: 116 / 1,000 tokens today (ok, resets 2026-12-06T00:00:00Z)"
+    assert "(REACHED" in wm.cap_line({**ok, "used": 1000, "reached": True})
+    assert wm.cap_warnings(None) == [] and wm.cap_warnings(ok) == []
+
+
+def test_status_snapshot_shows_cap_line(monkeypatch, tmp_path):
+    _no_config(monkeypatch, tmp_path)
+    from cimcime import monitor
+
+    assert "worker daily cap: off" in monitor.snapshot(workdir=tmp_path).splitlines()
+    monkeypatch.setattr(wm, "cap_status", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    assert "worker daily cap: unknown (RuntimeError)" in monitor.snapshot(workdir=tmp_path)

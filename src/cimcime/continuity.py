@@ -5,12 +5,14 @@ one runs its startup protocol (`unanswered-messages`, then `queue next`). All of
 queue not paused; a due item exists; no unanswered owner message (the watchdog owns that case);
 the service is running; terminal AND transcript idle >= IDLE_MIN (any activity = busy = never
 restart, running background agents must not be killed); usage verdict normal/watch and fresh;
-cooldowns (1 per 30 min, 8 per 24 h, and 10 min for a new session to show activity).
+a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
+cooldowns (1 per 20 min, 30 per 24 h, and 10 min for a new session to show activity).
 Every pass appends one line to continuity.log.
 """
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -30,19 +32,79 @@ DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (o
 STARTUP_GRACE_S = 10 * 60
 DEFER_FALLBACK_S = 30 * 60
 STALL_ALARM_GAP_S = 6 * 3600  # minimum gap between two stall/queue alarms, whatever their cause
+# A window's reset can never be further ahead than the window itself; the slack absorbs clock skew. A reset
+# beyond this is garbage (an epoch in ms, a corrupt file) and must never park the queue (PR #199 review F1).
+WINDOW_MAX_AHEAD_S = {"five_hour": 5 * 3600 + 30 * 60, "seven_day": 7 * 86400 + 6 * 3600}
+STALE_INFER_MAX_AGE_S = 5 * 3600  # older stale readings are not inferred from (one five-hour window)
+
+
+def _epoch(value) -> float | None:
+    try:
+        t = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return t if math.isfinite(t) and t > 0 else None
+
+
+def _plausible_reset(key: str, value, now: float) -> float | None:
+    """The reset time of window `key`, or None when it is missing, not a finite positive epoch in seconds,
+    or further ahead of `now` than the window's length plus slack (WINDOW_MAX_AHEAD_S)."""
+    t = _epoch(value)
+    return t if t is not None and t - now <= WINDOW_MAX_AHEAD_S[key] else None
+
+
+def _iso(t: float) -> str:
+    """UTC ISO time for a log line; never raises on an odd value."""
+    try:
+        return f"{datetime.fromtimestamp(t, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+    except (OverflowError, OSError, ValueError, TypeError):
+        return "invalid"
 
 
 def defer_until_from(usage: dict, now: float) -> float:
-    """Epoch to wake up after a 'defer' verdict: the reset of the window at or above the defer threshold."""
+    """Epoch to wake up after a 'defer' verdict: the reset of the window at or above the defer threshold.
+    A missing, past or implausible reset (see _plausible_reset) falls back to now + DEFER_FALLBACK_S."""
     resets = usage.get("resets_at") or {}
     key = "five_hour" if (usage.get("five_hour") or 0) >= DEFER_PCT else "seven_day"
-    try:
-        t = float(resets.get(key))
-        if t > now:
-            return t
-    except (TypeError, ValueError):
-        pass
-    return now + DEFER_FALLBACK_S
+    t = _plausible_reset(key, resets.get(key), now)
+    return t if t is not None and t > now else now + DEFER_FALLBACK_S
+
+
+def infer_stale_verdict(usage: dict, now: float) -> tuple[str, float | None]:
+    """Driver-only reading of an 'unknown' (stale) usage verdict from its last reading's reset times.
+
+    Returns ("defer", until) when a window last seen at >= DEFER_PCT has not reset yet (wait for its reset),
+    ("normal", None) when every window last seen at >= WATCH_PCT has reset since and no reset time is missing,
+    and ("stale", None) otherwise: missing or garbage data, a reset time further ahead than its window allows
+    (_plausible_reset), a reading older than STALE_INFER_MAX_AGE_S, or a window last seen at watch level that
+    has not reset (today's behaviour, STALE_USAGE_IDLE_MIN).
+
+    A window last seen below WATCH_PCT counts as fine even if it has not reset. Usage may well have grown
+    since (another session on the account, a broken statusline hook), but waking is still safe: the woken
+    session runs usage-check itself and refuses large jobs while the verdict is unknown, and cooldown,
+    startup grace and the daily cap still bound the wakes. The reading-age bound keeps this to recent data.
+    "defer" only makes the driver skip this pass; it never writes to the queue (see _decide).
+    Never shown or quoted (ADR-0018).
+    """
+    last, resets, age = usage.get("last_seen"), usage.get("_resets_at"), usage.get("age_s")
+    if not isinstance(last, dict) or not isinstance(resets, dict):
+        return "stale", None
+    if not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= STALE_INFER_MAX_AGE_S:
+        return "stale", None
+    blocked: list[float] = []
+    fine = True
+    for key in ("five_hour", "seven_day"):
+        pct, reset = last.get(key), _plausible_reset(key, resets.get(key), now)
+        if not isinstance(pct, (int, float)) or isinstance(pct, bool) or reset is None:
+            return "stale", None
+        if reset <= now or pct < usage_guard.WATCH_PCT:
+            continue
+        if pct >= DEFER_PCT:
+            blocked.append(reset)
+        fine = False
+    if blocked:
+        return "defer", max(blocked)
+    return ("normal", None) if fine else ("stale", None)
 
 
 def newest_activity(files: list[Path]) -> float | None:
@@ -148,9 +210,10 @@ def run_once(
 
 
 # Skips where waiting is intended or somebody else owns the case: the owner's usage rules
-# (defer / stop_dev), the watchdog's unanswered-message and service-down cases. A busy session is not
-# exempt as such: it stops the stall clock (see _stall_alarm).
+# (defer / stop_dev, and a stale reading inferred as defer), the watchdog's unanswered-message and
+# service-down cases. A busy session is not exempt as such: it stops the stall clock (see _stall_alarm).
 STALL_EXEMPT_USAGE = {"defer", "stop_dev"}
+STALL_EXEMPT_INFERRED = {"defer"}
 STALL_EXEMPT_REASONS = {"unanswered-owner-message", "service-not-running"}
 
 
@@ -215,7 +278,8 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
     if _session_busy(reason, trace):
         state["stall_busy_at"] = now
         return ""
-    if decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE or reason.split()[0] in STALL_EXEMPT_REASONS:
+    if (decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE
+            or trace.get("usage_inferred") in STALL_EXEMPT_INFERRED or reason.split()[0] in STALL_EXEMPT_REASONS):
         return ""
     if state.get("stall_alarm_sent_at") or not _alarm_gap_open(state, now):
         return ""
@@ -312,14 +376,21 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     trace["usage"] = verdict
     if verdict == "defer":
         until = defer_until_from(u, now)
+        until_s = _iso(until)  # built before the queue write so a formatting error can never follow it
         n = queue.defer_due(until, now)
-        return "skip", f"usage-defer deferred={n} until={datetime.fromtimestamp(until, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        return "skip", f"usage-defer deferred={n} until={until_s}"
     # "unknown" means the usage data is stale. Only a running session refreshes it, so blocking on it
     # deadlocks (12-03 4h stall): a long-idle session may be woken anyway; the woken session itself
     # refuses large jobs while usage is unknown (usage-check rule).
     stale_ok = verdict == "unknown"
     if verdict not in ("normal", "watch") and not stale_ok:
         return "skip", f"usage-{verdict}"
+    if stale_ok:  # the last reading's reset times may settle it (driver only, never quoted)
+        inferred, until = infer_stale_verdict(u, now)
+        trace["usage_inferred"] = inferred
+        if inferred == "defer":  # like stop_dev: skip and re-evaluate next pass; the queue is never touched
+            return "skip", f"usage-unknown inferred=defer until={_iso(until)}"
+        stale_ok = inferred == "stale"
     newest = newest_activity(activity_files())
     if newest is None:
         return "skip", "no-activity-data"

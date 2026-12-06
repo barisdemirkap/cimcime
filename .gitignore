@@ -7,3 +7,6 @@ __pycache__/
 secrets/
 logs/
 cimcime.toml
+
+# Per-machine Claude Code settings (owner profile, personal hooks). Never commit.
+.claude/settings.local.json

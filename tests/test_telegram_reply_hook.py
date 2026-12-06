@@ -78,15 +78,18 @@ def test_runs_as_bare_script(tmp_path):
     assert len(MessageLog(db).recent("42")) == 1
 
 
-def test_hook_is_registered_in_project_settings():
+def test_hook_is_registered_in_owner_settings_example():
     # The agent definition tells Cimcime that replies are logged automatically. While the hook was
     # not registered (2026-12-05) no outbound row was written, so the watchdog saw every answered
-    # message as unanswered and told the owner Cimcime was stuck.
+    # message as unanswered and told the owner Cimcime was stuck. The hook calls `python3`, which on
+    # Windows is often the Store stub, so it ships in the owner example (copied into the gitignored
+    # .claude/settings.local.json), not in the shared .claude/settings.json.
     import json
     from pathlib import Path
 
     root = Path(__file__).parent.parent
-    hooks = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PostToolUse"]
+    example = root / ".claude" / "settings.owner.example.json"
+    hooks = json.loads(example.read_text(encoding="utf-8"))["hooks"]["PostToolUse"]
     entry = next(h for h in hooks if h["matcher"] == "mcp__plugin_telegram_telegram__reply")
     assert "src/cimcime/telegram_reply_hook.py" in entry["hooks"][0]["command"]
     assert (root / "src" / "cimcime" / "telegram_reply_hook.py").is_file()

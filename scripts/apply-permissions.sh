@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# OWNER ALWAYS-ON PROFILE - NOT FOR NORMAL USERS.
+# Pre-approves every shell command, file write and web fetch (bare Bash/Write/Edit) for ALL Claude
+# Code sessions on this machine, so an unattended always-on session never waits on a prompt. Use it
+# only on a dedicated machine/account you are willing to hand to the agent. Normal users keep Claude
+# Code's default ask-first mode and the project's narrow .claude/settings.json (docs/PERMISSIONS.md).
+#
 # Merge broad allow rules + spend/prod deny rules into ~/.claude/settings.json.
 # Idempotent; backs up the original. Requires python3.
 set -euo pipefail

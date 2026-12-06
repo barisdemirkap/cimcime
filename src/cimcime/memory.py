@@ -111,8 +111,14 @@ _TRIGGER_KIND = {"stop": "rolling", "precompact": "precompact", "manual": "manua
 
 
 def default_path() -> Path:
+    """CIMCIME_MEMORY_DB wins; otherwise a non-default CIMCIME_STATE_DIR (a test or smoke run) keeps
+    memory inside that state dir, so a brief built from a scratch queue never lands in the real
+    memory database (seen 2026-12-05: summaries#5 listed test items A/B/C)."""
     override = os.environ.get(MEMORY_ENV_VAR)
-    return Path(override) if override else DEFAULT_MEMORY_PATH
+    if override:
+        return Path(override)
+    state_dir = os.environ.get("CIMCIME_STATE_DIR")
+    return Path(state_dir) / "memory.db" if state_dir else DEFAULT_MEMORY_PATH
 
 
 def normalize(text: str) -> str:

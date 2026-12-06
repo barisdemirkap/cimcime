@@ -235,6 +235,24 @@ def dispatch_line(counts: dict[str, int], hours: int = 24) -> str:
     return line
 
 
+def awaiting_lines(now: datetime) -> list[str]:
+    """Queue items blocked on the owner (ADR-0023), oldest first. Never raises."""
+    try:
+        from cimcime.workqueue import WorkQueue, awaiting_age
+
+        items = sorted(WorkQueue().awaiting(), key=lambda i: i.get("awaiting_since") or 0)
+    except Exception as exc:  # status must never crash
+        return [f"awaiting owner: unknown ({type(exc).__name__})"]
+    if not items:
+        return ["awaiting owner: none"]
+    out = [f"awaiting owner: {len(items)}"]
+    for i in items:
+        age = awaiting_age(i, now.timestamp()) or "awaiting ?"
+        note = f" | {_short(i['note'], 80)}" if i.get("note") else ""
+        out.append(f"  - #{i['id']} ({age}): {_short(i['task'], 80)}{note}")
+    return out
+
+
 def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     out = [f"Cimcime status @ {now:%Y-%m-%d %H:%M:%SZ}"]
@@ -280,6 +298,7 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
         out.append(ledger_summary())
     except Exception as exc:  # status must never crash
         out.append(f"queue wait: unknown ({exc})")
+    out += awaiting_lines(now)
     health = _tail(data_dir() / "logs" / "health.log", 3)
     out.append("watchdog health (last 3):")
     out += [f"  {h}" for h in health] or ["  (no health.log yet)"]

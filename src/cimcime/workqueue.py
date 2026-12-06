@@ -23,6 +23,10 @@ LEDGER_FILE = "queue-ledger.jsonl"
 LEDGER_TASK_CHARS = 120
 STALL_AFTER_S = 30 * 60  # a due item unclaimed this long counts as lost time (stall alarm, ledger summary)
 STALE_CLAIM_S = 60 * 60  # an 'active' claim older than this (and an idle session) is abandoned work
+# ADR-0023: blocked on the owner. Never due (so never claimed by `next`, never nudged, never a stall), shown
+# apart in `queue list` and `status`. Old code reads it as a non-done, never-due item, so queue.json stays
+# compatible both ways.
+AWAITING_OWNER = "awaiting_owner"
 
 
 def state_dir() -> Path:
@@ -96,6 +100,9 @@ class WorkQueue:
         items = self._load()["items"]
         return items if include_done else [i for i in items if i["status"] != "done"]
 
+    def awaiting(self) -> list[dict]:
+        return [i for i in self._load()["items"] if i["status"] == AWAITING_OWNER]
+
     def get(self, item_id: int) -> dict | None:
         return next((i for i in self._load()["items"] if i["id"] == item_id), None)
 
@@ -109,10 +116,14 @@ class WorkQueue:
 
     @staticmethod
     def due_at(item: dict, now: float) -> float:
-        """When the item became due: not_before, else creation; a stale 'active' claim is due one stale window after it."""
+        """When the item became due: not_before, else creation; a stale 'active' claim is due one stale window after it.
+        A released item (ADR-0023) is due no earlier than its release: the time spent awaiting the owner is not
+        lost time, so the ledger, the `queue wait` line and the stall alarm do not count it."""
         if item["status"] == "active":
             return (item.get("claimed_at") or 0) + STALE_CLAIM_S
-        return item["not_before"] if item["not_before"] is not None else item.get("created_at") or now
+        base = item["not_before"] if item["not_before"] is not None else item.get("created_at") or now
+        released = item.get("released_at")
+        return max(base, released) if isinstance(released, (int, float)) else base
 
     def due(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
@@ -176,18 +187,52 @@ class WorkQueue:
             item = self._get(data, item_id)
             item.update(status="done", note=note if note is not None else item.get("note"),
                         done_at=time.time() if now is None else now)
+            item.pop("awaiting_since", None)
             if dropped:
                 item["dropped"] = True
             self._save(data)
             return item
 
     def defer(self, item_id: int, until: float, note: str | None = None) -> dict:
-        """Back to pending with a not_before time; the driver wakes the session after it."""
+        """Back to pending with a not_before time; the driver wakes the session after it.
+        An item awaiting the owner is refused: only `release` un-parks it (ADR-0023)."""
         with self._locked():
             data = self._load()
             item = self._get(data, item_id)
+            if item["status"] == AWAITING_OWNER:
+                raise ValueError(f"queue item {item_id} is {AWAITING_OWNER}; only `queue release {item_id}` "
+                                 "un-parks it (after the owner answered)")
             item.update(status="pending", not_before=until, claimed_at=None,
                         note=note if note is not None else item.get("note"))
+            self._save(data)
+            return item
+
+    def await_owner(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+        """Park an open item until the owner answers (ADR-0023). A done item cannot be parked. Parking an
+        item that is already awaiting keeps its original `awaiting_since`, so its age keeps counting."""
+        with self._locked():
+            data = self._load()
+            item = self._get(data, item_id)
+            if item["status"] == "done":
+                raise ValueError(f"queue item {item_id} is done")
+            since = item.get("awaiting_since") if item["status"] == AWAITING_OWNER else None
+            item.update(status=AWAITING_OWNER, claimed_at=None,
+                        awaiting_since=since if isinstance(since, (int, float)) else (time.time() if now is None else now),
+                        note=note if note is not None else item.get("note"))
+            self._save(data)
+            return item
+
+    def release(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+        """The owner answered: an awaiting item goes back to pending (due at once unless not_before is later).
+        `released_at` makes `due_at` start at the release, not at creation."""
+        with self._locked():
+            data = self._load()
+            item = self._get(data, item_id)
+            if item["status"] != AWAITING_OWNER:
+                raise ValueError(f"queue item {item_id} is {item['status']}, not {AWAITING_OWNER}")
+            item.update(status="pending", claimed_at=None, released_at=time.time() if now is None else now,
+                        note=note if note is not None else item.get("note"))
+            item.pop("awaiting_since", None)
             self._save(data)
             return item
 
@@ -210,6 +255,19 @@ class WorkQueue:
             data = self._load()
             data["paused"] = paused
             self._save(data)
+
+
+STALE_AWAITING_S = 24 * 3600  # an ask older than this is flagged in `status` and `queue list` (ADR-0023)
+
+
+def awaiting_age(item: dict, now: float) -> str | None:
+    """'awaiting 26h' style age of an awaiting item, with ' (stale)' past STALE_AWAITING_S; None if unknown."""
+    since = item.get("awaiting_since")
+    if not isinstance(since, (int, float)):
+        return None
+    s = max(0.0, now - since)
+    age = f"{int(s // 60)} min" if s < 3600 else f"{int(s // 3600)}h" if s < 72 * 3600 else f"{int(s // 86400)}d"
+    return f"awaiting {age}" + (" (stale)" if s > STALE_AWAITING_S else "")
 
 
 def ledger_rows(directory: Path | None = None, days: float = 7, now: float | None = None) -> list[dict]:

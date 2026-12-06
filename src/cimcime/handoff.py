@@ -11,8 +11,9 @@ Sections, in the fixed priority order used when the brief is cut to its token ca
 3. unanswered inbound messages
 4. open decisions (ADR-0019)
 5. due queue items
-6. where a promise can live: the last outbound messages, then queue items created in the last 24 h
-7. deferred queue items
+6. queue items awaiting the owner (ADR-0023: not due, ask once, do not redo)
+7. where a promise can live: the last outbound messages, then queue items created in the last 24 h
+8. deferred queue items
 
 Promises are not detected: that is unreliable on free text. The brief instead lists the places a
 promise can live and says so. Open pull requests are not fetched; only queue notes mention them.
@@ -168,6 +169,8 @@ def _sections(st: HandoffState) -> list[tuple[str, list[str], list[str], bool]]:
         ("Unanswered inbound messages (oldest first)", msg_intro, [_message_line(m) for m in st.unanswered] or msg_empty, False),
         ("Open decisions (ADR-0019)", [], decisions or ["none"], False),
         ("Due queue items (pending)", [], [_queue_line(i) for i in due] or ["none"], False),
+        ("Queue items awaiting the owner (not due; ask once, do not redo)", [],
+         [_queue_line(i) for i in items if i["status"] == "awaiting_owner"] or ["none"], False),
         (f"Where a promise can live: last {st.outbound_count} outbound messages (newest last)",
          ["Promises are not detected automatically. Before assuming nothing is owed, read these and the "
           f"queue items created in the last {st.promise_window_h:g} h (next section).", *msg_intro],

@@ -341,14 +341,22 @@ def _queue_parser() -> argparse.ArgumentParser:
     df.add_argument("id", type=int)
     df.add_argument("--until", required=True)
     df.add_argument("--note")
+    aw = sub.add_parser("await", help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
+    aw.add_argument("id", type=int)
+    aw.add_argument("--note", help="what the owner has to answer, e.g. the decision or message id")
+    rl = sub.add_parser("release", help="the owner answered: an awaiting item goes back to pending")
+    rl.add_argument("id", type=int)
+    rl.add_argument("--note")
     sub.add_parser("pause")
     sub.add_parser("resume")
     return p
 
 
 def _queue_command(argv: list[str]) -> int:
-    """queue add|list|next|done|defer|pause|resume. Always prints JSON (ADR-0018)."""
-    from cimcime.workqueue import WorkQueue, parse_when
+    """queue add|list|next|done|defer|await|release|pause|resume. Always prints JSON (ADR-0018, ADR-0023)."""
+    import time
+
+    from cimcime.workqueue import AWAITING_OWNER, WorkQueue, awaiting_age, parse_when
 
     args = _queue_parser().parse_args(argv)
     q = WorkQueue()
@@ -357,7 +365,12 @@ def _queue_command(argv: list[str]) -> int:
             nb = parse_when(args.not_before) if args.not_before else None
             out = q.add(args.task, args.priority, nb, args.project, source=args.source)
         elif args.action == "list":
-            out = {"paused": q.paused(), "items": q.list(args.all)}
+            # `items` keeps every open item, awaiting ones included (backward compatible for old readers);
+            # `awaiting_owner` repeats those apart, each with its age, so a stale ask is visible.
+            items = q.list(args.all)
+            now = time.time()
+            out = {"paused": q.paused(), "items": items,
+                   "awaiting_owner": [{**i, "age": awaiting_age(i, now)} for i in items if i["status"] == AWAITING_OWNER]}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
         elif args.action == "done":
@@ -366,6 +379,10 @@ def _queue_command(argv: list[str]) -> int:
                 out = {**out, "decision": _close_linked_decision(out, args.note)}
         elif args.action == "defer":
             out = q.defer(args.id, parse_when(args.until), args.note)
+        elif args.action == "await":
+            out = q.await_owner(args.id, args.note)
+        elif args.action == "release":
+            out = q.release(args.id, args.note)
         else:
             q.set_paused(args.action == "pause")
             out = {"paused": args.action == "pause"}
@@ -450,6 +467,14 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv[0] == "worker-meter":
+        from cimcime import worker_meter
+
+        return worker_meter.run(argv[1:])
+    if argv[0] == "usage-calibrate":
+        from cimcime import usage_calibrate
+
+        return usage_calibrate.run(argv[1:])
     if argv and argv[0] == "handoff":
         return _handoff_command(argv[1:])
     if argv and argv[0] == "remote":
@@ -487,12 +512,28 @@ def _local_command(argv: list[str]) -> int | None:
             verdict = usage_guard.check().get("verdict", "unknown")
             if verdict not in VERDICTS:
                 verdict = "unknown"
+        from cimcime import worker_meter
+
         try:
-            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by)
+            cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
+        except Exception as exc:  # noqa: BLE001 - belt and braces: cap_status never raises by contract
+            cap = {"cap": None, "used": None, "reached": None,
+                   "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
+        if cap and cap.get("error"):
+            print(f"warning: {cap['error']}", file=sys.stderr)
+        try:
+            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by,
+                             worker_cap_reached=bool(cap and cap.get("reached")))
         except ValueError as e:
             print(json.dumps({"error": str(e), "verdict": verdict}))
             return 2
-        print(json.dumps({"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}))
+        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}
+        if cap is not None:
+            out["worker_cap"] = cap
+        if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:
+            # queue the job with --not-before <resets_at>: nothing is due again before the cap resets
+            out["resets_at"], out["resets_at_epoch"] = cap["resets_at"], cap["resets_at_epoch"]
+        print(json.dumps(out))
         return 1 if r.refused else 0
     if argv[0] == "continuity":
         from cimcime import continuity
@@ -655,7 +696,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff",
+    "handoff", "worker-meter", "usage-calibrate",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

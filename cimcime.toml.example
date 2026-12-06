@@ -8,3 +8,12 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # [remote.site-gateway.actions]
 # restart-server = "sudo -n systemctl restart my-server"
 # reboot = "sudo -n systemctl reboot"
+
+# Worker meter and daily cap (ADR-0023). Off unless set to a positive integer; 0 is off, anything else
+# (true, 1.5, -3, "5M") is off with a warning. Tokens = input + cache write +
+# cache read + output of subagent API calls per UTC day (`cimcime worker-meter`). When reached,
+# `model-select` refuses non-pinned dev kinds with reason worker-daily-cap; translation/lookup/formatting
+# still run. Env override: CIMCIME_WORKER_DAILY_CAP.
+# [workers]
+# daily_token_cap = 0
+# transcript_dir = "~/.claude/projects/<slug of the session's working directory>"

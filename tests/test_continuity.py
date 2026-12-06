@@ -883,3 +883,172 @@ def test_drill_plist_template_arguments_are_accepted_by_the_cli():
     args = _template("com.cimcime.continuity-drill.plist")["ProgramArguments"]
     assert args[0] == "CIMCIME_BIN" and "--drill" in args
     assert validate_args(args[1:]) == ("accepted", "")
+
+
+# -- awaiting_owner (ADR-0023) -------------------------------------------------
+
+def test_awaiting_item_is_never_claimed_nudged_or_deferred(env):
+    env.q.await_owner(1, note="needs owner yes on decision 640", now=NOW - 50)
+    assert env.q.get(1)["status"] == "awaiting_owner" and env.q.get(1)["awaiting_since"] == NOW - 50
+    assert env.q.due(NOW + 10 * 86400) == [] and env.q.next(NOW + 10 * 86400) is None
+    assert env.q.defer_due(NOW + 3600, NOW) == 0
+    assert "reason=no-due-items" in env.go() and env.restarts == 0
+    assert [i["id"] for i in env.q.awaiting()] == [1]
+    env.q.release(1, note="owner said yes (m2500)")
+    assert env.q.get(1)["status"] == "pending" and "awaiting_since" not in env.q.get(1)
+    assert env.q.next(NOW)["id"] == 1
+
+
+def test_awaiting_rules(env):
+    with pytest.raises(ValueError):
+        env.q.release(1)  # pending, not awaiting
+    env.q.done(1)
+    with pytest.raises(ValueError):
+        env.q.await_owner(1)
+    with pytest.raises(KeyError):
+        env.q.await_owner(99)
+
+
+def test_no_stall_alarm_for_an_item_awaiting_the_owner(stalled):
+    stalled.q.await_owner(2, note="blocked on owner")
+    a = Alarm()
+    assert "stall-alarm" not in stalled.go(NOW + 7200, alarm=a) and a.sent == []
+
+
+def test_old_queue_json_reads_and_awaiting_survives_old_readers(tmp_path):
+    """Backward compatibility: a pre-ADR-0023 queue.json loads unchanged; an awaiting item is, to old code
+    (status checks only on pending/active/done), an open item that is never due."""
+    (tmp_path / "queue.json").write_text(json.dumps({"paused": False, "next_id": 2, "items": [
+        {"id": 1, "task": "t", "priority": 0, "project": None, "not_before": None, "status": "pending",
+         "created_at": NOW, "claimed_at": None, "note": None}]}))
+    q = WorkQueue(tmp_path)
+    assert q.awaiting() == [] and q.due(NOW)[0]["id"] == 1
+    q.await_owner(1, now=NOW)
+    raw = json.loads((tmp_path / "queue.json").read_text())["items"][0]
+    assert raw["status"] == "awaiting_owner" and not WorkQueue.is_due(raw, NOW + 86400)
+
+
+def test_cli_queue_await_list_and_release(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    _local_command(["queue", "add", "a"])
+    _local_command(["queue", "add", "b"])
+    capsys.readouterr()
+    assert _local_command(["queue", "await", "1", "--note", "decision 640: owner yes"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "awaiting_owner"
+    _local_command(["queue", "list"])
+    out = json.loads(capsys.readouterr().out)
+    # `items` keeps awaiting items too (old readers still see them); `awaiting_owner` lists them apart
+    assert [i["id"] for i in out["items"]] == [1, 2] and [i["id"] for i in out["awaiting_owner"]] == [1]
+    assert out["items"][0]["status"] == "awaiting_owner" and out["awaiting_owner"][0]["age"] == "awaiting 0 min"
+    assert out["awaiting_owner"][0]["note"] == "decision 640: owner yes"
+    _local_command(["queue", "next"])
+    assert json.loads(capsys.readouterr().out)["id"] == 2
+    _local_command(["queue", "next"])
+    assert json.loads(capsys.readouterr().out)["item"] is None
+    assert _local_command(["queue", "release", "2"]) == 1  # active, not awaiting
+    assert _local_command(["queue", "release", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "pending"
+
+
+def test_status_lists_awaiting_items_apart(tmp_path, monkeypatch):
+    from cimcime import monitor
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(monitor.service, "is_running", lambda: True)
+    assert "awaiting owner: none" in monitor.snapshot(workdir=tmp_path)
+    q = WorkQueue(tmp_path)
+    q.add("deploy to prod")
+    q.await_owner(1, note="gate: owner approval", now=NOW)
+    from datetime import datetime, timezone
+
+    text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 600, timezone.utc), workdir=tmp_path)
+    assert "awaiting owner: 1" in text and "#1 (awaiting 10 min): deploy to prod | gate: owner approval" in text
+
+
+def test_defer_refuses_an_awaiting_item(env):
+    """F1: `queue defer` must not un-park an owner-gated item; only `release` does."""
+    env.q.await_owner(1, note="gate", now=NOW)
+    with pytest.raises(ValueError, match="queue release 1"):
+        env.q.defer(1, NOW - 86400)
+    assert env.q.get(1)["status"] == "awaiting_owner" and env.q.next(NOW + 86400) is None
+
+
+def test_cli_defer_on_awaiting_item_is_an_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    _local_command(["queue", "add", "a"])
+    _local_command(["queue", "await", "1", "--note", "gate"])
+    capsys.readouterr()
+    assert _local_command(["queue", "defer", "1", "--until", "2020-01-01T00:00:00Z"]) == 1
+    assert "queue release 1" in capsys.readouterr().err
+    assert WorkQueue(tmp_path).get(1)["status"] == "awaiting_owner"
+
+
+def test_released_item_does_not_count_awaiting_time_as_lost(tmp_path):
+    """F2: the ledger, `queue wait` and the stall clock start at the release, not at creation."""
+    from cimcime.workqueue import ledger_summary
+
+    q = WorkQueue(tmp_path)
+    q.add("gated", now=NOW - 48 * 3600)
+    q.await_owner(1, now=NOW - 48 * 3600 + 60)
+    q.release(1, now=NOW - 120)
+    assert WorkQueue.due_at(q.get(1), NOW) == NOW - 120
+    q.next(NOW)
+    assert "1 claimed, median 2 min, max 2 min, 0 waited over 30 min" in ledger_summary(tmp_path, 7, NOW)
+
+
+def test_no_stall_alarm_right_after_release(stalled):
+    """F2: an item released just now is not 'due for hours' to the stall alarm."""
+    stalled.q.add("gated", now=NOW - 5 * 3600)
+    stalled.q.done(2)
+    stalled.q.await_owner(3, now=NOW - 5 * 3600)
+    stalled.q.release(3, now=NOW - 60)
+    a = Alarm()
+    assert "stall-alarm" not in stalled.go(alarm=a) and a.sent == []
+
+
+def test_await_again_keeps_awaiting_since_and_done_clears_it(env):
+    """F7."""
+    env.q.await_owner(1, note="first ask", now=NOW - 3600)
+    env.q.await_owner(1, note="asked again", now=NOW)
+    item = env.q.get(1)
+    assert item["awaiting_since"] == NOW - 3600 and item["note"] == "asked again"
+    env.q.done(1)
+    assert "awaiting_since" not in env.q.get(1)
+
+
+def test_awaiting_age_format_and_stale_flag():
+    """F8: a stale ask is visible."""
+    from cimcime.workqueue import awaiting_age
+
+    assert awaiting_age({"awaiting_since": NOW - 600}, NOW) == "awaiting 10 min"
+    assert awaiting_age({"awaiting_since": NOW - 26 * 3600}, NOW) == "awaiting 26h (stale)"
+    assert awaiting_age({"awaiting_since": NOW - 5 * 86400}, NOW) == "awaiting 5d (stale)"
+    assert awaiting_age({}, NOW) is None
+
+
+def test_status_shows_awaiting_age(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from cimcime import monitor
+
+    monkeypatch.setenv("CIMCIME_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(monitor.service, "is_running", lambda: True)
+    q = WorkQueue(tmp_path)
+    q.add("deploy")
+    q.await_owner(1, now=NOW)
+    text = monitor.snapshot(now=datetime.fromtimestamp(NOW + 26 * 3600, timezone.utc), workdir=tmp_path)
+    assert "#1 (awaiting 26h (stale)): deploy" in text
+
+
+def test_agent_file_and_handoff_docstring_match_adr_0023():
+    """F9: the agent file adds no outbound category, uses defer/await consistently and tells the session
+    to queue a cap refusal until resets_at; the handoff docstring lists the awaiting section."""
+    from pathlib import Path
+
+    from cimcime import handoff
+
+    agent = (Path(__file__).resolve().parents[1] / ".claude" / "agents" / "cimcime.md").read_text(encoding="utf-8")
+    assert "ask once on Telegram" not in agent and " park" not in agent
+    assert "creates no new kind of outbound message" in agent
+    assert "worker-daily-cap" in agent and "--not-before <resets_at>" in agent
+    assert "awaiting the owner" in handoff.__doc__ and "8. deferred queue items" in handoff.__doc__

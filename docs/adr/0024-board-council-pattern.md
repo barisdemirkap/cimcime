@@ -114,7 +114,10 @@ Three things the evaluation showed that the rule does not capture:
      `path:line` or commit citation, a `NOT FOUND` claim, or the word `UNVERIFIED`. The helper checks
      every quote, citation and `NOT FOUND` claim against the repos, for no model tokens, and prints the
      result beside the finding. The board's false "does not exist" claim would have been caught this
-     way.
+     way. A quote is compared as text, not as markdown: inline-code backticks, emphasis markers, curly
+     quotes, dash styles, case and whitespace do not count, and every word and punctuation mark must
+     still match in order. (The A10 run reported a true quote as `quote not in file` because the file
+     had backticks around a commit hash.)
    - *Unverified is not rejected.* The chairman may set a finding aside only with evidence that refutes
      it or a quote showing the decision already covers it. Anything unverified goes under "check before
      acting", and the chairman's two reads go first to unverified safety claims.

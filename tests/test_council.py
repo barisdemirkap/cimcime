@@ -729,3 +729,32 @@ def test_finish_single_pass_mode_line(env, capsys, monkeypatch):
     _, out, _ = _cmd(capsys, monkeypatch, "finish", run)
     assert "Mode: single pass (requested)" in out.splitlines()
     assert "| no |" in out and "| yes |" not in out
+
+
+# --- quote normalisation (A10: backticks made a true quote fail) ----------------------------------------
+
+def _quote(decision_text, quote):
+    return council.check_evidence(f'DOC: "{quote}"', decision_text, [], [])
+
+
+@pytest.mark.parametrize("file_text, quote", [
+    ("| `57fcbfb`: OTA rollback race, seen only on the bench. |", "57fcbfb: OTA rollback race, seen only on the bench"),
+    ("NVS must never be erased", "`NVS` must **never** be erased"),
+    ("the **previous version** noted for _rollback_", "the previous version noted for rollback"),
+    ("install N–N-1 and it’s done", "install N-N-1 and it's done"),
+    ("the ‘never erase’ rule — always", "the 'never erase' rule - always"),
+    ("it`s a quote\n  across   lines", "it`s a quote across lines"),
+])
+def test_doc_quote_ignores_markdown_markup(file_text, quote):
+    assert _quote(file_text, quote) == ["ok"]
+
+
+@pytest.mark.parametrize("file_text, quote", [
+    ("| `57fcbfb`: OTA rollback race, seen only on the bench. |", "57fcbfb: OTA rollback race, fixed on the farm"),
+    ("| `57fcbfb`: OTA rollback race |", "57fcbfb OTA rollback race"),
+    ("`tools/check_no_erase.py` blocks it", "tools/checknoerase.py blocks it"),
+    ("NVS must never be erased", "NVS must not be erased"),
+    ("the bench rig", "``"),
+])
+def test_doc_quote_normalisation_still_rejects_a_fabricated_quote(file_text, quote):
+    assert _quote(file_text, quote) == ["quote not in file"]

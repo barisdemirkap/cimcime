@@ -582,7 +582,19 @@ _NOTFOUND_RE = re.compile(r"NOT FOUND:\s*[`\"']?([^\s`\"',;]+)")
 _UNVERIFIED_RE = re.compile(r"UNVERIFIED:")
 
 
+_QUOTE_FOLD = str.maketrans({"“": '"', "”": '"', "„": '"', "‟": '"', "″": '"',
+                             "‘": "'", "’": "'", "‚": "'", "‛": "'", "′": "'",
+                             "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-",
+                             "―": "-", "−": "-", "`": None, "*": None})
+# `_` or `~` only as emphasis markers, at a word edge: `check_no_erase` keeps its underscores.
+_EMPHASIS_RE = re.compile(r"(?<!\w)[_~]+|[_~]+(?!\w)")
+
+
 def _norm(s: str) -> str:
+    """Compare a quote with the decision file as text, not as markdown (A10: a backticked commit hash made a
+    true quote fail). Drops inline-code backticks and emphasis markers, folds curly quotes and dashes to
+    ASCII, collapses whitespace and case. Every word and punctuation mark must still match, in order."""
+    s = _EMPHASIS_RE.sub("", s.translate(_QUOTE_FOLD))
     return " ".join(s.split()).casefold()
 
 

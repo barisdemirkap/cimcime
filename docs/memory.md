@@ -170,8 +170,8 @@ To enable, add to the `hooks` block in `~/.claude/settings.json` (not edited by 
 ## What remains
 
 - Slice 0: the 40-question gold set (owner-written) and the keyword recall baseline.
-- Slice 1 leftovers: `export`/`erase` per ADR-C, a `memory` skill, and running `memory-index`
-  from the watchdog.
+- Slice 1 leftovers: `export`/`erase` per ADR-C and a `memory` skill. (Running the index from a
+  scheduled process is done: see "Phase 0 of the memory plan" below.)
 - Slice 2: model-written rolling summaries (`compact_summary` is now stored, see above), pins with
   open/done status and provenance, `PreCompact` stdout steering Claude's summary, savings log.
 - Slice 3 (embeddings): Ollama `nomic-embed-text`, brute-force cosine, RRF; gated by the eval.
@@ -197,3 +197,37 @@ in a fixed priority order, and stored in `summaries` with `source=cimcime:handof
 indexed, never the SessionStart "latest handoff"). `cimcime handoff --latest` prints the newest one
 with its age; the startup protocol runs it right after `unanswered-messages`. Rotation itself
 (`cimcime.rotation`) is off by default; see the ADR.
+
+## Phase 0 of the memory plan (measurements and repairs; nothing live changes)
+
+- **The index is fed and watched.** The continuity driver runs `memory.feed` (keyword only, no
+  embedder) on every pass and logs `index=+N lag=Mm`. Freshness is lag: the age of the oldest message
+  or decision not yet indexed, so a quiet day is fresh. `cimcime status` prints `memory index: 0 rows
+  behind, fed 2 min ago` or `memory index STALE: ...`; `cimcime doctor` has a required check
+  `memory index fresh` (warn over 30 min, fail over 24 h, result text `index stale`); the driver sends
+  one Telegram alarm a day while lag is over 2 h.
+- **`cimcime context-report`** prints context per call, cache split, compactions, growth sources, the
+  reset simulation, background agents that ended without a result (`--agents` lists them with the
+  cause) and owner message-to-reply time overall and during compactions. `--incidents` lists
+  owner-repeat candidates for the owner to confirm. `--root` reads another transcript directory.
+- **`[memory] mode`** (`legacy` default, `compact`, `budget`) and `[memory] hard_tokens`. In legacy
+  the channel unit renders byte for byte what it did before. In `compact` it adds
+  `--autocompact <hard_tokens>` and three hooks in the service's own `--settings`: PreCompact
+  `memory-snapshot --hook`, PostCompact `memory-compact --hook`, SessionStart (matcher `compact`)
+  `handoff --latest --hook`. Every hook run is logged to `<state>/hooks.log`.
+- **Compaction health.** `doctor`'s `compaction health` check reads the last hook result, the
+  compactions and p90/mean context of the last 24 h, and that every compaction has its three hook
+  records. Required outside legacy (p90 at most 160k, mean at most 110k, at most 12 compactions a
+  day); report-only in legacy. Outside legacy the driver checks hourly and on a failure alarms the
+  owner once a day **and opens a queue item**: the live Cimcime session owns the first response
+  (diagnose, apply the kill rules of plan section 9), and the weekly workflow review item
+  (q246/q247 pattern) audits the week's alarms.
+- **Re-run spike S1 after every Claude Code upgrade.** `--autocompact`, the hook events and their
+  payloads are not a published contract; `doctor` flags a hook that fails, not a changed threshold.
+- **Rollback drill (S6).** `cimcime service drill --dir <scratch>` installs
+  `com.cimcime.drill-channel` (scratch state and config, no `--channels`, Telegram plugin off,
+  haiku), flips it legacy -> compact -> legacy, checks the arguments, the hooks and each session's
+  first turn, compares the renders and uninstalls it. The log goes to
+  `<state>/drills/rollback-<date>.log`. It refuses any live label.
+- **Backups** include `cimcime.toml`; `scripts/restore-backup.sh <backup> <scratch>` restores one
+  into an empty directory and verifies every database, `queue.json` and the config.

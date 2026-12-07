@@ -471,6 +471,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import worker_meter
 
         return worker_meter.run(argv[1:])
+    if argv[0] == "council":
+        from cimcime import council
+
+        return council.run(argv[1:])
     if argv[0] == "usage-calibrate":
         from cimcime import usage_calibrate
 
@@ -696,7 +700,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff", "worker-meter", "usage-calibrate",
+    "handoff", "worker-meter", "usage-calibrate", "council",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

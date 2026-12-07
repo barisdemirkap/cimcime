@@ -42,6 +42,9 @@ _TOOL_USE_ID = re.compile(r"<tool-use-id>(toolu_\w+)</tool-use-id>")
 _AGENT_MSG = re.compile(r'<agent-message from=\\?"(\w+)')
 _AGENT_ID = re.compile(r"agentId: (\w+)")
 _CHANNEL = re.compile(r'<channel source="[^"]*telegram[^"]*"[^>]*message_id="(\d+)"[^>]*ts="([^"]+)"')
+# Outbound rows say "already" constantly; from Cimcime only an admission is a candidate.
+ADMISSION_PATTERNS = re.compile(
+    r"\b(you'?re right|my mistake|i forgot|i should have)\b|\b(haklısın|haklisin|hatam|unuttum)\b", re.I)
 INCIDENT_PATTERNS = re.compile(
     r"\b(already|we said|i told you|told you|don'?t ask|you'?re right|my mistake|i forgot|again\?)\b"
     r"|\b(zaten|demiştim|demistim|söyledim|soyledim|sorma|haklısın|haklisin|hatam|unuttun)\b",
@@ -357,7 +360,8 @@ def incidents(db: Path, now: datetime | None = None, days: float = 7) -> list[di
     out = []
     for rid, direction, mid, sent_at, text in rows:
         at = _dt(sent_at)
-        if at is None or at.isoformat() < since or not INCIDENT_PATTERNS.search(text or ""):
+        pattern = INCIDENT_PATTERNS if direction == "inbound" else ADMISSION_PATTERNS
+        if at is None or at.isoformat() < since or not pattern.search(text or ""):
             continue
         out.append({"id": rid, "message_id": mid, "direction": direction, "sent_at": sent_at,
                     "text": " ".join((text or "").split())[:200]})

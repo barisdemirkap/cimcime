@@ -29,6 +29,15 @@ DBS=(
 )
 # plain files worth keeping next to the databases
 FILES=("$HOME/.local/state/cimcime/queue.json")
+# The user config (memory mode, models, repo). Same lookup as cimcime.config: $CIMCIME_CONFIG wins, else the
+# user config dir. Saved as cimcime.toml whatever its source name (board 20261207-134425-e965, sweep S3).
+if [ -n "${CIMCIME_CONFIG:-}" ]; then
+  CONFIG="$CIMCIME_CONFIG"
+elif [ "$(uname -s)" = "Darwin" ]; then
+  CONFIG="$HOME/Library/Application Support/cimcime/cimcime.toml"
+else
+  CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/cimcime/cimcime.toml"
+fi
 
 mkdir -p "$(dirname "$LOG")" "$DEST_ROOT"
 chmod 700 "$DEST_ROOT"
@@ -49,6 +58,10 @@ for entry in "${DBS[@]}"; do
   fi
 done
 for f in "${FILES[@]}"; do [ -f "$f" ] && cp "$f" "$DEST/" 2>>"$LOG"; done
+if [ -f "$CONFIG" ]; then
+  cp "$CONFIG" "$DEST/cimcime.toml" 2>>"$LOG" || { fail=$((fail+1)); log "FAIL config ($CONFIG)"; }
+fi
+# Prove it restores: scripts/restore-backup.sh <this backup> <scratch dir>.
 
 # retention: drop dated directories older than KEEP_DAYS
 find "$DEST_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime "+$KEEP_DAYS" -exec rm -rf {} + 2>>"$LOG"

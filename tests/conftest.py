@@ -37,6 +37,26 @@ def _no_real_memory_db(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_message_log(monkeypatch, tmp_path_factory):
+    """The continuity driver now feeds the memory index from the message log every pass: tests must
+    never read the owner's real message log for that (or anything else that uses the default path)."""
+    monkeypatch.setenv("CIMCIME_MESSAGE_LOG", str(tmp_path_factory.mktemp("msglog") / "messages.db"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_hook_log(monkeypatch, tmp_path_factory):
+    """Hook runs are logged to <state>/hooks.log; a test that runs a --hook command without its own
+    CIMCIME_STATE_DIR must not write into the real state directory."""
+    monkeypatch.setenv("CIMCIME_HOOK_LOG_DIR", str(tmp_path_factory.mktemp("hooklog")))
+
+
+@pytest.fixture(autouse=True)
+def _memory_mode_legacy(monkeypatch):
+    """The real cimcime.toml may set `[memory] mode`; tests start from legacy."""
+    monkeypatch.setenv("CIMCIME_MEMORY_MODE", "legacy")
+
+
+@pytest.fixture(autouse=True)
 def _worker_cap_off(monkeypatch):
     """The real cimcime.toml may turn the worker daily cap on (ADR-0023); tests start with it off."""
     monkeypatch.setenv("CIMCIME_WORKER_DAILY_CAP", "0")

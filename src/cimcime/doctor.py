@@ -52,6 +52,8 @@ def run_checks() -> list[Check]:
     checks += data_protection_checks()
     checks += backup_checks()
     checks.append(handoff_startup_check())
+    checks.append(memory_index_check())
+    checks.append(compaction_health_check())
     installed = installed_prompt_check()
     if installed is not None:
         checks.append(installed)
@@ -272,6 +274,105 @@ def linux_vm_checks(which=shutil.which, run=subprocess.run, user: str | None = N
     out.append(Check("linger", linger, "the service survives logout" if linger else "run `loginctl enable-linger $USER` or the service stops when you log out"))
     out.append(Check("claude auth", True, "on a VM sign in once with `claude` (device/URL login) or export ANTHROPIC_API_KEY (spend: your decision)", required=False))
     return out
+
+
+def memory_index_check(memory_path: Path | None = None, source: Path | None = None, now=None,
+                       mode: str | None = None) -> Check:
+    """Memory plan 1.2: the context index must keep up with the message log. Freshness is lag (age of the
+    oldest row not yet indexed), so a quiet day passes. Required: fails over 24 h, and when the index is
+    missing while the memory mode is not legacy; warns over 30 min. A stale index always says
+    `index stale`, never something that reads like an empty but healthy one."""
+    from cimcime import memory
+    from cimcime.config import memory_mode
+    from cimcime.message_log import default_path
+
+    memory_path = memory_path or memory.default_path()
+    source = source or default_path()
+    mode = mode or memory_mode()[0]
+    name = "memory index fresh"
+    if not Path(source).exists():
+        return Check(name, True, "no message log yet", required=False)
+    try:
+        lag = memory.index_lag(memory_path, source, now)
+    except Exception as exc:  # noqa: BLE001 - an unreadable log is reported, not raised
+        return Check(name, False, f"cannot read the index or the message log ({type(exc).__name__}: {exc})")
+    if lag.state == "missing":
+        return Check(name, False, f"index missing at {memory_path} ({lag.rows_behind} rows not indexed): the "
+                                  "continuity driver creates it on its next pass", required=mode != "legacy")
+    if lag.state == "fresh":
+        return Check(name, True, f"{lag.rows_behind} rows behind, last fed {lag.last_fed_at or 'never recorded'}")
+    detail = (f"index stale: {lag.rows_behind} rows behind, oldest unindexed {lag.lag_s / 3600:.1f} h old, "
+              f"last fed {lag.last_fed_at or 'never recorded'}. Is the continuity driver running? "
+              "`cimcime memory-index` feeds it by hand")
+    return Check(name, False, detail, required=lag.state == "stale")
+
+
+COMPACT_P90_MAX = 160_000  # memory plan section 8, threshold 5, mode compact
+COMPACT_MEAN_MAX = 110_000
+MODE_SWITCH_GRACE_H = 24  # the 24 h window still holds legacy history right after a switch to compact
+COMPACTIONS_PER_DAY_MAX = 12 # about 7 a day expected at 150k (plan section 1a); more means runaway growth
+HOOK_EVENTS_PER_COMPACTION = (("PreCompact", -600, 60), ("PostCompact", -60, 600), ("SessionStart", -60, 600))
+
+
+def compaction_health_check(directory: Path | None = None, health: dict | None = None, mode: str | None = None,
+                            now=None) -> Check:
+    """Gate (a) of board run 20261207-134425-e965: last compaction-hook result, compactions per day and p90
+    context over the last 24 h. Required when `[memory] mode` is compact or budget; in legacy it only reports
+    (p90 is 412k by design and no compaction hook is installed). Who acts on a failure: the continuity driver
+    alarms the owner and opens a queue item for the live Cimcime session (first response, plan section 9
+    kill rules); the weekly workflow review item audits it (q246/q247 pattern). Re-run spike S1 after any
+    Claude Code upgrade: `--autocompact` and the hook payloads are not a published contract."""
+    from datetime import datetime, timedelta, timezone
+
+    from cimcime import memory
+    from cimcime.config import memory_mode
+
+    now = now or datetime.now(timezone.utc)
+    mode = mode or memory_mode()[0]
+    if health is None:
+        from cimcime import context_report
+        from cimcime.rotation import transcript_root
+
+        health = context_report.health(transcript_root(), now)
+    results = memory.hook_results(directory)
+    last = results[-1] if results else None
+    last_txt = (f"last hook {last['event']} {'ok' if last.get('ok') else 'FAILED'} at {str(last.get('at'))[:16]}"
+                if last else "no hook run recorded")
+    numbers = (f"{health['compactions']} compactions in 24 h, p90 {health['p90'] / 1000:.0f}k, "
+               f"mean {health['mean'] / 1000:.0f}k over {health['calls']} calls; {last_txt}")
+    if mode == "legacy":
+        return Check("compaction health", True, f"legacy mode, report only: {numbers}", required=False)
+    problems = []
+    if health["p90"] > COMPACT_P90_MAX:
+        problems.append(f"p90 {health['p90'] / 1000:.0f}k over {COMPACT_P90_MAX // 1000}k")
+    if health["mean"] > COMPACT_MEAN_MAX:
+        problems.append(f"mean {health['mean'] / 1000:.0f}k over {COMPACT_MEAN_MAX // 1000}k")
+    if health["compactions"] > COMPACTIONS_PER_DAY_MAX:
+        problems.append(f"{health['compactions']} compactions in 24 h (max {COMPACTIONS_PER_DAY_MAX})")
+    if last and not last.get("ok"):
+        problems.append(f"last hook {last['event']} failed ({last.get('detail', '')[:120]})")
+
+    def _at(v):
+        try:
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    for event, before, after in HOOK_EVENTS_PER_COMPACTION:
+        missing = 0
+        for t in health.get("compaction_times", []):
+            at = _at(t)
+            if at and not any(r.get("event") == event and r.get("ok") and (ra := _at(r.get("at")))
+                              and at + timedelta(seconds=before) <= ra <= at + timedelta(seconds=after) for r in results):
+                missing += 1
+        if missing:
+            problems.append(f"{missing} compaction(s) without {event} hook record")
+    if problems:
+        since = memory.mode_since(mode, directory)
+        grace = since is not None and now - since < timedelta(hours=MODE_SWITCH_GRACE_H)
+        note = f" (warn only for {MODE_SWITCH_GRACE_H} h after the switch to {mode}: the window holds legacy history)" if grace else ""
+        return Check("compaction health", False, "; ".join(problems) + f" [{numbers}]" + note, required=not grace)
+    return Check("compaction health", True, numbers)
 
 
 def format_report(checks: list[Check]) -> str:

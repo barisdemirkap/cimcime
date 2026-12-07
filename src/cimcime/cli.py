@@ -475,6 +475,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import council
 
         return council.run(argv[1:])
+    if argv[0] == "context-report":
+        from cimcime import context_report
+
+        return context_report.run(argv[1:])
     if argv[0] == "usage-calibrate":
         from cimcime import usage_calibrate
 
@@ -582,8 +586,23 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import service
 
         sp = argparse.ArgumentParser(prog="cimcime service")
-        sp.add_argument("action", choices=["install", "uninstall", "status", "restart"])
+        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill"])
+        sp.add_argument("--dir", default=None, help="drill: scratch directory for the non-live drill unit (spike S6)")
         a = sp.parse_args(argv[1:])
+        if a.action == "drill":
+            from pathlib import Path
+
+            from cimcime import drill
+
+            if not a.dir:
+                sp.error("drill needs --dir <scratch directory>")
+            try:
+                ok, log = drill.rollback_drill(Path(a.dir).resolve(), service.build_spec())
+            except service.ServiceError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print(f"drill {'PASS' if ok else 'FAIL'}: log {log}")
+            return 0 if ok else 1
         try:
             if a.action == "install":
                 for item in service.install():
@@ -632,7 +651,21 @@ def _handoff_command(argv: list[str]) -> int:
     p.add_argument("--latest", action="store_true", help="print the newest stored brief instead of writing one")
     p.add_argument("--max-tokens", type=int, default=s.brief_max_tokens, help="hard size cap of the brief")
     p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--hook", action="store_true",
+                   help="with --latest: print the brief as SessionStart additionalContext (after a compaction); never fails")
     args = p.parse_args(argv)
+    if args.hook:
+        if not args.latest:
+            p.error("--hook needs --latest")
+        try:
+            text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}},
+                             ensure_ascii=False))
+            memory.log_hook("SessionStart", True, f"brief {memory.estimate_tokens(text)} tokens")
+        except Exception as exc:  # noqa: BLE001 - a hook must never take the session down
+            print(f"cimcime handoff: {type(exc).__name__}: {exc}", file=sys.stderr)
+            memory.log_hook("SessionStart", False, f"{type(exc).__name__}: {exc}")
+        return 0
     if args.latest:
         text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
         print(json.dumps({"brief": text}, ensure_ascii=False) if args.as_json else text)
@@ -705,7 +738,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff", "worker-meter", "usage-calibrate", "council",
+    "handoff", "worker-meter", "usage-calibrate", "council", "context-report",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
@@ -758,6 +791,7 @@ def _memory_command(argv: list[str]) -> int:
         m = getattr(a, "max_age_minutes", None)
         return timedelta(minutes=m) if m is not None else None
 
+    hook_event = None  # hook runs are logged for `doctor` (board 20261207-134425-e965, gate a)
     try:
         embedder = None if getattr(args, "no_embed", False) else memory.OllamaEmbedder(timeout=10)
         mem = memory.Memory(memory.default_path(), embedder=embedder)
@@ -778,17 +812,21 @@ def _memory_command(argv: list[str]) -> int:
             # [U] payload shape: slice 0 captured compact_summary on PostCompact; a missing field is a no-op.
             payload = json.loads(sys.stdin.read() or "{}")
             payload = payload if isinstance(payload, dict) else {}
+            hook_event = payload.get("hook_event_name") or "PostCompact"
             result = mem.store_compact_summary(payload.get("session_id"), payload.get("compact_summary"),
                                                scope=args.scope, cwd=payload.get("cwd"),
                                                trigger=payload.get("trigger"))
             if args.hook:
+                memory.log_hook(hook_event, True, json.dumps(result, ensure_ascii=False)[:200])
                 return 0
         elif args.command == "memory-snapshot":
             if args.hook:
                 payload = json.loads(sys.stdin.read() or "{}")
+                hook_event = payload.get("hook_event_name") or "memory-snapshot"
                 trigger = _HOOK_TRIGGER.get(payload.get("hook_event_name"), "manual")
-                mem.snapshot(payload["session_id"], Path(payload["transcript_path"]), trigger,
-                             scope=args.scope, if_due=trigger == "stop", interval=args.interval, max_age=_age(args))
+                out = mem.snapshot(payload["session_id"], Path(payload["transcript_path"]), trigger,
+                                   scope=args.scope, if_due=trigger == "stop", interval=args.interval, max_age=_age(args))
+                memory.log_hook(hook_event, True, json.dumps(out, ensure_ascii=False, default=str)[:200])
                 return 0
             if not (args.session_id and args.transcript):
                 p.error("memory-snapshot needs --session-id and --transcript (or --hook)")
@@ -800,11 +838,13 @@ def _memory_command(argv: list[str]) -> int:
                 if text:
                     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                              "additionalContext": text}}))
+                memory.log_hook("SessionStart", True, f"brief {memory.estimate_tokens(text)} tokens")
                 return 0
             result = {"brief": text, "tokens": memory.estimate_tokens(text)}
     except Exception as exc:  # noqa: BLE001 - a hook must never take the session down
         print(f"cimcime memory: {type(exc).__name__}: {exc}", file=sys.stderr)
         if getattr(args, "hook", False):
+            memory.log_hook(hook_event or args.command, False, f"{type(exc).__name__}: {exc}")
             return 0
         print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
         return 1

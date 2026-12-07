@@ -76,7 +76,7 @@ def test_cost_is_cost_state_minus_transcript_calls():
 
 @pytest.mark.parametrize("kwargs,rule", [
     ({"pre": (150_000, 175_000, 150_000)}, "fires_within_20k"),
-    ({"nxt": 60_000}, "next_call_at_most_50k"),
+    ({"nxt": 65_000}, "next_call_at_most_60k"),
 ])
 def test_fail_rules(kwargs, rule):
     out = s1.analyze(transcript(**kwargs), hooks(3), 150_000)

@@ -35,7 +35,7 @@ What `run` does:
 
 Pass rule (memory plan section 10, re-specified in the phase 0 report): every compaction's `preTokens`
 within 20k of the intended point (default `hard_tokens - 40000`), the first call after each compaction at
-most 50k, no loop, the agent's result arrives after at least one compaction and names drawer 7, and
+most 60k (raised from 50k by the owner, m3214), no loop, the agent's result arrives after at least one compaction and names drawer 7, and
 all three hooks log `ok` for every compaction. `summary.json` in the root holds the numbers, including
 the compaction cost by token type: the session's `cost-state` totals minus every call the main and
 subagent transcripts show, for the main model; the cache write of the first call after a compaction is

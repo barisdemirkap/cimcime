@@ -36,7 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 OFFSET = 40_000  # measured in phase 0: --autocompact N fires at about N - 40k
 TOLERANCE = 20_000  # pass rule: fires within 20k of the intended point
-NEXT_CALL_MAX = 50_000  # pass rule: context on the first call after a compaction
+NEXT_CALL_MAX = 60_000  # pass rule: context on the first call after a compaction (owner m3214 raised 50k -> 60k)
 LOOP_MIN_CALLS = 2  # fewer main calls than this between two compactions = compaction loop
 # What a compaction keeps: the last round of tool calls verbatim, plus up to a few recently read files
 # re-attached. Run 1 (one round of 20 parallel 6 KB Reads kept whole, 62k tokens) and run 2 (three
@@ -235,7 +235,7 @@ def analyze(recs: list[dict], hooks: list[dict], intended: int, sub_usage: dict 
     rules = {
         "fires_within_20k": bool(comps) and all(
             c["preTokens"] is not None and abs(c["preTokens"] - intended) <= TOLERANCE for c in comps),
-        "next_call_at_most_50k": bool(comps) and all(
+        "next_call_at_most_60k": bool(comps) and all(
             c["next_call"] is not None and c["next_call"]["ctx"] <= NEXT_CALL_MAX for c in comps),
         "no_compaction_loop": bool(comps) and all(c["calls_since_previous"] >= LOOP_MIN_CALLS for c in comps[1:])
         and len(by_event.get("PreCompact", [])) == len(comps),

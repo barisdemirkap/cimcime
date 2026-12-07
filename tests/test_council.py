@@ -253,12 +253,18 @@ def test_busy_and_abandoned(env, capsys, monkeypatch):
     assert _cmd(capsys, monkeypatch, "abandon", "20990101-000000-abcd")[0] == 2
 
 
+def _failed_review(capsys, monkeypatch, run):
+    """Brief and ingest nothing: the run ends `finished` with REVIEW FAILED, a review that ran."""
+    assert _cmd(capsys, monkeypatch, "brief", run)[0] == 0
+    assert _cmd(capsys, monkeypatch, "ingest", run, stdin="")[1]["next"] == "fail"
+
+
 def test_rerun_limit(env, capsys, monkeypatch):
     _, x, _ = _start(capsys, monkeypatch, _decision(env))
     _cmd(capsys, monkeypatch, "abandon", x["run"])
     code, r1, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", x["run"])
     assert code == 0
-    _cmd(capsys, monkeypatch, "abandon", r1["run"])
+    _failed_review(capsys, monkeypatch, r1["run"])
     code, out, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", x["run"])
     assert code == 1 and out["reason"] == "rerun-limit: one re-run per decision"
     code, out, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", r1["run"])
@@ -267,6 +273,51 @@ def test_rerun_limit(env, capsys, monkeypatch):
     assert code == 0
     _cmd(capsys, monkeypatch, "abandon", out["run"])
     assert _start(capsys, monkeypatch, _decision(env), "--rerun-of", "20990101-000000-abcd")[0] == 2
+
+
+def test_abandoned_rerun_does_not_use_up_the_rerun(env, capsys, monkeypatch):
+    _, x, _ = _start(capsys, monkeypatch, _decision(env))
+    _failed_review(capsys, monkeypatch, x["run"])
+    _, y, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", x["run"])
+    _edit_state(env, y["run"], started_at=time.time() - 16 * 60)
+    assert _cmd(capsys, monkeypatch, "brief", y["run"])[1]["reason"] == "plan-stale"
+    code, z, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", x["run"])
+    assert code == 0, z
+    _cmd(capsys, monkeypatch, "abandon", z["run"])
+    # a re-run of the abandoned re-run is still the one re-run of x
+    code, out, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", y["run"])
+    assert code == 0, out
+    _failed_review(capsys, monkeypatch, out["run"])
+    code, out, _ = _start(capsys, monkeypatch, _decision(env), "--rerun-of", x["run"])
+    assert code == 1 and out["reason"].startswith("rerun-limit")
+
+
+def test_abandoned_runs_do_not_count_toward_daily_councils(env, capsys, monkeypatch):
+    for _ in range(3):
+        _, out, _ = _start(capsys, monkeypatch, _decision(env))
+        assert out["mode"] == "council"
+        _cmd(capsys, monkeypatch, "abandon", out["run"])
+    code, out, _ = _start(capsys, monkeypatch, _decision(env))
+    assert code == 0 and (out["mode"], out["mode_reason"]) == ("council", "normal")
+
+
+def test_foreign_state_files_are_skipped(env, capsys, monkeypatch):
+    root = env / "state" / "council"
+    for name, content in (("20260101-000000-aaaa", "[1, 2]"), ("20260101-000000-bbbb", '{"status": "started"}')):
+        (root / name).mkdir(parents=True)
+        (root / name / "state.json").write_text(content)
+    code, out, _ = _start(capsys, monkeypatch, _decision(env))
+    assert code == 0, out
+
+
+def test_unexpected_exception_exits_2(env, capsys, monkeypatch):
+    def boom(run_id):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(council, "load_state", boom)
+    code, out, err = _cmd(capsys, monkeypatch, "status", "20260101-000000-aaaa")
+    assert code == 2 and out["error"] == "unexpected RuntimeError in council status: disk on fire"
+    assert "council: error: unexpected RuntimeError" in err
 
 
 # --- brief and ingest ----------------------------------------------------------------------------------
@@ -307,6 +358,32 @@ def test_ingest_scrub_and_labels(env, capsys, monkeypatch):
     assert st["sweep"]["board-cto"].startswith("SWEEP:")
     packet = (env / "state" / "council" / run / "packet.md").read_text()
     assert "SWEEP" not in packet and "S5 checked" not in packet
+
+
+def test_evidence_is_checked_before_the_scrub(env, capsys, monkeypatch):
+    cite = env / "repo" / ".claude" / "agents" / "board-cto.md"
+    cite.parent.mkdir(parents=True)
+    cite.write_text("1\n2\n3\n4\n")
+    decision = _decision(env, body="We think the investor sees a cheaper path.\n")
+    run = _briefed(capsys, monkeypatch, env, decision=decision)
+    ev = 'DOC: "the investor sees a cheaper path" and CITE: .claude/agents/board-cto.md:3'
+    _cmd(capsys, monkeypatch, "ingest", run, stdin=_answers(overrides={"board-cfo": _finding(1, evidence=ev)}))
+    st = _state(env, run)
+    label = st["labels"]["board-cfo"]
+    assert st["checks"][f"{label}.1"] == ["ok", "ok"]
+    stored = (env / "state" / "council" / run / "answers" / f"{label}.md").read_text()
+    assert "the [role] sees a cheaper path" in stored and "agents/[role].md:3" in stored
+    assert "[check: ok; ok]" in stored
+
+
+@pytest.mark.parametrize("head", ["**1. Claim:** the rollout has no owner", "1. **Claim:** the rollout has no owner",
+                                  "1. Claim: the rollout has no owner"])
+def test_bold_finding_numbering(head):
+    raw = f"{head}\n   Evidence: UNVERIFIED: ask\n   Requested change: name one.\n"
+    findings = council.parse_findings(raw)
+    assert findings is not None and len(findings) == 1
+    first = council.format_finding(findings[0], "C.1", ["unverified"]).splitlines()[0]
+    assert first == "C.1 Claim: the rollout has no owner"
 
 
 def test_ingest_caps(env, capsys, monkeypatch):

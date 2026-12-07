@@ -59,7 +59,8 @@ _ROLE_RE = re.compile(
     + r")\b", re.IGNORECASE)
 
 _SECTION_RE = re.compile(r"^===\s*(\S+)\s*===\s*$")
-_FINDING_RE = re.compile(r"^\s*(\d+)\.\s*Claim:")
+# `1. Claim:`, also bolded as `**1. Claim:**` or `1. **Claim:**`; the bold markers are consumed.
+_FINDING_RE = re.compile(r"^\s*\**(\d+)\.\s*\**\s*Claim:\**")
 _RANKING_RE = re.compile(r"^FINAL RANKING:\s*[A-E](\s*>\s*[A-E])*\s*$")
 _ID = r"[A-E]\.\d+"
 
@@ -115,9 +116,11 @@ def _all_runs() -> list[dict]:
         return out
     for d in sorted(root.iterdir()):
         try:
-            out.append(json.loads((d / "state.json").read_text(encoding="utf-8")))
+            st = json.loads((d / "state.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if isinstance(st, dict) and isinstance(st.get("run_id"), str):
+            out.append(st)  # anything else is not a run of ours and must not block every future start
     return out
 
 
@@ -225,6 +228,16 @@ def _cap() -> dict | None:
     return cap
 
 
+def _original(run_id: str, runs: list[dict]) -> str:
+    """The run a chain of re-runs started from."""
+    by_id = {st["run_id"]: st for st in runs}
+    seen = set()
+    while run_id not in seen and (parent := (by_id.get(run_id) or {}).get("rerun_of")):
+        seen.add(run_id)
+        run_id = parent
+    return run_id
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     now = time.time()
     # 1. input
@@ -266,8 +279,10 @@ def cmd_start(a: argparse.Namespace) -> int:
         ids = {st.get("run_id") for st in runs}
         if a.rerun_of not in ids:
             raise InputError(f"no such run: {a.rerun_of}")
-        target = next(st for st in runs if st.get("run_id") == a.rerun_of)
-        repeated = target.get("rerun_of") or any(st.get("rerun_of") == a.rerun_of for st in runs)
+        # One re-run per decision. An abandoned run never reviewed anything, so it does not use up the re-run.
+        root = _original(a.rerun_of, runs)
+        repeated = any(st.get("rerun_of") and st.get("status") != "abandoned" and _original(st["run_id"], runs) == root
+                       for st in runs)
         if repeated and not a.owner_asked:
             return _out({"refused": True, "reason": "rerun-limit: one re-run per decision",
                          "single_allowed": False}, 1)
@@ -488,10 +503,12 @@ def cmd_ingest(a: argparse.Namespace) -> int:
                 truncated.append(agent)
             parts = []
             for i, raw in enumerate(findings, 1):
+                fid = f"{label}.{i}"
+                # Check the evidence as written: a correct quote or path may contain a role word. Only what
+                # the rankers see is scrubbed.
+                checks[fid] = check_evidence(evidence_text(raw), decision_text, roots, extra, _cache=git_cache)
                 clean, n = scrub(raw)
                 scrubbed += n
-                fid = f"{label}.{i}"
-                checks[fid] = check_evidence(evidence_text(clean), decision_text, roots, extra, _cache=git_cache)
                 parts.append(format_finding(clean, fid, checks[fid]))
             blocks[label] = "\n\n".join(parts)
         _write_private(rdir / "answers" / f"{label}.md", blocks[label] + "\n")
@@ -551,7 +568,7 @@ def cmd_ingest(a: argparse.Namespace) -> int:
 def build_packet(run_id: str, present: list[str], blocks: dict[str, str]) -> str:
     head = (f"# Board review {run_id}: stage 2 packet\n"
             f"Answers to rank: {', '.join(present)}.\n"
-            "A note like [check: cite ok] or [check: quote not in file] after an Evidence line is the result of a\n"
+            "A note like [check: ok] or [check: quote not in file] after an Evidence line is the result of a\n"
             "mechanical check of that evidence. [check: unverified] means the author did not check it.\n")
     return head + "".join(f"\n## Answer {lb}\n{blocks[lb]}\n" for lb in present)
 
@@ -881,3 +898,7 @@ def run(argv: list[str]) -> int:
         return COMMANDS[a.cmd](a)
     except InputError as exc:
         return _out({"error": str(exc)}, 2)
+    except Exception as exc:  # noqa: BLE001 - a crash is not a refusal: exit 2, never 1 (board.md reads 1 as a rule)
+        msg = f"unexpected {type(exc).__name__} in council {a.cmd}: {exc}"
+        print(f"council: error: {msg}", file=sys.stderr)
+        return _out({"error": msg}, 2)

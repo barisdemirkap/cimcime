@@ -25,7 +25,7 @@ except ImportError:  # run as a bare script, package not installed
     from cimcime.message_log import Direction, MessageLog, default_path
 
 REPLY_TOOL = "mcp__plugin_telegram_telegram__reply"
-_ID = re.compile(r"\(id:\s*(\d+)")
+_ID = re.compile(r"\(ids?:\s*(\d+)")
 STAGE_TTL_S = 600
 
 
@@ -73,7 +73,8 @@ def _flatten(response: object) -> str:
 
 
 def message_id_of(response: object) -> str | None:
-    """The reply tool answers like 'sent (id: 123)'; None when no id can be found."""
+    """The reply tool answers like 'sent (id: 123)', or 'sent 2 parts (ids: 123, 124)' for a long
+    text; the first part's id is returned. None when no id can be found."""
     match = _ID.search(_flatten(response))
     return match.group(1) if match else None
 

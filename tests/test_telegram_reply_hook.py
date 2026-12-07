@@ -32,6 +32,11 @@ def test_message_id_parsing():
     assert message_id_of({"content": "nothing"}) is None
 
 
+def test_message_id_of_multipart_send_takes_first_part():
+    assert message_id_of("sent 2 parts (ids: 2957, 2958)") == "2957"
+    assert message_id_of([{"type": "text", "text": "sent 3 parts (ids: 10, 11, 12)"}]) == "10"
+
+
 def test_logs_outbound_reply(monkeypatch, tmp_path):
     code, rows = _run(_payload(), monkeypatch, tmp_path)
     assert code == 0

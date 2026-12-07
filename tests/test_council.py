@@ -118,6 +118,15 @@ def _frontmatter(name):
     return dict(line.split(":", 1) for line in head.strip().splitlines() if ":" in line)
 
 
+def test_agent_files_match_pins():
+    for agent, model in council.PINS.items():
+        fm = _frontmatter(agent)
+        assert fm["model"].strip() == model, agent
+    assert "Bash" in [t.strip() for t in _frontmatter("board")["tools"].split(",")]
+    for agent in council.PERSONAS:
+        assert [t.strip() for t in _frontmatter(agent)["tools"].split(",")] == ["Read"], agent
+
+
 def test_council_is_a_local_command():
     assert "council" in cli._LOCAL_COMMANDS
 

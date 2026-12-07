@@ -28,7 +28,9 @@ jobs:
         run: |
           # Run the script as of the target commit, so a change to it applies on its own deploy.
           if ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')" \
+            basic="$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')"
+            echo "::add-mask::$basic"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
               fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
           fi
           git show "${GITHUB_SHA}:scripts/ci-sync-workspace.sh" > "$RUNNER_TEMP/ci-sync-workspace.sh"

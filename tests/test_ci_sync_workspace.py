@@ -52,8 +52,8 @@ def live(tmp_path):
     return {"ws": ws, "first": first, "target": target, "local": local, "wt": wt}
 
 
-def run(ws, sha):
-    env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "GITHUB_SHA": sha, "SYNC_TOKEN": "dummy"}
+def run(ws, sha, **extra):
+    env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "GITHUB_SHA": sha, "SYNC_TOKEN": "dummy", **extra}
     return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
 
 
@@ -88,7 +88,41 @@ def test_refuses_a_directory_that_is_not_a_checkout(tmp_path):
 
 def test_self_hosted_workflows_never_use_actions_checkout():
     for name in SELF_HOSTED:
-        text = (ROOT / ".github" / "workflows" / name).read_text()
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert "runs-on: self-hosted" in text, name
         assert not re.search(r"uses:\s*actions/checkout", text), name
         assert "ci-sync-workspace.sh" in text, name
+
+
+@posix_only
+def test_backward_move_keeps_old_main_tip(live):
+    ws = live["ws"]
+    unpushed = commit(ws, "local-only.txt")
+    res = run(ws, live["first"])
+    assert res.returncode == 0, res.stderr
+    assert git(ws, "rev-parse", "HEAD") == live["first"]
+    backups = git(ws, "for-each-ref", "--format=%(objectname)", "refs/ci-backup/").split()
+    assert backups == [unpushed]
+
+
+@posix_only
+def test_forward_move_makes_no_backup(live):
+    assert run(live["ws"], live["target"]).returncode == 0
+    assert git(live["ws"], "for-each-ref", "refs/ci-backup/") == ""
+
+
+@posix_only
+def test_refuses_a_run_from_another_branch(live):
+    res = run(live["ws"], live["target"], GITHUB_REF="refs/heads/feature")
+    assert res.returncode == 1
+    assert git(live["ws"], "rev-parse", "HEAD") == live["first"]
+
+
+@posix_only
+def test_shallow_workspace_is_deepened(live, tmp_path):
+    shallow = tmp_path / "shallow"
+    origin = git(live["ws"], "remote", "get-url", "origin")
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow))
+    res = run(shallow, live["target"])
+    assert res.returncode == 0, res.stderr
+    assert git(shallow, "rev-parse", "--is-shallow-repository") == "false"

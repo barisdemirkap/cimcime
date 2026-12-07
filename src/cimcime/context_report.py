@@ -330,6 +330,20 @@ def build_report(files: list[Path], now: datetime | None = None, days: float = 7
     }
 
 
+def health(root: Path, now: datetime | None = None, hours: float = 24) -> dict:
+    """The live numbers `doctor` and the driver judge (gate a): compactions, p90 and mean context of the
+    main-session calls in the last `hours`."""
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(hours=hours)
+    calls, comps = [], []
+    for f in session_files(root, now, hours / 24):
+        s = scan_session(f)
+        calls += [c.ctx for c in s.calls if c.at >= since]
+        comps += [c.at for c in s.compactions if c.at >= since]
+    return {"compactions": len(comps), "p90": _pct(calls, 90), "mean": sum(calls) / len(calls) if calls else 0,
+            "calls": len(calls), "compaction_times": [t.isoformat() for t in sorted(comps)]}
+
+
 def incidents(db: Path, now: datetime | None = None, days: float = 7) -> list[dict]:
     """Owner-repeat candidates (plan section 1.3): message-log rows of the last `days` that match a complaint
     or back-reference pattern, both directions. Candidates only: the owner confirms or strikes each."""

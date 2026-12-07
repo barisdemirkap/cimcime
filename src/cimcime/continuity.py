@@ -144,6 +144,7 @@ def run_once(
     alarm: Callable[[str], bool] | None = None,
     feed: Callable[[], dict] | None = None,
     lag: Callable[[], object] | None = None,
+    health: Callable[[], object] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -198,6 +199,8 @@ def run_once(
     if not dry_run:
         stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm, queue_unreadable)
         stall += _feed_index(feed or _default_feed, lag or _default_lag, state, now, alarm or send_alarm)
+        if not queue_unreadable:
+            stall += _health_alarm(health or _default_health, state, now, alarm or send_alarm, queue)
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
@@ -340,6 +343,52 @@ def _feed_index(feed, lag, state: dict, now: float, send) -> str:
     if sent:
         state["index_alarm_at"] = now
     return out + (" index-alarm=sent" if sent else " index-alarm=failed")
+
+
+HEALTH_CHECK_GAP_S = 3600  # the transcript scan behind the compaction-health check runs at most hourly
+HEALTH_ALARM_GAP_S = 86400
+
+
+def _default_health():
+    """None in legacy mode: nothing to judge, and no transcript scan."""
+    from cimcime import doctor
+    from cimcime.config import memory_mode
+
+    if memory_mode()[0] == "legacy":
+        return None
+    return doctor.compaction_health_check()
+
+
+def _health_alarm(health, state: dict, now: float, send, queue) -> str:
+    """Gate (a): when the compaction-health check fails (mode compact/budget only), alarm the owner once a
+    day and open a queue item, so the live session owns the response (plan section 9 kill rules) and the
+    weekly workflow review sees it. Never breaks the pass."""
+    last = state.get("health_checked_at")
+    if isinstance(last, (int, float)) and now - last < HEALTH_CHECK_GAP_S:
+        return ""
+    state["health_checked_at"] = now
+    try:
+        check = health()
+    except Exception as e:  # noqa: BLE001
+        return f" health=error {type(e).__name__}"
+    if check is None:
+        return ""
+    if check.ok or not check.required:
+        return " health=ok"
+    sent_at = state.get("health_alarm_at")
+    if isinstance(sent_at, (int, float)) and now - sent_at < HEALTH_ALARM_GAP_S:
+        return " health=bad"
+    text = f"Cimcime: memory health check failed: {check.detail[:400]}"
+    try:
+        queue.add(f"Memory health alarm: {check.detail[:300]}. Diagnose with `cimcime doctor` and "
+                  "`cimcime context-report`; apply the memory plan section 9 kill rules (roll back to legacy "
+                  "if one fired).", priority=1, project="cimcime", now=now, source="cimcime:continuity")
+    except Exception:  # noqa: BLE001 - the alarm still goes out
+        pass
+    sent = _send(send, text)
+    if sent:
+        state["health_alarm_at"] = now
+    return " health=bad health-alarm=" + ("sent" if sent else "failed")
 
 
 def send_alarm(text: str) -> bool:

@@ -762,6 +762,7 @@ def _memory_command(argv: list[str]) -> int:
         m = getattr(a, "max_age_minutes", None)
         return timedelta(minutes=m) if m is not None else None
 
+    hook_event = None  # hook runs are logged for `doctor` (board 20261207-134425-e965, gate a)
     try:
         embedder = None if getattr(args, "no_embed", False) else memory.OllamaEmbedder(timeout=10)
         mem = memory.Memory(memory.default_path(), embedder=embedder)
@@ -782,17 +783,21 @@ def _memory_command(argv: list[str]) -> int:
             # [U] payload shape: slice 0 captured compact_summary on PostCompact; a missing field is a no-op.
             payload = json.loads(sys.stdin.read() or "{}")
             payload = payload if isinstance(payload, dict) else {}
+            hook_event = payload.get("hook_event_name") or "PostCompact"
             result = mem.store_compact_summary(payload.get("session_id"), payload.get("compact_summary"),
                                                scope=args.scope, cwd=payload.get("cwd"),
                                                trigger=payload.get("trigger"))
             if args.hook:
+                memory.log_hook(hook_event, True, json.dumps(result, ensure_ascii=False)[:200])
                 return 0
         elif args.command == "memory-snapshot":
             if args.hook:
                 payload = json.loads(sys.stdin.read() or "{}")
+                hook_event = payload.get("hook_event_name") or "memory-snapshot"
                 trigger = _HOOK_TRIGGER.get(payload.get("hook_event_name"), "manual")
-                mem.snapshot(payload["session_id"], Path(payload["transcript_path"]), trigger,
-                             scope=args.scope, if_due=trigger == "stop", interval=args.interval, max_age=_age(args))
+                out = mem.snapshot(payload["session_id"], Path(payload["transcript_path"]), trigger,
+                                   scope=args.scope, if_due=trigger == "stop", interval=args.interval, max_age=_age(args))
+                memory.log_hook(hook_event, True, json.dumps(out, ensure_ascii=False, default=str)[:200])
                 return 0
             if not (args.session_id and args.transcript):
                 p.error("memory-snapshot needs --session-id and --transcript (or --hook)")
@@ -804,11 +809,13 @@ def _memory_command(argv: list[str]) -> int:
                 if text:
                     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
                                                              "additionalContext": text}}))
+                memory.log_hook("SessionStart", True, f"brief {memory.estimate_tokens(text)} tokens")
                 return 0
             result = {"brief": text, "tokens": memory.estimate_tokens(text)}
     except Exception as exc:  # noqa: BLE001 - a hook must never take the session down
         print(f"cimcime memory: {type(exc).__name__}: {exc}", file=sys.stderr)
         if getattr(args, "hook", False):
+            memory.log_hook(hook_event or args.command, False, f"{type(exc).__name__}: {exc}")
             return 0
         print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}))
         return 1

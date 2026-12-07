@@ -44,6 +44,13 @@ def _no_real_message_log(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hook_log(monkeypatch, tmp_path_factory):
+    """Hook runs are logged to <state>/hooks.log; a test that runs a --hook command without its own
+    CIMCIME_STATE_DIR must not write into the real state directory."""
+    monkeypatch.setenv("CIMCIME_HOOK_LOG_DIR", str(tmp_path_factory.mktemp("hooklog")))
+
+
+@pytest.fixture(autouse=True)
 def _memory_mode_legacy(monkeypatch):
     """The real cimcime.toml may set `[memory] mode`; tests start from legacy."""
     monkeypatch.setenv("CIMCIME_MEMORY_MODE", "legacy")

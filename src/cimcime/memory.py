@@ -967,3 +967,56 @@ def status_line(lag: IndexLag, now: datetime | None = None) -> str:
         return f"memory index: {lag.rows_behind} rows behind, fed {_ago(lag.last_fed_at, now)}"
     return (f"memory index STALE: {lag.rows_behind} rows behind, oldest {lag.lag_s / 3600:.1f} h, "
             f"last fed {_ago(lag.last_fed_at, now)}")
+
+
+# --- hook results (board 20261207-134425-e965, gate a) ------------------------------------------------
+
+HOOK_LOG = "hooks.log"  # JSON lines in the state dir: one per compaction-hook run
+HOOK_LOG_MAX = 2000
+
+
+HOOK_LOG_DIR_ENV = "CIMCIME_HOOK_LOG_DIR"  # tests and drills; otherwise the state dir
+
+
+def _hook_dir(directory: Path | None) -> Path:
+    if directory is not None:
+        return directory
+    if os.environ.get(HOOK_LOG_DIR_ENV):
+        return Path(os.environ[HOOK_LOG_DIR_ENV])
+    from cimcime.workqueue import state_dir
+
+    return state_dir()
+
+
+def log_hook(event: str, ok: bool, detail: str = "", directory: Path | None = None,
+             now: datetime | None = None) -> None:
+    """Record one hook run (`doctor` reads the last result). Never raises: a hook must not fail on its log."""
+    try:
+        d = _hook_dir(directory)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / HOOK_LOG
+        at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": at, "event": event, "ok": ok, "detail": detail[:300]}) + "\n")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if len(lines) > HOOK_LOG_MAX:
+            path.write_text("\n".join(lines[-HOOK_LOG_MAX // 2:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def hook_results(directory: Path | None = None) -> list[dict]:
+    """Every recorded hook run, oldest first; unreadable lines are skipped."""
+    try:
+        lines = (_hook_dir(directory) / HOOK_LOG).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and "event" in row:
+            out.append(row)
+    return out

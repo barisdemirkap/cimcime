@@ -63,6 +63,7 @@ _SECTION_RE = re.compile(r"^===\s*(\S+)\s*===\s*$")
 _FINDING_RE = re.compile(r"^\s*\**(\d+)\.\s*\**\s*Claim:\**")
 _RANKING_RE = re.compile(r"^FINAL RANKING:\s*[A-E](\s*>\s*[A-E])*\s*$")
 _ID = r"[A-E]\.\d+"
+_CITED_RE = re.compile(rf"\b{_ID}\b")
 
 
 class InputError(Exception):
@@ -416,9 +417,10 @@ def _cut_words(text: str, n: int) -> str:
     return text if len(matches) <= n else text[:matches[n - 1].end()]
 
 
-def cap_findings(findings: list[str]) -> tuple[list[str], bool]:
-    """Keep the first 5, then drop from the end until at most 300 words. A single finding over the limit
-    is cut to 300 words rather than dropped, so a usable answer is never emptied."""
+def cap_findings(findings: list[str]) -> tuple[list[str], bool, int]:
+    """(kept, cut, dropped). Keep the first 5, then drop whole findings from the end until at most 300
+    words; `dropped` counts every finding left out. A single finding over the limit is cut to 300 words
+    rather than dropped, so a usable answer is never emptied."""
     kept = findings[:MAX_FINDINGS]
     cut = len(findings) > MAX_FINDINGS
     while len(kept) > 1 and _words("\n".join(kept)) > MAX_WORDS:
@@ -427,7 +429,7 @@ def cap_findings(findings: list[str]) -> tuple[list[str], bool]:
     if kept and _words(kept[0]) > MAX_WORDS:
         kept[0] = _cut_words(kept[0], MAX_WORDS)
         cut = True
-    return kept, cut
+    return kept, cut, len(findings) - len(kept)
 
 
 def scrub(text: str) -> tuple[str, int]:
@@ -483,6 +485,7 @@ def cmd_ingest(a: argparse.Namespace) -> int:
     labels = state["labels"]
     rdir = _run_dir(state["run_id"])
     valid, failed, truncated, scrubbed, checks, sweep, blocks = [], [], [], 0, {}, {}, {}
+    dropped: dict[str, int] = {}
     for agent in PERSONAS:
         text = answers.get(agent, "")
         body, sw = split_sweep(text)
@@ -498,9 +501,11 @@ def cmd_ingest(a: argparse.Namespace) -> int:
             scrubbed += n
             blocks[label] = line
         else:
-            findings, cut = cap_findings(findings)
+            findings, cut, n_dropped = cap_findings(findings)
             if cut:
                 truncated.append(agent)
+            if n_dropped:
+                dropped[agent] = n_dropped
             parts = []
             for i, raw in enumerate(findings, 1):
                 fid = f"{label}.{i}"
@@ -514,7 +519,8 @@ def cmd_ingest(a: argparse.Namespace) -> int:
         _write_private(rdir / "answers" / f"{label}.md", blocks[label] + "\n")
         valid.append(agent)
 
-    state.update(valid=valid, failed=failed, truncated=truncated, scrubbed=scrubbed, checks=checks, sweep=sweep)
+    state.update(valid=valid, failed=failed, truncated=truncated, dropped=dropped, scrubbed=scrubbed,
+                 checks=checks, sweep=sweep)
     tokens = None
     if len(valid) < 3:
         nxt, reason = "fail", "stage1-incomplete"
@@ -532,7 +538,8 @@ def cmd_ingest(a: argparse.Namespace) -> int:
         else:
             nxt, reason = "rank", "normal"
             present = sorted(labels[ag] for ag in valid)
-            _write_private(rdir / "packet.md", build_packet(state["run_id"], present, blocks))
+            _write_private(rdir / "packet.md", build_packet(
+                state["run_id"], present, blocks, {labels[ag]: n for ag, n in dropped.items()}))
     state["next"], state["next_reason"] = nxt, reason
     state["ingested_at"] = time.time()
     if nxt == "fail":
@@ -553,7 +560,8 @@ def cmd_ingest(a: argparse.Namespace) -> int:
             else:
                 counts["failed"] += 1
     out = {"run": state["run_id"], "valid": valid, "failed": failed,
-           "labels": {ag: labels[ag] for ag in valid}, "truncated": truncated, "scrubbed": scrubbed,
+           "labels": {ag: labels[ag] for ag in valid}, "truncated": truncated, "dropped": dropped,
+           "ids": sorted(checks), "scrubbed": scrubbed,
            "checks": {fid: bad for fid, rs in checks.items() if (bad := [r for r in rs if r != "ok"])},
            "check_counts": counts, "sweep_present": "board-cto" in sweep,
            "stage1_dispatch_tokens": tokens, "next": nxt, "next_reason": reason}
@@ -565,12 +573,20 @@ def cmd_ingest(a: argparse.Namespace) -> int:
     return _out(out, 0)
 
 
-def build_packet(run_id: str, present: list[str], blocks: dict[str, str]) -> str:
+def build_packet(run_id: str, present: list[str], blocks: dict[str, str], dropped: dict[str, int]) -> str:
+    """`dropped` is keyed by label: findings the length cap left out, counted under their answer."""
     head = (f"# Board review {run_id}: stage 2 packet\n"
             f"Answers to rank: {', '.join(present)}.\n"
             "A note like [check: ok] or [check: quote not in file] after an Evidence line is the result of a\n"
-            "mechanical check of that evidence. [check: unverified] means the author did not check it.\n")
-    return head + "".join(f"\n## Answer {lb}\n{blocks[lb]}\n" for lb in present)
+            "mechanical check of that evidence. [check: unverified] means the author did not check it.\n"
+            "Findings dropped by the length cap (5 findings, 300 words per answer) are counted under their\n"
+            "answer; rank only what is shown.\n")
+
+    def note(lb: str) -> str:
+        n = dropped.get(lb)
+        return f"\n[{n} more finding{'s' if n != 1 else ''} dropped by the length cap, not shown]" if n else ""
+
+    return head + "".join(f"\n## Answer {lb}\n{blocks[lb]}{note(lb)}\n" for lb in present)
 
 
 # --- evidence checks -----------------------------------------------------------------------------------
@@ -775,10 +791,22 @@ def _num(v) -> str:
     return "unknown" if v is None else str(v)
 
 
+def cited_ids(text: str) -> list[str]:
+    return sorted(set(_CITED_RE.findall(text)))
+
+
 def cmd_finish(a: argparse.Namespace) -> int:
     state = load_state(a.run)
     if state.get("status") not in ("ingested", "ranked"):
         raise InputError(f"run {a.run} is {state.get('status')}, not ingested or ranked")
+    draft = sys.stdin.read()
+    if not draft.strip():
+        raise InputError("no verdict draft on stdin")
+    # The verdict may cite only findings ingest kept: a finding the cap dropped was never ranked or checked
+    # (A10). Refuse and keep the run open, so the board drops those ids and runs finish again.
+    unknown = [fid for fid in cited_ids(draft) if fid not in state.get("checks", {})]
+    if unknown:
+        return _out({"refused": True, "reason": "verdict-cites-unknown-findings", "ids": unknown}, 1)
     now = time.time()
     state["status"], state["finished_at"] = "finished", now
     save_state(state)
@@ -797,6 +825,10 @@ def cmd_finish(a: argparse.Namespace) -> int:
                 f"stage 2 {_num((t.get('stage2') or {}).get('dispatch'))}, "
                 f"board so far {_num((t.get('board') or {}).get('dispatch'))}; "
                 f"planned {planned_tokens(state)}; hard stop {HARD_STOP}")
+    dropped = {state["labels"][ag]: n for ag, n in (state.get("dropped") or {}).items()}
+    rows.append("Dropped by the stage-1 cap: " + (
+        ", ".join(f"{lb} {dropped[lb]}" for lb in sorted(dropped))
+        + f" ({sum(dropped.values())} findings, not ranked or checked)" if dropped else "none"))
     print("\n".join(rows))
     return 0
 

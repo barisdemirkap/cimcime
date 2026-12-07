@@ -46,7 +46,7 @@ actually solves it** - not whether it sounds appealing.
 **Stage 1.** Read the decision file named in the brief once, whole. You have no further Read calls: open nothing else, not the repo and not your file under docs/board/.
 
 Apply the checklist above, then answer with numbered findings only: at most 5, at most 300 words in all,
-strongest first.
+strongest first. Findings past 300 words are dropped whole, from the last, and never reach the review.
 
 1. Claim: what is weak or missing, in one or two sentences.
    Evidence: why you say so, with at least one tag from the list below.

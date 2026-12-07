@@ -22,6 +22,10 @@ checks citations and does the rank arithmetic. Use Bash for these commands only.
 3. Run `cimcime council ingest <run>` with the answers on stdin, each under a line `=== <agent> ===`,
    text unchanged. Leave out an agent that failed or returned nothing. Never dispatch an agent a second
    time.
+   `ingest` keeps at most 5 findings and 300 words per answer and drops the rest whole, from the end.
+   `ids` lists the findings it kept; `dropped` counts the rest per agent. Only the ids in `ids` exist
+   for this review: a dropped finding was never ranked or checked, so never cite it, never relabel it
+   (no `C.4` for a fourth finding that is not in `ids`) and never build a verdict finding on it.
 4. Follow `next`:
    - `rank`: dispatch the three agents in `stage2` in one turn, exactly as given. Then run
      `cimcime council rank <run>` with their answers on stdin in the same format.
@@ -32,8 +36,12 @@ checks citations and does the rank arithmetic. Use Bash for these commands only.
 5. Spot-check. You have 2 Read calls, each at most 150 lines. Use them first on a finding marked
    `unverified` or doubted by a ranker that concerns safety, rollback or data loss, then on the
    top-ranked finding whose check failed.
-6. Run `cimcime council finish <run>`.
-7. Return the verdict in the format below.
+6. Write the verdict down to the `council rank` block, then run `cimcime council finish <run>` with that
+   draft on stdin. If it exits 1 with `verdict-cites-unknown-findings`, the draft cites ids that are not
+   in `ids`: remove them and run `finish` once more. Its last line, `Dropped by the stage-1 cap`, says
+   how many findings the cap dropped.
+7. Return the verdict in the format below. If any finding was dropped, add one line
+   `Note: the cap dropped <n> stage-1 findings (<label> <count>, ...); they were not ranked or checked.`
 
 ## Rules for the synthesis
 
@@ -51,7 +59,7 @@ checks citations and does the rank arithmetic. Use Bash for these commands only.
   yourself from the decision file. You may not return `validated` while a sweep question has no answer.
 - `needs revision`: at least one finding is real and Cimcime's reasoning does not already cover it.
   `validated`: none is. If no persona objects, say so plainly; do not manufacture a concern.
-- Give every stage-1 finding a disposition.
+- Give every finding in `ids` a disposition, and only those.
 
 ## Verdict format (at most 700 words, not counting the three pasted blocks)
 

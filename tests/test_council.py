@@ -388,8 +388,8 @@ def test_status_checks(env, capsys, monkeypatch):
     _cmd(capsys, monkeypatch, "rank", run, stdin="")
     assert _state(env, run)["status"] == "ranked"
     assert _cmd(capsys, monkeypatch, "rank", run, stdin="")[0] == 2
-    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 0
-    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 2
+    assert _cmd(capsys, monkeypatch, "finish", run, stdin="Verdict: validated\n")[0] == 0
+    assert _cmd(capsys, monkeypatch, "finish", run, stdin="Verdict: validated\n")[0] == 2
     assert _cmd(capsys, monkeypatch, "rank", run, stdin="")[0] == 2
 
 
@@ -710,7 +710,7 @@ def test_finish_and_status_hide_map(env, capsys, monkeypatch):
     assert "labels" not in st and "rankers" not in st and st["tokens"]["hard_stop"] == 130_000
     _cmd(capsys, monkeypatch, "rank", run, stdin="".join(
         f"=== {r} ===\n" + _ranking("A > B > C > D > E") for r in FIXED_RANKERS))
-    code, out, _ = _cmd(capsys, monkeypatch, "finish", run)
+    code, out, _ = _cmd(capsys, monkeypatch, "finish", run, stdin="Verdict: validated\n")
     assert code == 0
     lines = out.splitlines()
     assert lines[:2] == ["| Label | Persona | Model | Stage 2 ranker |", "|---|---|---|---|"]
@@ -718,6 +718,7 @@ def test_finish_and_status_hide_map(env, capsys, monkeypatch):
                           "| D | CPO | sonnet | no |", "| E | Investor | opus | no |"]
     assert lines[7] == "Mode: council (normal)"
     assert lines[8] == "Tokens: stage 1 0, stage 2 0, board so far 0; planned 124000; hard stop 130000"
+    assert lines[9:] == ["Dropped by the stage-1 cap: none"]
     _, st, _ = _cmd(capsys, monkeypatch, "status")
     assert st["run_id"] == run and st["labels"] == FIXED_LABELS and st["status"] == "finished"
     assert _cmd(capsys, monkeypatch, "status", "20990101-000000-abcd")[0] == 2
@@ -726,7 +727,7 @@ def test_finish_and_status_hide_map(env, capsys, monkeypatch):
 def test_finish_single_pass_mode_line(env, capsys, monkeypatch):
     run = _briefed(capsys, monkeypatch, env, "--mode", "single")
     _cmd(capsys, monkeypatch, "ingest", run, stdin=_answers())
-    _, out, _ = _cmd(capsys, monkeypatch, "finish", run)
+    _, out, _ = _cmd(capsys, monkeypatch, "finish", run, stdin="Verdict: validated\n")
     assert "Mode: single pass (requested)" in out.splitlines()
     assert "| no |" in out and "| yes |" not in out
 
@@ -758,3 +759,68 @@ def test_doc_quote_ignores_markdown_markup(file_text, quote):
 ])
 def test_doc_quote_normalisation_still_rejects_a_fabricated_quote(file_text, quote):
     assert _quote(file_text, quote) == ["quote not in file"]
+
+
+# --- the stage-1 cap is visible (A10: 12 of 25 findings were dropped silently) --------------------------
+
+def test_ingest_records_dropped_findings(env, capsys, monkeypatch):
+    run = _briefed(capsys, monkeypatch, env)
+    seven = "".join(_finding(i) for i in range(1, 8))
+    long = "".join(_finding(i, words=70) for i in range(1, 6))
+    _, out, _ = _cmd(capsys, monkeypatch, "ingest", run,
+                     stdin=_answers(overrides={"board-ceo": seven, "board-cfo": long}))
+    st = _state(env, run)
+    ceo, cfo = st["labels"]["board-ceo"], st["labels"]["board-cfo"]
+    kept_cfo = len([f for f in st["checks"] if f.startswith(cfo + ".")])
+    assert 0 < kept_cfo < 5
+    assert st["dropped"] == {"board-ceo": 2, "board-cfo": 5 - kept_cfo}
+    assert out["dropped"] == st["dropped"]
+    assert out["ids"] == sorted(st["checks"]) and f"{ceo}.5" in out["ids"] and f"{ceo}.6" not in out["ids"]
+    packet = (env / "state" / "council" / run / "packet.md").read_text()
+    answer = {m.group(1): m.group(2) for m in re.finditer(r"^## Answer ([A-E])\n(.*?)(?=^## Answer|\Z)", packet,
+                                                           re.M | re.S)}
+    assert "[2 more findings dropped by the length cap, not shown]" in answer[ceo]
+    assert f"[{5 - kept_cfo} more findings dropped by the length cap, not shown]" in answer[cfo]
+    assert sum("dropped by the length cap" in a for a in answer.values()) == 2
+    assert "Findings dropped" in packet.split("## Answer")[0]
+
+
+def test_single_long_finding_cut_counts_no_drop(env, capsys, monkeypatch):
+    run = _briefed(capsys, monkeypatch, env)
+    _, out, _ = _cmd(capsys, monkeypatch, "ingest", run,
+                     stdin=_answers(overrides={"board-cpo": _finding(1, words=400)}))
+    assert out["dropped"] == {} and _state(env, run)["dropped"] == {}
+
+
+def _finished_lines(out):
+    return [ln for ln in out.splitlines() if ln.startswith("Dropped")]
+
+
+def test_finish_rejects_a_verdict_citing_a_finding_not_in_the_packet(env, capsys, monkeypatch):
+    run = _ranked_run(capsys, monkeypatch, env)  # every answer has one finding: A.1 to E.1
+    draft = "Verdict: needs revision\nFindings:\nF1 (C.1, C.4, E.3): x.\nDispositions: A.1 F1; C.1 F1; C.4 F1.\n"
+    code, out, _ = _cmd(capsys, monkeypatch, "finish", run, stdin=draft)
+    assert code == 1 and out["refused"] is True and out["reason"] == "verdict-cites-unknown-findings"
+    assert out["ids"] == ["C.4", "E.3"]
+    assert _state(env, run)["status"] == "ingested"  # the run stays open: drop the ids and finish again
+    code, out, _ = _cmd(capsys, monkeypatch, "finish", run, stdin="Verdict: validated\nDispositions: A.1 set aside.\n")
+    assert code == 0 and _state(env, run)["status"] == "finished"
+    assert _finished_lines(out) == ["Dropped by the stage-1 cap: none"]
+
+
+def test_finish_needs_the_verdict_draft(env, capsys, monkeypatch):
+    run = _ranked_run(capsys, monkeypatch, env)
+    code, out, _ = _cmd(capsys, monkeypatch, "finish", run, stdin="  \n")
+    assert code == 2 and "verdict draft" in out["error"]
+    assert _state(env, run)["status"] == "ingested"
+
+
+def test_finish_states_the_dropped_count(env, capsys, monkeypatch):
+    _, s, _ = _start(capsys, monkeypatch, _decision(env))
+    _edit_state(env, s["run"], labels=FIXED_LABELS, rankers=FIXED_RANKERS)
+    _cmd(capsys, monkeypatch, "brief", s["run"])
+    seven = "".join(_finding(i) for i in range(1, 8))
+    _cmd(capsys, monkeypatch, "ingest", s["run"], stdin=_answers(overrides={"board-ceo": seven, "board-cpo": seven}))
+    code, out, _ = _cmd(capsys, monkeypatch, "finish", s["run"], stdin="Verdict: validated\nDispositions: A.5 F1.\n")
+    assert code == 0
+    assert _finished_lines(out) == ["Dropped by the stage-1 cap: A 2, D 2 (4 findings, not ranked or checked)"]

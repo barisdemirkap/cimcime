@@ -151,6 +151,8 @@ in a shuffled order and stripped of role words (the **packet**); a ranker's rank
 dropped. **Stage 3**: the `board` agent, as **chairman**, orders findings by **peer rank** and returns
 the verdict. The **single pass** is stages 1 and 3 only, marked unranked: it runs at usage verdict
 `watch`, and past the daily cap when something waits on the decision. The **safety sweep** is five
-fixed questions the CTO answers on every review. `cimcime council` does the gate, the model picks, the
+fixed questions the CTO answers on every review. The **stage-1 cap** keeps at most 5 findings and 300
+words per answer, dropping whole findings from the end; dropped findings are counted, never ranked,
+and may not be cited in the verdict (`council finish` refuses a draft that does). `cimcime council` does the gate, the model picks, the
 shuffle, the citation checks, the rank arithmetic and the token count. A review is planned at 124,000
 **dispatch tokens** (the last call of each dispatch, summed) against a hard stop of 130,000.

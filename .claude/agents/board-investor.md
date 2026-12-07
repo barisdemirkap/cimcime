@@ -46,7 +46,7 @@ it through.
 **Stage 1.** Read the decision file named in the brief once, whole. You then have up to 2 further Read calls, each with a limit of 150 lines or less, for the repo roots or the full document named in the decision file. Open nothing under docs/board/.
 
 Apply the checklist above, then answer with numbered findings only: at most 5, at most 300 words in all,
-strongest first.
+strongest first. Findings past 300 words are dropped whole, from the last, and never reach the review.
 
 1. Claim: what is weak or missing, in one or two sentences.
    Evidence: why you say so, with at least one tag from the list below.

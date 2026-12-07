@@ -121,7 +121,17 @@ Three things the evaluation showed that the rule does not capture:
    - *Unverified is not rejected.* The chairman may set a finding aside only with evidence that refutes
      it or a quote showing the decision already covers it. Anything unverified goes under "check before
      acting", and the chairman's two reads go first to unverified safety claims.
-   - *Nothing is dropped silently.* The verdict gives a disposition for every stage-1 finding.
+   - *Nothing is dropped silently.* The verdict gives a disposition for every stage-1 finding the
+     helper kept. The helper keeps at most 5 findings and 300 words per answer and drops the rest whole,
+     from the end (a single finding over 300 words is cut, not dropped). It records the count per
+     persona in state (`dropped`), under each answer in the packet, and in the last line of `council
+     finish`, and the chairman's note states it. A dropped finding was never ranked or checked, so the
+     verdict may not cite it: `council finish` takes the verdict draft on stdin and refuses (exit 1,
+     `verdict-cites-unknown-findings`, run left open) a draft that cites an id ingest did not keep. In
+     the A10 run every answer ran over the cap, the packet held 13 of about 25 findings, and the verdict
+     built three findings on ids the rankers never saw. Raising the cap was not chosen: the packet is
+     read by three rankers, so every extra 100 words per answer costs about 2k dispatch tokens, and A10
+     used 120,492 of the 130,000 hard stop.
 8. **Anonymization.** The template removes voice at the source (no first person, no role words). The
    helper scrubs any role word left, shuffles with the system random source and builds the packet. No
    ranker sees the label map or is told which answer is its own. The chairman is not blind: it

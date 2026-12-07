@@ -70,13 +70,18 @@ def defer_until_from(usage: dict, now: float) -> float:
     return t if t is not None and t > now else now + DEFER_FALLBACK_S
 
 
+# At capture time a window's reset is always ahead of the capture; one earlier than this before the
+# reading (e.g. seconds-until-reset stored instead of an epoch) is garbage.
+RESET_BEFORE_READING_SLACK_S = 300
+
+
 def infer_stale_verdict(usage: dict, now: float) -> tuple[str, float | None]:
     """Driver-only reading of an 'unknown' (stale) usage verdict from its last reading's reset times.
 
     Returns ("defer", until) when a window last seen at >= DEFER_PCT has not reset yet (wait for its reset),
     ("normal", None) when every window last seen at >= WATCH_PCT has reset since and no reset time is missing,
     and ("stale", None) otherwise: missing or garbage data, a reset time further ahead than its window allows
-    (_plausible_reset), a reading older than STALE_INFER_MAX_AGE_S, or a window last seen at watch level that
+    (_plausible_reset) or further before the reading than RESET_BEFORE_READING_SLACK_S, a reading older than STALE_INFER_MAX_AGE_S, or a window last seen at watch level that
     has not reset (today's behaviour, STALE_USAGE_IDLE_MIN).
 
     A window last seen below WATCH_PCT counts as fine even if it has not reset. Usage may well have grown
@@ -96,6 +101,8 @@ def infer_stale_verdict(usage: dict, now: float) -> tuple[str, float | None]:
     for key in ("five_hour", "seven_day"):
         pct, reset = last.get(key), _plausible_reset(key, resets.get(key), now)
         if not isinstance(pct, (int, float)) or isinstance(pct, bool) or reset is None:
+            return "stale", None
+        if reset < now - age - RESET_BEFORE_READING_SLACK_S:  # a reset is always ahead of its reading: garbage
             return "stale", None
         if reset <= now or pct < usage_guard.WATCH_PCT:
             continue

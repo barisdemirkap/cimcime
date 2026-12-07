@@ -79,3 +79,6 @@ The constants live in `continuity.py`; this is what they say today.
   A window last seen below 85 % counts as fine even if not reset; the woken session re-checks usage, and
   cooldown, grace and the daily cap still bound wakes. Stale reset times are kept under the internal
   `_resets_at` key, which `cimcime usage-check` strips, so they are never shown or quoted.
+  A reset time more than 5 minutes before the reading was taken is impossible and counts as implausible.
+  An inferred skip therefore lasts at most 5 hours from the last reading; after that the 30-minute rule
+  wakes the session, which re-checks usage.

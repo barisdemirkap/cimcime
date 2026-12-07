@@ -63,6 +63,12 @@ def stale(five, week, r5=PAST, r7=LATER, age=9999):
     (stale(10, 96, r5=FUTURE, r7=FUTURE, age=30 * 86400), ("stale", None)),
     ({k: v for k, v in stale(97, 40).items() if k != "age_s"}, ("stale", None)),
     (stale(97, 40, age="9999"), ("stale", None)),
+    # reset time before the reading is impossible (PR #199 review R2 L2)
+    (stale(97, 96, r5=3600, r7=600000, age=1200), ("stale", None)),  # seconds-until-reset, not an epoch
+    (stale(97, 40, r5=NOW - 1200 - 2 * 86400, age=1200), ("stale", None)),  # reset two days before the reading
+    (stale(10, 20, r7=NOW - 1200 - 2 * 86400, age=1200), ("stale", None)),  # even on a low window
+    (stale(97, 40, r5=NOW - 1200 - 300, age=1200), ("normal", None)),  # exactly at the slack: still accepted
+    (stale(97, 40, r5=NOW - 1200 - 301, age=1200), ("stale", None)),
 ])
 def test_infer_stale_verdict(usage, expected):
     assert infer_stale_verdict(usage, NOW) == expected

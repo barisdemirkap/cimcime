@@ -51,6 +51,7 @@ edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus ->
 - Watch downgrade is deliberately blunt: a high-risk security task under watch gets sonnet.
 - Fable is only reachable via opus-tier work; a very_high lookup gets sonnet, not fable.
 - It recommends; callers enforce. Aliases are not mapped to concrete model IDs.
+- Board reviews do not call the CLI per dispatch: `cimcime council start` calls `select_model` once per dispatch (kind `pinned:<model>`) and once for the review as a whole (kind `review`, complexity `high`), ADR-0024.
 
 ## Fable trial table (fill per task pair, same task run on opus vs fable)
 | Task | Model | Quality (1-5, blind) | Usage (% of 5h window) | Time (min) |

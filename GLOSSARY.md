@@ -142,3 +142,15 @@ subagent transcripts. The **daily worker cap** (`[workers] daily_token_cap`, off
 `model-select` refuse dev kinds with reason `worker-daily-cap` once reached. **Calibration**
 (`cimcime usage-calibrate`) estimates tokens per percentage point of the 5-hour and 7-day windows, or
 says why it cannot.
+
+## Board council
+
+How one board review runs (ADR-0024). **Stage 1**: the five personas answer alone, in a findings
+template. **Stage 2**: three of them, drawn per review, rank all five answers, which are labelled A to E
+in a shuffled order and stripped of role words (the **packet**); a ranker's rank for its own answer is
+dropped. **Stage 3**: the `board` agent, as **chairman**, orders findings by **peer rank** and returns
+the verdict. The **single pass** is stages 1 and 3 only, marked unranked: it runs at usage verdict
+`watch`, and past the daily cap when something waits on the decision. The **safety sweep** is five
+fixed questions the CTO answers on every review. `cimcime council` does the gate, the model picks, the
+shuffle, the citation checks, the rank arithmetic and the token count. A review is planned at 124,000
+**dispatch tokens** (the last call of each dispatch, summed) against a hard stop of 130,000.

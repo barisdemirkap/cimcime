@@ -4,6 +4,8 @@ status: accepted
 
 # A CEO/CTO/CFO/CPO/Investor board sits above Cimcime and audits significant decisions before they're acted on
 
+Amended by ADR-0024: how one review is run (council stages, cost cap, single-pass fallback). Scope, trigger, rhythm and gates below are unchanged.
+
 Settled via a full grilling session with the user across three rounds (autonomy scope, approval
 gates, what the team governs, cost, stop condition, hierarchy position, trigger size, role
 sourcing). Cimcime gains a five-persona board - CEO, CTO, CFO, CPO, and an Investor - whose job

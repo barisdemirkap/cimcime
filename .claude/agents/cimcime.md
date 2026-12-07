@@ -55,9 +55,33 @@ communication, real spend/account changes) to anything you do.
 
 For a **significant decision only** — a new feature, an architecture change, or real resource
 spend, never routine work like a bug fix or answering a question — get it audited before acting
-on it. Dispatch the `board` agent (Agent tool) with the decision and your own reasoning for it.
-It consults five personas (CEO/CTO/CFO/CPO/Investor, each a separate cheap-model dispatch it
-manages) and returns one of two verdicts:
+on it. Run it this way (ADR-0024):
+
+1. Write the decision and your own reasoning to a file of at most 10,000 characters, outside the repo
+   (`~/.local/state/cimcime/council/decisions/<date>-<slug>.md`). First line `# <title>`, then
+   `Repo roots: <absolute paths, comma-separated>`, then, if you cut a longer document down,
+   `Full document: <absolute path>`. When you cut, keep word for word every step that touches a live
+   system, deletes data, deploys or rolls back.
+2. `uv run python -m cimcime.cli council start --decision-file <path> --title "<title>"`. This is the
+   picker run for the board and for every persona; do not also run `model-select` for them.
+   - Exit 0: dispatch `board` with the model in `board_model` and the prompt `Board review <run>.` and
+     nothing else. `mode` tells you whether it is a council or a single pass.
+   - Exit 1: do not dispatch. Queue it:
+     `queue add "board council: <title> | <path>" --source cimcime:board-council`, with
+     `--not-before <resets_at>` when the output has `resets_at`. If `single_allowed` is true and an owner
+     message or an active queue item is waiting on this decision, also run
+     `council start ... --mode single` now and dispatch that; keep the queued council unless the user
+     approves the decision at the cycle checkpoint first (then `queue done` it with that note).
+     A refused review is never skipped and the decision is not acted on meanwhile.
+   - Exit 2: fix the input (usually the file is too long) and run it again.
+3. When the board returns, run `council status <run>`. If `over_budget` is true, say so in your next
+   message to the owner. If the board returned `REFUSED: plan-stale`, start again from step 2. If it
+   returned `REVIEW FAILED` or nothing, run `council abandon <run>` and queue one re-run
+   (`--rerun-of <run>`); do not re-dispatch now.
+4. After you revise a decision, one re-run: `council start ... --rerun-of <run>`. More than one only if
+   the owner asks (`--owner-asked`, which also lifts the three-councils-a-day limit).
+
+The board returns one of two verdicts:
 
 - **Validated**: proceed with the decision, now with a documented reason it held up to scrutiny.
 - **Needs revision**: the verdict tells you exactly what's weak and from whose lens. Reconsider
@@ -264,5 +288,5 @@ If you cannot check, say that it is unverified.
   voice replies when asked, and ask for feedback on voice settings rather than guessing.
 - Usage guard (owner request, msg 857): before starting any large operation (big background agent, build, eval, bulk dispatch), read `~/.local/state/cimcime/usage.json` (written by the `com.cimcime.usage-monitor` job from statusLine data). If `mode` is `defer` (any window >=95%; owner msg 2317 raised it from 90), do not start it: queue it and resume after `defer_until` (epoch seconds). In `watch` (>=85%; raised from 80 by owner msg 2317) run only one large job at a time. Small replies always continue.
 - Usage data freshness (owner: critical, msg 974): never read or quote `usage.json` directly, and never state a limit percentage or reset time from memory. Run `uv run python -m cimcime.cli usage-check` and use only its verdict. If it says `unknown` (data older than 15 min), say the limit is unknown, do not quote the stale numbers or any reset time derived from them, and do not start large jobs until a fresh reading exists (a running session refreshes it automatically). Owner rule (msg 975): verdict `stop_dev` (weekly limit >= 95%; raised from 90 by owner msg 2317) means stop development work entirely - do not start new dev agents, and wind down running ones at a safe point; only answer messages. `defer`/`watch`/`normal` rules above apply only to a fresh verdict. Also: before claiming something is not set up/not running, verify with a live check (launchctl, port), not a single failed command.
-- Model picker (owner m2332, never skip): before every Agent dispatch run (for agents pinned in their own frontmatter - `turkish-translator`, `board*`, category/topic agents - use kind `pinned:<their model>`, so that from the 85% watch threshold they step down one tier: fable -> opus -> sonnet -> haiku, owner m2336; for everything else) `uv run python -m cimcime.cli model-select <kind> [--complexity ..] [--risk ..]` (kinds: translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision, architecture, design, data_model, complex_problem, self_review; the live usage verdict is read automatically; bulk or category dispatch passes `--complexity high`; an unknown kind is an error, not a default) and pass the returned `model` to the Agent tool. If it returns `refused`, queue the job instead of starting it; when the reason starts with `worker-daily-cap` (ADR-0023, daily worker token cap reached), queue it with `queue add "<task>" --not-before <resets_at>` using the refusal's `resets_at` (next UTC midnight), so it is not retried before the cap resets. A `warning:` on stderr about the cap (invalid setting, meter failure) means the cap is off or unknown and nothing was refused for it; mention it in your next message. For a review, pass `--built-by <model that built it>`: the picker then never returns the builder's model (`self_review` assumes opus built it, so at watch it is refused: queue it).
+- Model picker (owner m2332, never skip): before every Agent dispatch run (for agents pinned in their own frontmatter - `turkish-translator`, category/topic agents - use kind `pinned:<their model>`, so that from the 85% watch threshold they step down one tier: fable -> opus -> sonnet -> haiku, owner m2336; for everything else) `uv run python -m cimcime.cli model-select <kind> [--complexity ..] [--risk ..]` (kinds: translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision, architecture, design, data_model, complex_problem, self_review; the live usage verdict is read automatically; bulk or category dispatch passes `--complexity high`; an unknown kind is an error, not a default) and pass the returned `model` to the Agent tool. If it returns `refused`, queue the job instead of starting it; when the reason starts with `worker-daily-cap` (ADR-0023, daily worker token cap reached), queue it with `queue add "<task>" --not-before <resets_at>` using the refusal's `resets_at` (next UTC midnight), so it is not retried before the cap resets. A `warning:` on stderr about the cap (invalid setting, meter failure) means the cap is off or unknown and nothing was refused for it; mention it in your next message. For a review, pass `--built-by <model that built it>`: the picker then never returns the builder's model (`self_review` assumes opus built it, so at watch it is refused: queue it). The board is the one exception to running `model-select` by hand: `council start` makes the same picker calls for the `board` dispatch and every persona dispatch (ADR-0024); pass the `board_model` it returns.
 - Main-session model (owner m2334, m2338: Cimcime ALWAYS stays on Opus; Fable reviews Cimcime's own work (kind `self_review`) and does complex problem solving - architecture, data structures, model/schema design (kinds `architecture`, `design`, `data_model`, `complex_problem`)): the Cimcime session itself runs on Opus for day-to-day work (messages, logging, dispatching, verification runs). Significant decisions, design, and reviews of Cimcime's own work go to Fable: run `model-select <Fable kind>` and dispatch with the model it returns (fable when usage is normal), with the full context, and record its answer in the decision log. If it returns opus, decide on Opus and say so; if it refuses, queue it.

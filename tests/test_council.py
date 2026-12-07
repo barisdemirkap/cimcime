@@ -1,6 +1,7 @@
 """Board council helper (ADR-0024, `cimcime council`). No network, no model call."""
 import io
 import json
+import os
 import re
 import subprocess
 import time
@@ -301,6 +302,14 @@ def test_abandoned_runs_do_not_count_toward_daily_councils(env, capsys, monkeypa
     assert code == 0 and (out["mode"], out["mode_reason"]) == ("council", "normal")
 
 
+def test_busy_lock_holds_for_45_minutes(env, capsys, monkeypatch):
+    _, first, _ = _start(capsys, monkeypatch, _decision(env))
+    _edit_state(env, first["run"], started_at=time.time() - 44 * 60)
+    code, out, _ = _start(capsys, monkeypatch, _decision(env))
+    assert code == 1 and out["reason"].startswith("council-busy")
+    assert _state(env, first["run"])["status"] == "started"
+
+
 def test_foreign_state_files_are_skipped(env, capsys, monkeypatch):
     root = env / "state" / "council"
     for name, content in (("20260101-000000-aaaa", "[1, 2]"), ("20260101-000000-bbbb", '{"status": "started"}')):
@@ -318,6 +327,57 @@ def test_unexpected_exception_exits_2(env, capsys, monkeypatch):
     code, out, err = _cmd(capsys, monkeypatch, "status", "20260101-000000-aaaa")
     assert code == 2 and out["error"] == "unexpected RuntimeError in council status: disk on fire"
     assert "council: error: unexpected RuntimeError" in err
+
+
+def test_labels_and_rankers_are_drawn_per_run(env, capsys, monkeypatch):
+    labels, rankers = set(), set()
+    for _ in range(8):
+        _, out, _ = _start(capsys, monkeypatch, _decision(env))
+        st = _state(env, out["run"])
+        assert sorted(st["labels"]) == sorted(council.PERSONAS) and sorted(st["labels"].values()) == list("ABCDE")
+        labels.add(tuple(st["labels"][p] for p in council.PERSONAS))
+        rankers.add(tuple(st["rankers"]))
+        _cmd(capsys, monkeypatch, "abandon", out["run"])
+    # eight identical draws out of 120 orders: probability 120**-7
+    assert len(labels) > 1 and len(rankers) > 1
+
+
+def test_full_document_line(env, capsys, monkeypatch):
+    for bad in ("Full document: /no/such/file.md", "Full document: relative/doc.md", "Full document:"):
+        code, out, _ = _start(capsys, monkeypatch, _decision(env, body=f"{bad}\n"))
+        assert code == 2 and out["error"].startswith("full document is not"), bad
+    full = env / "full.md"
+    full.write_text("everything\n")
+    code, out, _ = _start(capsys, monkeypatch, _decision(env, body=f"Full document: {full}\n"))
+    assert code == 0 and _state(env, out["run"])["full_document"] == str(full.resolve())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_state_files_are_private(env, capsys, monkeypatch):
+    run = _briefed(capsys, monkeypatch, env)
+    _cmd(capsys, monkeypatch, "ingest", run, stdin=_answers())
+    d = env / "state" / "council" / run
+    assert d.stat().st_mode & 0o777 == 0o700
+    files = [d / "state.json", d / "packet.md", *(d / "answers").iterdir()]
+    assert len(files) == 7
+    for f in files:
+        assert f.stat().st_mode & 0o777 == 0o600, f
+
+
+def test_status_checks(env, capsys, monkeypatch):
+    run = _briefed(capsys, monkeypatch, env)
+    assert _cmd(capsys, monkeypatch, "brief", run)[0] == 2  # a second brief cannot re-open the run
+    assert _cmd(capsys, monkeypatch, "rank", run, stdin="")[0] == 2
+    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 2
+    assert _state(env, run)["status"] == "briefed"
+    _cmd(capsys, monkeypatch, "ingest", run, stdin=_answers())
+    assert _cmd(capsys, monkeypatch, "brief", run)[0] == 2
+    _cmd(capsys, monkeypatch, "rank", run, stdin="")
+    assert _state(env, run)["status"] == "ranked"
+    assert _cmd(capsys, monkeypatch, "rank", run, stdin="")[0] == 2
+    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 0
+    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 2
+    assert _cmd(capsys, monkeypatch, "rank", run, stdin="")[0] == 2
 
 
 # --- brief and ingest ----------------------------------------------------------------------------------
@@ -360,6 +420,12 @@ def test_ingest_scrub_and_labels(env, capsys, monkeypatch):
     assert "SWEEP" not in packet and "S5 checked" not in packet
 
 
+def test_scrub_ignores_case():
+    text, n = council.scrub("The Ceo, an INVESTOR and the Chief  Financial\nOfficer; Board-CTO agrees. Ceomatic stays.")
+    assert n == 4
+    assert text == "The [role], an [role] and the [role]; [role] agrees. Ceomatic stays."
+
+
 def test_evidence_is_checked_before_the_scrub(env, capsys, monkeypatch):
     cite = env / "repo" / ".claude" / "agents" / "board-cto.md"
     cite.parent.mkdir(parents=True)
@@ -384,6 +450,18 @@ def test_bold_finding_numbering(head):
     assert findings is not None and len(findings) == 1
     first = council.format_finding(findings[0], "C.1", ["unverified"]).splitlines()[0]
     assert first == "C.1 Claim: the rollout has no owner"
+
+
+def test_single_long_finding_is_cut_not_dropped(env, capsys, monkeypatch):
+    run = _briefed(capsys, monkeypatch, env)
+    _, out, _ = _cmd(capsys, monkeypatch, "ingest", run,
+                     stdin=_answers(overrides={"board-cpo": _finding(1, words=400)}))
+    assert "board-cpo" in out["valid"] and out["truncated"] == ["board-cpo"]
+    st = _state(env, run)
+    label = st["labels"]["board-cpo"]
+    text = (env / "state" / "council" / run / "answers" / f"{label}.md").read_text()
+    words = re.sub(r"\[check: [^\]]*\]", "", text).split()
+    assert words[:3] == [f"{label}.1", "Claim:", "the"] and len(words) == 300
 
 
 def test_ingest_caps(env, capsys, monkeypatch):
@@ -443,6 +521,8 @@ def test_evidence_checks(tmp_path, git_repo):
     assert check("CITE: src/exists.py:999") == ["cite line out of range"]
     assert check("CITE: src/missing.py:1") == ["cite file missing"]
     assert check(f"CITE: {outside}:1") == ["cite outside roots"]
+    assert check("CITE: ../outside.txt:1") == ["cite outside roots"]
+    assert check("CITE: src/../../outside.txt:1") == ["cite outside roots"]
     assert check(f"CITE: {decision}:2") == ["ok"]
     assert check(f"CITE: commit {sha[:10]}") == ["ok"]
     assert check("CITE: commit deadbeefdeadbeef") == ["commit missing"]
@@ -462,6 +542,11 @@ def test_ingest_next(env, capsys, monkeypatch):
     _, out, _ = _cmd(capsys, monkeypatch, "ingest", run, stdin=_answers())
     assert out["next"] == "rank" and len(out["stage2"]) == 3
     assert len({e["prompt"] for e in out["stage2"]}) == 1
+    packet = env / "state" / "council" / run / "packet.md"
+    assert packet.is_file()
+    assert out["stage2"][0]["prompt"] == (
+        f"Board review {run}, stage 2. Packet: {packet}. "
+        f"Decision file (do not open): {_state(env, run)['decision_file']}. Answer in your stage 2 format.")
     assert sorted(e["agent"] for e in out["stage2"]) == sorted(_state(env, run)["rankers"])
     _cmd(capsys, monkeypatch, "abandon", run)
 

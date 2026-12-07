@@ -87,8 +87,8 @@ Three things the evaluation showed that the rule does not capture:
      marked unranked. A running dispatch cannot be stopped, so this checkpoint is the hard stop.
    - At most three councils per UTC day and one re-run per decision, unless the owner asks for more.
    In the meter's measure one council is estimated at about 350k and one single pass at about 250k,
-   against 289k to 602k measured for today's board. These are estimates until `council finish` has
-   reported real runs; it prints both measures.
+   against 289k to 602k measured for today's board. These are estimates until real runs have been
+   measured; `council status` reports both measures (`dispatch` and `metered` per stage).
 6. **Fallback: the single pass.** It is today's flow: stage 1 and the chairman, no ranking, the result
    marked `unranked`. Planned at 91,000 tokens.
 
@@ -147,13 +147,27 @@ Three things the evaluation showed that the rule does not capture:
 ## Consequences and limits
 
 - `board` gains the Bash tool, to run `cimcime council`. It is the board's first tool that can change
-  anything. The approval hook (ADR-0016) covers its Bash calls like any other agent's.
+  anything. Its Bash access is restricted by instruction only (`board.md`: "Use Bash for these commands
+  only"); nothing enforces it:
+  - Agent frontmatter cannot narrow Bash to one command. The `tools` field takes tool names; a
+    specifier such as `Bash(uv run python -m cimcime.cli council:*)` is not documented there, and in
+    `disallowedTools` a specifier removes the whole tool (Claude Code subagents docs,
+    https://code.claude.com/docs/en/sub-agents, "Frontmatter reference" and "Restrict which tools a
+    subagent can use"). Command-level rules live only in `permissions` in settings, which apply to the
+    main session and every subagent alike, so they cannot single out the board. The documented way to
+    allow some Bash commands and block others for one agent is a `PreToolUse` hook in the agent's own
+    frontmatter ("Conditional rules with hooks"); that is not done here and is the option if the
+    instruction proves too weak.
+  - The approval hook (ADR-0016) is not installed on this machine: `cimcime doctor` warns
+    `approval hook: not installed`. It would gate only the three ADR-0001 gates in any case, not local
+    commands such as file deletion or queue changes.
 - Documents longer than 10,000 characters must be cut to a decision brief first. The brief keeps, word
   for word, every step that touches a live system, deletes data, deploys or rolls back, and names the
   full document so the CTO's and Investor's reads can reach it. A summary can hide the detail a finding
   hangs on; this is the main coverage risk the design adds.
 - The per-dispatch budgets are instructions plus one checkpoint. A persona that ignores its read
-  allowance is seen only afterwards, in `council finish`, which flags a review over 130,000. Cimcime
+  allowance is seen only afterwards, in `council status`, whose `over_budget` flags a review over
+  130,000. Cimcime
   reports a flagged review in its next message to the owner.
 - Whether the coverage rules work is not shown. The sweep targets the class of issue the council missed
   on two documents. Review after five live councils: count, from the verdicts, sweep findings the owner

@@ -22,9 +22,17 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with:
-          clean: false  # same workspace as the live service: never wipe its logs/ and .venv (see deploy.yml)
+      - name: Sync the live workspace in place (not actions/checkout, see scripts/ci-sync-workspace.sh)
+        env:
+          SYNC_TOKEN: ${{ github.token }}
+        run: |
+          # Run the script as of the target commit, so a change to it applies on its own deploy.
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')" \
+              fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          fi
+          git show "${GITHUB_SHA}:scripts/ci-sync-workspace.sh" > "$RUNNER_TEMP/ci-sync-workspace.sh"
+          bash "$RUNNER_TEMP/ci-sync-workspace.sh"
       - name: Upgrade Homebrew formulae and casks
         run: |
           brew update

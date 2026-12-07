@@ -187,6 +187,24 @@ def test_rollback_drill_fails_when_the_session_never_starts(tmp_path) -> None:
     assert list(agents.iterdir()) == []
 
 
+def test_first_turn_needs_a_new_session_not_a_touched_old_one(tmp_path) -> None:
+    import os
+
+    from cimcime import drill
+
+    work = tmp_path / "work"
+    d = tmp_path / "projects" / drill._slug(work)
+    d.mkdir(parents=True)
+    old = d / "old.jsonl"
+    old.write_text('{"type":"user","timestamp":"2026-12-07T10:00:00Z"}\n{"type":"assistant","timestamp":"2026-12-07T10:00:01Z"}\n')
+    since = 1_796_637_600.0 + 60  # 2026-12-07T10:01:00Z
+    os.utime(old, (since + 5, since + 5))  # killed after `since`: touched
+    assert not drill.first_turn_seen(work, since, projects=tmp_path / "projects")
+    (d / "new.jsonl").write_text('{"type":"user","timestamp":"2026-12-07T10:02:00Z"}\n'
+                                 '{"type":"assistant","timestamp":"2026-12-07T10:02:01Z"}\n')
+    assert drill.first_turn_seen(work, since, projects=tmp_path / "projects")
+
+
 # --- handoff --latest --hook (the SessionStart hook after a compaction) -------------------------------
 
 

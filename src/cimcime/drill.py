@@ -36,14 +36,29 @@ def _slug(path: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
-def first_turn_seen(workdir: Path, since: float) -> bool:
-    """A transcript of a session started in `workdir` after `since` holds an assistant record."""
-    root = Path.home() / ".claude" / "projects" / _slug(workdir)
+def first_turn_seen(workdir: Path, since: float, projects: Path | None = None) -> bool:
+    """A NEW session (its first record is at or after `since`) started in `workdir` holds an assistant
+    record. The previous session's transcript can be touched when it is killed, so mtime is not enough."""
+    import json
+
+    root = (projects or Path.home() / ".claude" / "projects") / _slug(workdir)
     for f in root.glob("*.jsonl") if root.is_dir() else []:
         try:
-            if f.stat().st_mtime >= since and b'"type":"assistant"' in f.read_bytes():
+            if f.stat().st_mtime < since:
+                continue
+            first, assistant = None, False
+            for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                ts = rec.get("timestamp") if isinstance(rec, dict) else None
+                if ts and first is None:
+                    first = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+                assistant = assistant or rec.get("type") == "assistant"
+            if first is not None and first >= since and assistant:
                 return True
-        except OSError:
+        except (OSError, ValueError):
             continue
     return False
 

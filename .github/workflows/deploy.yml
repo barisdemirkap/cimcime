@@ -19,12 +19,19 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # The live service runs from this checkout and keeps logs/ and .venv in it. The default
-          # `git clean -ffdx` deleted health.log and the channel log on every deploy, so each
-          # incident lost its evidence (2026-12-04).
-          clean: false
+      - name: Sync the live workspace in place (not actions/checkout, see scripts/ci-sync-workspace.sh)
+        env:
+          SYNC_TOKEN: ${{ github.token }}
+        run: |
+          # Run the script as of the target commit, so a change to it applies on its own deploy.
+          if ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
+            basic="$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')"
+            echo "::add-mask::$basic"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
+              fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          fi
+          git show "${GITHUB_SHA}:scripts/ci-sync-workspace.sh" > "$RUNNER_TEMP/ci-sync-workspace.sh"
+          bash "$RUNNER_TEMP/ci-sync-workspace.sh"
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.11"

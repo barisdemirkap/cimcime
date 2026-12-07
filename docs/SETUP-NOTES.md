@@ -34,7 +34,9 @@ The owner must copy that file to `.claude/settings.local.json` in **every checko
 runs from** (including the self-hosted runner's deploy checkout) **before** the change merges.
 Without it the Telegram reply hook stops: outbound replies are no longer logged, and the watchdog
 reports every answered message as unanswered. `.claude/settings.local.json` is gitignored, and the
-deploy workflow checks out with `clean: false`, so the file survives deploys.
+self-hosted jobs sync the workspace in place with `scripts/ci-sync-workspace.sh`, so the file survives
+deploys. (`actions/checkout` with `clean: false` was not enough: when an agent worktree held a branch
+it deleted and re-cloned the whole workspace, which removed this file twice on 2026-12-07.)
 
 ```sh
 cp .claude/settings.owner.example.json .claude/settings.local.json   # merge by hand if one exists

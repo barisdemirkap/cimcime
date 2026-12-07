@@ -47,6 +47,9 @@ def run_checks() -> list[Check]:
             ok = False
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
+    reply_hook = reply_log_hook_check()
+    if reply_hook is not None:
+        checks.append(reply_hook)
     checks.append(continuity_check())
     checks.append(launchd_args_check())
     checks += data_protection_checks()
@@ -79,6 +82,33 @@ def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Ch
         "approval hook",
         False,
         "not installed: agent Bash calls are not gated. See docs/approval-hook.md (guard against model mistakes, not a security boundary)",
+        required=False,
+    )
+
+
+def reply_log_hook_check(home: Path | None = None, cwd: Path | None = None, log_path: Path | None = None) -> Check | None:
+    """Is the Telegram reply logging hook (PostToolUse on the reply tool) registered? None when Telegram is not
+    in use (no message log). Without it outbound replies are never logged and the watchdog reports answered
+    messages as unanswered; this went unnoticed once after the hook moved to settings.owner.example.json."""
+    from cimcime.message_log import default_path
+
+    if not (log_path or default_path()).exists():
+        return None
+    home, cwd = home or Path.home(), cwd or Path.cwd()
+    for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
+        try:
+            for entry in json.loads(path.read_text()).get("hooks", {}).get("PostToolUse", []):
+                if "telegram" in str(entry.get("matcher", "")) and any(
+                    "telegram_reply_hook" in str(h.get("command", "")) for h in entry.get("hooks", [])
+                ):
+                    return Check("telegram reply log hook", True, f"installed in {path}", required=False)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return Check(
+        "telegram reply log hook",
+        False,
+        "not installed: outbound Telegram replies are not logged. Copy the hooks block of "
+        ".claude/settings.owner.example.json into .claude/settings.local.json (docs/SETUP-NOTES.md)",
         required=False,
     )
 

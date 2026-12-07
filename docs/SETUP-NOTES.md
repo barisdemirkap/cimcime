@@ -38,6 +38,7 @@ deploy workflow checks out with `clean: false`, so the file survives deploys.
 
 ```sh
 cp .claude/settings.owner.example.json .claude/settings.local.json   # merge by hand if one exists
+cimcime doctor   # "telegram reply log hook" must say installed
 ```
 
 `scripts/apply-permissions.sh` is the owner's **always-on profile, not for normal users**: it

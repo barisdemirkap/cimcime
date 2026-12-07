@@ -56,3 +56,21 @@ def test_approval_hook_check_reports_installed_or_not(tmp_path):
     assert not approval_hook_check(home=home, cwd=cwd).ok
     (cwd / ".claude" / "settings.json").write_text("{not json")
     assert not approval_hook_check(home=home, cwd=cwd).ok
+
+
+def test_reply_log_hook_check(tmp_path):
+    import json
+    from cimcime.doctor import reply_log_hook_check
+
+    home, cwd, log = tmp_path / "h", tmp_path / "c", tmp_path / "messages.db"
+    (cwd / ".claude").mkdir(parents=True)
+    assert reply_log_hook_check(home=home, cwd=cwd, log_path=log) is None  # Telegram not in use
+    log.write_text("")
+    missing = reply_log_hook_check(home=home, cwd=cwd, log_path=log)
+    assert not missing.ok and "settings.owner.example.json" in missing.detail
+    cfg = {"hooks": {"PostToolUse": [{"matcher": "mcp__plugin_telegram_telegram__reply",
+            "hooks": [{"type": "command", "command": "python3 x/telegram_reply_hook.py"}]}]}}
+    (cwd / ".claude" / "settings.local.json").write_text(json.dumps(cfg))
+    assert reply_log_hook_check(home=home, cwd=cwd, log_path=log).ok
+    (cwd / ".claude" / "settings.local.json").write_text("{not json")
+    assert not reply_log_hook_check(home=home, cwd=cwd, log_path=log).ok

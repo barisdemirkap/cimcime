@@ -309,7 +309,8 @@ INDEX_ALARM_GAP_S = 86400  # memory plan 1.2: one index alarm a day at most
 def _default_feed() -> dict:
     from cimcime import memory
 
-    return memory.feed(memory.default_path(), default_path())
+    # Unattended: never prune (deletion stays with the manual `cimcime memory-index`), short lock wait.
+    return memory.feed(memory.default_path(), default_path(), prune=False, busy_timeout_ms=2000)
 
 
 def _default_lag():
@@ -324,7 +325,8 @@ def _feed_index(feed, lag, state: dict, now: float, send) -> str:
     from cimcime import memory
 
     try:
-        out = f" index=+{int(feed().get('added', 0))}"
+        fed = feed()
+        out = " index=busy" if fed.get("busy") else f" index=+{int(fed.get('added', 0))}"
     except Exception as e:  # noqa: BLE001
         out = f" index=error {type(e).__name__}"
     try:
@@ -351,10 +353,12 @@ HEALTH_ALARM_GAP_S = 86400
 
 def _default_health():
     """None in legacy mode: nothing to judge, and no transcript scan."""
-    from cimcime import doctor
+    from cimcime import doctor, memory
     from cimcime.config import memory_mode
 
-    if memory_mode()[0] == "legacy":
+    mode = memory_mode()[0]
+    memory.note_mode(mode)  # the first tick in a new mode starts the 24 h warn-only window
+    if mode == "legacy":
         return None
     return doctor.compaction_health_check()
 

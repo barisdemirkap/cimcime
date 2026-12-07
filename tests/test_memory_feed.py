@@ -225,3 +225,80 @@ def test_memory_mode_defaults_to_legacy_and_rejects_unknown(monkeypatch, tmp_pat
     assert memory_mode() == ("legacy", None)
     monkeypatch.setenv("CIMCIME_MEMORY_MODE", "budget")
     assert memory_mode() == ("budget", None)
+
+
+# --- review fixes on PR #208 ---------------------------------------------------------------------
+
+
+def test_feed_without_prune_never_deletes_old_rows(paths) -> None:
+    src, mem_path = paths
+    m = memory.Memory(mem_path, now=lambda: T0)
+    old = (T0 - timedelta(days=memory.RETENTION_DAYS + 5)).isoformat()
+    m.add_row("general", "messages", "old", old, "ancient note", "owner")
+    m.close()
+    _log(src, [("fresh", T0 - timedelta(hours=1))])
+    out = memory.feed(mem_path, src, now=lambda: T0, prune=False)
+    assert out["pruned"] == 0
+    m = memory.Memory(mem_path, now=lambda: T0)
+    assert m._conn.execute("SELECT COUNT(*) FROM chunks WHERE source_id = 'old'").fetchone()[0] == 1
+    m.close()
+    memory.feed(mem_path, src, now=lambda: T0)  # the manual path keeps pruning
+    m = memory.Memory(mem_path, now=lambda: T0)
+    assert m._conn.execute("SELECT COUNT(*) FROM chunks WHERE source_id = 'old'").fetchone()[0] == 0
+    m.close()
+
+
+def test_driver_default_feed_does_not_prune(paths, monkeypatch) -> None:
+    src, mem_path = paths
+    m = memory.Memory(mem_path)
+    m.add_row("general", "messages", "old", (datetime.now(timezone.utc) - timedelta(days=memory.RETENTION_DAYS + 5)).isoformat(),
+              "ancient note", "owner")
+    m.close()
+    _log(src, [("fresh", datetime.now(timezone.utc))])
+    monkeypatch.setattr(memory, "default_path", lambda: mem_path)
+    monkeypatch.setattr(continuity, "default_path", lambda: src)
+    continuity._default_feed()
+    m = memory.Memory(mem_path)
+    assert m._conn.execute("SELECT COUNT(*) FROM chunks WHERE source_id = 'old'").fetchone()[0] == 1
+    m.close()
+
+
+def test_feed_reports_busy_when_database_is_locked(paths) -> None:
+    src, mem_path = paths
+    _log(src, [("x", T0)])
+    memory.Memory(mem_path).close()
+    blocker = sqlite3.connect(mem_path)
+    blocker.execute("BEGIN IMMEDIATE")
+    try:
+        import time
+
+        t = time.monotonic()
+        out = memory.feed(mem_path, src, now=lambda: T0, busy_timeout_ms=200)
+        assert time.monotonic() - t < 5
+        assert out.get("busy") is True and out["added"] == 0
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+
+def test_driver_logs_index_busy(tmp_path) -> None:
+    state = {}
+    out = continuity._feed_index(lambda: {"added": 0, "busy": True}, lambda: memory.IndexLag("fresh", 0, 0.0, None, None),
+                                 state, NOW_TS, lambda t: True)
+    assert "index=busy" in out
+
+
+NOW_TS = T0.timestamp()
+
+
+def test_doctor_missing_message_log_is_not_a_required_failure(tmp_path) -> None:
+    c = doctor.memory_index_check(tmp_path / "memory.db", tmp_path / "nope.db", now=T0, mode="compact")
+    assert c.ok and not c.required
+    assert "no message log yet" in c.detail
+
+
+def test_doctor_unreadable_existing_log_still_fails_required(tmp_path) -> None:
+    bad = tmp_path / "messages.db"
+    bad.write_bytes(b"not a database" * 100)
+    c = doctor.memory_index_check(tmp_path / "memory.db", bad, now=T0, mode="compact")
+    assert (c.ok, c.required) == (False, True)

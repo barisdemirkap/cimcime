@@ -323,7 +323,8 @@ class Memory:
         """Release the SQLite handle (Windows cannot delete a database file that is still open)."""
         self._conn.close()
 
-    def __init__(self, path: Path, now: Callable[[], datetime] | None = None, embedder=None) -> None:
+    def __init__(self, path: Path, now: Callable[[], datetime] | None = None, embedder=None,
+                 busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> None:
         """`embedder` (anything with `.model` and `.embed(texts)`) is optional; None keeps
         memory keyword-only."""
         self._embedder = embedder
@@ -335,8 +336,8 @@ class Memory:
         # Stop and PreCompact hooks run as separate processes and can fire close together: WAL lets
         # readers continue during a write, busy_timeout makes a second writer wait instead of
         # failing with "database is locked", and snapshot() takes the write lock up front.
-        self._conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000)
-        self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        self._conn = sqlite3.connect(path, timeout=busy_timeout_ms / 1000)
+        self._conn.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.execute("PRAGMA synchronous = NORMAL")
         self._conn.execute("PRAGMA foreign_keys = ON")
@@ -379,9 +380,10 @@ class Memory:
         self._conn.commit()
         return added
 
-    def index(self, source: Path) -> dict:
+    def index(self, source: Path, prune: bool = True) -> dict:
         """Ingest Telegram messages and decisions from the message log (opened read-only).
-        Idempotent; rows older than the retention window are skipped, then old rows pruned."""
+        Idempotent; rows older than the retention window are skipped, then (unless `prune` is False,
+        as in the unattended continuity driver) old rows pruned."""
         cutoff = self._cutoff()
         added = 0
         src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
@@ -407,7 +409,7 @@ class Memory:
         finally:
             src.close()
         self._conn.commit()
-        return {"added": added, "pruned": self.prune()}
+        return {"added": added, "pruned": self.prune() if prune else 0}
 
     def record_feed(self, source: str, added: int) -> None:
         """Watermark: when `source` was last ingested (memory plan 1.2: `status` prints it)."""
@@ -890,14 +892,25 @@ def lag_state(lag_s: float) -> str:
     return "warn" if lag_s > LAG_WARN_S else "fresh"
 
 
-def feed(memory_path: Path, source: Path, now: Callable[[], datetime] | None = None) -> dict:
+def feed(memory_path: Path, source: Path, now: Callable[[], datetime] | None = None, prune: bool = True,
+         busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> dict:
     """Incremental ingest of the message log into the index plus the watermark. Keyword only: never
-    calls an embedder (the continuity driver runs this every pass and must stay fast and offline)."""
-    mem = Memory(memory_path, now=now)
+    calls an embedder (the continuity driver runs this every pass and must stay fast and offline).
+    A locked database returns `{"added": 0, "pruned": 0, "busy": True}` instead of raising."""
     try:
-        out = mem.index(source)
+        mem = Memory(memory_path, now=now, busy_timeout_ms=busy_timeout_ms)
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc):
+            return {"added": 0, "pruned": 0, "busy": True}
+        raise
+    try:
+        out = mem.index(source, prune=prune)
         mem.record_feed(FEED_SOURCE, out["added"])
         return out
+    except sqlite3.OperationalError as exc:
+        if "locked" in str(exc):
+            return {"added": 0, "pruned": 0, "busy": True}
+        raise
     finally:
         mem.close()
 
@@ -1020,3 +1033,35 @@ def hook_results(directory: Path | None = None) -> list[dict]:
         if isinstance(row, dict) and "event" in row:
             out.append(row)
     return out
+
+
+MODE_FILE = "memory-mode.json"  # {"mode": ..., "since": ISO}: the first tick seen in the current memory mode
+
+
+def note_mode(mode: str, now: datetime | None = None, directory: Path | None = None) -> None:
+    """Record the first time `mode` was seen; a change of mode restarts the clock. Never raises."""
+    try:
+        d = _hook_dir(directory)
+        path = d / MODE_FILE
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = None
+        if isinstance(current, dict) and current.get("mode") == mode:
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        at = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+        path.write_text(json.dumps({"mode": mode, "since": at}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def mode_since(mode: str, directory: Path | None = None) -> datetime | None:
+    """When `mode` was first seen, or None if it is not the recorded mode (or nothing is recorded)."""
+    try:
+        row = json.loads((_hook_dir(directory) / MODE_FILE).read_text(encoding="utf-8"))
+        if row.get("mode") != mode:
+            return None
+        return datetime.fromisoformat(str(row["since"]))
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return None

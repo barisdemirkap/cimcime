@@ -63,7 +63,7 @@ def test_no_broad_allow_rules():
         assert not (rule.startswith("mcp__") and rule.endswith("*")), f"MCP wildcard allow: {rule}"
         assert not rule.startswith(("Write(", "Edit(")), f"file write allow: {rule}"
         # A whole program (e.g. `Bash(git:*)`, `Bash(gh:*)`) is broad; only named subcommands are allowed.
-        assert not re.fullmatch(r"Bash\([^ ]+:\*\)", rule), f"whole-program allow: {rule}"
+        assert not re.fullmatch(r"(Bash|PowerShell)\([^ ]+:\*\)", rule), f"whole-program allow: {rule}"
         assert "*" not in rule.removesuffix(":*)"), f"wildcard inside allow: {rule}"
 
 
@@ -87,12 +87,14 @@ def test_no_git_allow_rules():
     # Claude Code already runs read-only git without prompting and checks the flags; an explicit
     # prefix rule only adds the unsafe flags (`--output=<file>`).
     allow = _settings()["permissions"]["allow"]
-    assert not [r for r in allow if r.startswith("Bash(git ")], "git allow rules re-added"
+    assert not [r for r in allow if r.startswith(("Bash(git ", "PowerShell(git "))], "git allow rules re-added"
 
 
 def test_no_allow_rule_permits_file_output_or_token_flags():
-    for command in FILE_OUTPUT_OR_SECRET:
-        assert not _allowed("Bash", command), f"allowed without a prompt: {command} via {_allowed('Bash', command)}"
+    # Both shells (review R1): a PowerShell twin of a prefix rule would approve the same flags.
+    for tool in ("Bash", "PowerShell"):
+        for command in FILE_OUTPUT_OR_SECRET:
+            assert not _allowed(tool, command), f"allowed without a prompt: {tool}({command}) via {_allowed(tool, command)}"
 
 
 def test_gh_auth_status_is_exact():

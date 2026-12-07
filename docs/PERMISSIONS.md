@@ -44,6 +44,11 @@ the aliases `ri`/`rm`/`del`/`rd /s /q`, `cmd /c ...`, `bash -c '...'`, a full pa
 `/usr/bin/aws`, `terraform -chdir=x apply`, a cloud CLI wrapped in `powershell -Command "..."`, and
 possibly different upper/lower case in PowerShell. Read what Claude asks before you say yes.
 
+Note that the wipe rules have no exceptions for "safe" folders: `Remove-Item -Recurse -Force` is
+refused for every folder, including a project's own `.venv` or `node_modules`, and so is `rm -rf` with
+a path starting at `/` or `~`. To delete such a folder, use Finder/Explorer yourself, or run the
+command in your own terminal.
+
 The other direction also happens: the Windows rules (`Remove-Item`, `Start-Process`,
 `Set-ExecutionPolicy`, `reg`, `runas`) match those words anywhere in a command, so a harmless command
 that only mentions them, such as `grep Set-ExecutionPolicy install.ps1` or a message that quotes

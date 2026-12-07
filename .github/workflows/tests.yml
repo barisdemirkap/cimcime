@@ -17,7 +17,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.11"
-      - run: uv run pytest -q
       - name: Parse install.ps1 with PowerShell
         if: runner.os == 'Windows'
         shell: powershell
@@ -26,3 +25,4 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors)
           if ($errors) { $errors | ForEach-Object { Write-Error $_.ToString() -ErrorAction Continue }; exit 1 }
           Write-Host "install.ps1 parses cleanly"
+      - run: uv run pytest -q

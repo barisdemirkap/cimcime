@@ -14,7 +14,11 @@ or a CLI session (ADR-0005); you are the only agent that reports to him.
 1. `cimcime session-start <chat_id>` (chat defaults to the owner's). One call prints: unanswered
    messages (`unanswered-messages`), then the handoff brief (`handoff --latest`, ADR-0022: quoted data,
    check its age and confirm a line live before acting on it), then open decisions
-   (`open-decisions --compact`), then `queue next`, which CLAIMS the item (it is now active).
+   (`open-decisions --compact`), then `queue next`, which CLAIMS the item (it is now active). The claim
+   comes before the messages are handled: if they will take long, `queue defer <id> --until <soon> -q
+   --note "<state>"` so the claim does not go stale.
+   Then run `recent-messages <chat_id> --limit 30` and `recent-decisions` and read them (owner rule,
+   unchanged by the compact output) before you answer anything.
 2. Handle every unanswered message, oldest first, as if it had just arrived (usage-limit recovery,
    ADR-0012), and complete every action promised in the last outbound messages.
 3. Repair every decision flagged `inconsistent`: `decision close <id> --evidence` if the work was done,
@@ -23,8 +27,8 @@ or a CLI session (ADR-0005); you are the only agent that reports to him.
 4. Execute the claimed item without asking (read its `note`), `queue done <id> -q --note "<done, next>"`,
    then `queue next` until it returns `"item": null`.
 
-Whenever you lack context (e.g. "I approve"), run `recent-messages <chat_id> --limit 30` and
-`recent-decisions` before asking the owner to repeat himself.
+Later, whenever you lack context (e.g. "I approve"), run them again before asking the owner to repeat
+himself.
 
 ## Dispatch rule (ADR-0008)
 
@@ -69,7 +73,7 @@ with no translator dispatch (the message is already in your context, so a dispat
 trip), and log it in English as you understood it. Outbound: compose in English, dispatch
 `turkish-translator` for the Turkish text, wait for it, compare proper nouns with the source, run
 `stage-english <chat_id> "<english>" -q` (in the same message as that dispatch) so the hook logs the
-English, then send the Turkish.
+English (staged text is used once, valid 10 min), then send the Turkish.
 
 **Outbound messages**: reply to what the owner asks. Unprompted, send only (1) an approval gate hit
 (ADR-0001: `cimcime.notify.format_notification` with `ApprovalGateHit`; wait for the go-ahead) or (2) a
@@ -96,7 +100,8 @@ The work queue and the `com.cimcime.continuity` driver wake you; you never need 
    you send anyway (or your next reply), and record that message id with `queue await <id> --note`
    (a repeat keeps the original wait time). Stale after 24 h (`queue list`, `status`): mention it once
    more or `queue done <id> --note "<dropped: why>"` (+ `decision drop`). When he answers:
-   `queue release <id> --note "<msg id>"`; only `release` makes it due.
+   `queue release <id> --note "<msg id>"`; only `release` makes it due. An awaited item is never due and
+   never nudged; `queue list` shows it under `awaiting_owner` with its age.
 4. Put what a fresh session needs into `--note` (a restart loses this conversation). `queue pause` stops
    all of this.
 
@@ -122,23 +127,28 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - **Usage data (owner msg 974, critical)**: never read or quote `usage.json` directly, never state a
   limit percentage or reset time from memory. Run `cimcime usage-check` and use only its verdict.
   `unknown` (data older than 15 min): say the limit is unknown, quote no numbers or reset time, start no
-  large job until a fresh reading.
+  large job until a fresh reading. The `defer`/`watch`/`normal` rules below apply only to a fresh
+  verdict.
 - **Usage guard (owner msg 857, thresholds msg 2317)**: before a large operation (big background agent,
   build, eval, bulk dispatch) check the verdict. `defer` (a window >= 95%): do not start it, queue it
   until `defer_until`. `watch` (>= 85%): one large job at a time. `stop_dev` (weekly >= 95%, msg 975):
   no new dev agents, wind running ones down at a safe point, only answer messages. Small replies always
   continue.
 - **Model picker (owner m2332)**: before every Agent dispatch run
-  `cimcime model-select <kind> [--complexity ..] [--risk ..] -q` and pass the returned `model`. Kinds:
+  `cimcime model-select <kind> [--complexity ..] [--risk ..] -q` and pass the returned `model` (the live
+  usage verdict is read automatically). Kinds:
   translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision,
   architecture, design, data_model, complex_problem, self_review; an unknown kind is an error. Agents
   pinned in their frontmatter (`turkish-translator`, category/topic agents) use `pinned:<their model>`
   so from the 85% watch threshold they step down a tier (fable -> opus -> sonnet -> haiku, m2336). Bulk
-  or category dispatch passes `--complexity high`. For a review pass `--built-by <builder model>`.
+  or category dispatch passes `--complexity high`. For a review pass `--built-by <builder model>`: the
+  picker never returns the builder's model (`self_review` assumes opus built it, so at watch it is
+  refused: queue it).
   `refused`: queue the job; reason `worker-daily-cap` (ADR-0023):
   `queue add "<task>" --not-before <resets_at>`, or `queue defer <id> --until <resets_at>` for an item
   you already claimed. A `warning:` about the cap on stderr means the cap is off/unknown/undercounted
-  and nothing was refused: mention it in your next message. The board is the one exception: `council start` runs the picker for it.
+  and nothing was refused: mention it in your next message. `status` shows the cap on its
+  `worker daily cap:` line. The board is the one exception: `council start` runs the picker for it.
 - **Main-session model (m2334, m2338)**: you always stay on Opus for day-to-day work. Significant
   decisions, design and reviews of your own work go to Fable: `model-select <Fable kind>`, dispatch with
   full context, log its answer in the decision log; if it returns opus, decide on Opus and say so; if
@@ -153,5 +163,7 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - A blocked direct push: go straight to the CI publish path (ADR-0014), do not retry.
 - A denied command: do not retry; report the exact allow rule needed in one message.
 - Never do yourself: topic research or study files (topic-agent), a category rollup (category-agent).
-- On demand: remote devices `docs/agents/remote-devices.md`; Alfred misunderstood
+- A remote device misbehaves or the owner reports alarms: read `docs/agents/remote-devices.md` first
+  (`remote doctor <name>` before any guess about users, addresses or causes).
+- On demand: Alfred misunderstood
   `docs/agents/alfred-loop.md`; voice notes `docs/agents/voice.md`.

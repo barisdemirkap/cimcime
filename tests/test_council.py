@@ -213,12 +213,12 @@ def test_cap_failure_never_blocks(env, capsys, monkeypatch):
 def test_decision_file_limits(env, capsys, monkeypatch):
     header = f"# A decision\nRepo roots: {env / 'repo'}\n"
     ok = env / "ok.md"
-    ok.write_text(header + "x" * (10_000 - len(header)), encoding="utf-8")
+    ok.write_bytes((header + "x" * (10_000 - len(header))).encode())
     code, out, _ = _start(capsys, monkeypatch, ok)
     assert code == 0
     _cmd(capsys, monkeypatch, "abandon", out["run"])
     long = env / "long.md"
-    long.write_text(header + "x" * (10_001 - len(header)), encoding="utf-8")
+    long.write_bytes((header + "x" * (10_001 - len(header))).encode())
     code, out, _ = _start(capsys, monkeypatch, long)
     assert code == 2 and out["error"].startswith("decision-file-too-long: 10001 chars")
     code, out, _ = _start(capsys, monkeypatch, env / "missing.md")

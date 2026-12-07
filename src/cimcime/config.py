@@ -73,15 +73,15 @@ MEMORY_MODES = ("legacy", "compact", "budget")
 MEMORY_MODE_ENV_VAR = "CIMCIME_MEMORY_MODE"
 
 
-def memory_mode() -> tuple[str, str | None]:
+def memory_mode(config: dict | None = None) -> tuple[str, str | None]:
     """(mode, warning). `[memory] mode` in cimcime.toml (memory plan section 9), env CIMCIME_MEMORY_MODE
     overrides. Absent or unreadable is "legacy", the behaviour of today: nothing in phase 0 acts on it
-    except the checks in `doctor`."""
+    except the checks in `doctor`. Pass an already loaded `config` to avoid reading the file again."""
     raw: object = os.environ.get(MEMORY_MODE_ENV_VAR)
     source = MEMORY_MODE_ENV_VAR
     if raw is None:
         try:
-            section = load_config().get("memory") or {}
+            section = (config if config is not None else load_config()).get("memory") or {}
         except (OSError, ValueError) as exc:
             return "legacy", f"config unreadable ({type(exc).__name__}): memory mode legacy"
         raw = section.get("mode") if isinstance(section, dict) else None

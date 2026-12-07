@@ -108,9 +108,13 @@ def memory_settings() -> tuple[str, int]:
     """([memory] mode, [memory] hard_tokens) from cimcime.toml; legacy and 0 when absent."""
     from cimcime.config import load_config, memory_mode
 
-    mode = memory_mode()[0]
     try:
-        section = load_config().get("memory") or {}
+        cfg = load_config()
+    except (OSError, ValueError):
+        return memory_mode()[0], 0
+    mode = memory_mode(cfg)[0]
+    try:
+        section = cfg.get("memory") or {}
         hard = int(section.get("hard_tokens") or 0) if isinstance(section, dict) else 0
     except (OSError, ValueError, TypeError):
         hard = 0

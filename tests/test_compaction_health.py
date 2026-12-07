@@ -148,3 +148,25 @@ def test_driver_never_alarms_in_legacy(tmp_path) -> None:
     alarms: list[str] = []
     _drive(tmp_path, alarms, _health(p90=412_000), mode="legacy")
     assert alarms == []
+
+
+# --- legacy history right after a mode switch (PR #208 review) ------------------------------------
+
+
+def test_failure_is_warn_only_for_24h_after_a_mode_switch(tmp_path) -> None:
+    memory.note_mode("compact", T0, directory=tmp_path)
+    bad = _health(p90=412_000)
+    early = doctor.compaction_health_check(tmp_path, health=bad, mode="compact", now=T0 + timedelta(hours=1))
+    assert (early.ok, early.required) == (False, False)
+    late = doctor.compaction_health_check(tmp_path, health=bad, mode="compact", now=T0 + timedelta(hours=25))
+    assert (late.ok, late.required) == (False, True)
+
+
+def test_note_mode_keeps_first_seen_time_and_resets_on_change(tmp_path) -> None:
+    memory.note_mode("compact", T0, directory=tmp_path)
+    memory.note_mode("compact", T0 + timedelta(hours=5), directory=tmp_path)
+    assert memory.mode_since("compact", directory=tmp_path) == T0
+    memory.note_mode("legacy", T0 + timedelta(hours=6), directory=tmp_path)
+    assert memory.mode_since("compact", directory=tmp_path) is None
+    memory.note_mode("compact", T0 + timedelta(hours=7), directory=tmp_path)
+    assert memory.mode_since("compact", directory=tmp_path) == T0 + timedelta(hours=7)

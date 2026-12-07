@@ -290,6 +290,8 @@ def memory_index_check(memory_path: Path | None = None, source: Path | None = No
     source = source or default_path()
     mode = mode or memory_mode()[0]
     name = "memory index fresh"
+    if not Path(source).exists():
+        return Check(name, True, "no message log yet", required=False)
     try:
         lag = memory.index_lag(memory_path, source, now)
     except Exception as exc:  # noqa: BLE001 - an unreadable log is reported, not raised
@@ -307,7 +309,8 @@ def memory_index_check(memory_path: Path | None = None, source: Path | None = No
 
 COMPACT_P90_MAX = 160_000  # memory plan section 8, threshold 5, mode compact
 COMPACT_MEAN_MAX = 110_000
-COMPACTIONS_PER_DAY_MAX = 12  # about 7 a day expected at 150k (plan section 1a); more means runaway growth
+MODE_SWITCH_GRACE_H = 24  # the 24 h window still holds legacy history right after a switch to compact
+COMPACTIONS_PER_DAY_MAX = 12 # about 7 a day expected at 150k (plan section 1a); more means runaway growth
 HOOK_EVENTS_PER_COMPACTION = (("PreCompact", -600, 60), ("PostCompact", -60, 600), ("SessionStart", -60, 600))
 
 
@@ -365,7 +368,10 @@ def compaction_health_check(directory: Path | None = None, health: dict | None =
         if missing:
             problems.append(f"{missing} compaction(s) without {event} hook record")
     if problems:
-        return Check("compaction health", False, "; ".join(problems) + f" [{numbers}]")
+        since = memory.mode_since(mode, directory)
+        grace = since is not None and now - since < timedelta(hours=MODE_SWITCH_GRACE_H)
+        note = f" (warn only for {MODE_SWITCH_GRACE_H} h after the switch to {mode}: the window holds legacy history)" if grace else ""
+        return Check("compaction health", False, "; ".join(problems) + f" [{numbers}]" + note, required=not grace)
     return Check("compaction health", True, numbers)
 
 

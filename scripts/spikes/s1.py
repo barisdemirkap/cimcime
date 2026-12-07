@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import pty
 import re
 import shutil
 import signal
@@ -312,6 +311,7 @@ def run(args: argparse.Namespace) -> dict:
     before = set(tdir.glob("*.jsonl")) if tdir.is_dir() else set()
     started = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
     t0 = time.time()
+    import pty  # POSIX only; imported here so analyze and the tests load on Windows
     master, slave = pty.openpty()
     proc = subprocess.Popen(argv, cwd=work, env=clean_env(root, tdir), stdin=slave, stdout=slave,
                             stderr=slave, start_new_session=True)

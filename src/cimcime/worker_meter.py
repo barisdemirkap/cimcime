@@ -66,8 +66,8 @@ def load_calls(files: list[tuple[Path, bool]], skipped: dict | None = None) -> l
                         continue
                     try:
                         _merge_record(calls, json.loads(line), agent, is_sub)
-                    except (ValueError, TypeError, AttributeError, OverflowError):
-                        skipped["records"] += 1
+                    except (ValueError, TypeError, AttributeError, OverflowError, RecursionError):
+                        skipped["records"] += 1  # RecursionError: a worker can write JSON nested past the limit
         except OSError:  # also a read error mid-file: what was read so far stays
             skipped["files"] += 1
     out = []
@@ -227,7 +227,32 @@ def cap_status(now: float | None = None, root: Path | None = None) -> dict | Non
     out.update(used=used, reached=used >= cap)
     if skipped.get("files") or skipped.get("records"):
         out["skipped"] = skipped
+    if skipped.get("files"):
+        out["warning"] = (f"worker meter could not read {skipped['files']} transcript file(s): "
+                          "used tokens may be undercounted")
     return out
+
+
+def cap_warnings(status: dict | None) -> list[str]:
+    """stderr lines for a cap that is configured but not (fully) enforced: invalid setting, meter failure,
+    unreadable transcript files. Empty when the cap is off or healthy."""
+    if not status:
+        return []
+    return [f"warning: {status[k]}" for k in ("error", "warning") if status.get(k)]
+
+
+def cap_line(status: dict | None) -> str:
+    """One `cimcime status` line with the cap state, so an unenforced cap leaves a visible trace."""
+    if status is None:
+        return "worker daily cap: off"
+    if status.get("cap") is None:
+        return f"worker daily cap: off ({status.get('error', 'not set')})"
+    if status.get("used") is None:
+        return f"worker daily cap: {status['cap']:,} tokens, used unknown ({status.get('error', 'meter failed')})"
+    state = "REACHED" if status.get("reached") else "ok"
+    extra = f"; {status['warning']}" if status.get("warning") else ""
+    return (f"worker daily cap: {status['used']:,} / {status['cap']:,} tokens today ({state}, "
+            f"resets {status['resets_at']}){extra}")
 
 
 # --- CLI ----------------------------------------------------------------------------------------------
@@ -252,8 +277,8 @@ def run(argv: list[str]) -> int:
     since_epoch = _epoch(a.since + "T00:00:00+00:00") if a.since else None
     report = daily(load_calls(project_files(root, since=since_epoch, subagents_only=True)), a.since)
     status = cap_status()
-    if status and status.get("error"):
-        print(f"warning: {status['error']}", file=sys.stderr)
+    for line in cap_warnings(status):
+        print(line, file=sys.stderr)
     if a.as_json:
         print(json.dumps({"days": report, "cap": status}, indent=2))
     else:

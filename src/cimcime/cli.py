@@ -527,8 +527,8 @@ def _local_command(argv: list[str]) -> int | None:
         except Exception as exc:  # noqa: BLE001 - belt and braces: cap_status never raises by contract
             cap = {"cap": None, "used": None, "reached": None,
                    "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
-        if cap and cap.get("error"):
-            print(f"warning: {cap['error']}", file=sys.stderr)
+        for line in worker_meter.cap_warnings(cap):
+            print(line, file=sys.stderr)
         from cimcime.config import fable_setting
 
         fable_on, fable_warning = fable_setting()

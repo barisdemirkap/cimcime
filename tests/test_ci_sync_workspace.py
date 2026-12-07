@@ -53,7 +53,9 @@ def live(tmp_path):
 
 
 def run(ws, sha, **extra):
-    env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "GITHUB_SHA": sha, "SYNC_TOKEN": "dummy", **extra}
+    # Drop the CI's own GITHUB_* (e.g. GITHUB_REF=refs/pull/N/merge) so only what a test sets applies.
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+    env = {**base, "GITHUB_WORKSPACE": str(ws), "GITHUB_SHA": sha, "SYNC_TOKEN": "dummy", **extra}
     return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
 
 

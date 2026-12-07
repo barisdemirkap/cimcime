@@ -10,3 +10,6 @@ cimcime.toml
 
 # Per-machine Claude Code settings (owner profile, personal hooks). Never commit.
 .claude/settings.local.json
+
+# Spike roots (scripts/spikes): scratch state, filler files, screen dumps
+.spikes/

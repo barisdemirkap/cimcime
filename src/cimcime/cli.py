@@ -586,8 +586,23 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import service
 
         sp = argparse.ArgumentParser(prog="cimcime service")
-        sp.add_argument("action", choices=["install", "uninstall", "status", "restart"])
+        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill"])
+        sp.add_argument("--dir", default=None, help="drill: scratch directory for the non-live drill unit (spike S6)")
         a = sp.parse_args(argv[1:])
+        if a.action == "drill":
+            from pathlib import Path
+
+            from cimcime import drill
+
+            if not a.dir:
+                sp.error("drill needs --dir <scratch directory>")
+            try:
+                ok, log = drill.rollback_drill(Path(a.dir).resolve(), service.build_spec())
+            except service.ServiceError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print(f"drill {'PASS' if ok else 'FAIL'}: log {log}")
+            return 0 if ok else 1
         try:
             if a.action == "install":
                 for item in service.install():
@@ -636,7 +651,21 @@ def _handoff_command(argv: list[str]) -> int:
     p.add_argument("--latest", action="store_true", help="print the newest stored brief instead of writing one")
     p.add_argument("--max-tokens", type=int, default=s.brief_max_tokens, help="hard size cap of the brief")
     p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--hook", action="store_true",
+                   help="with --latest: print the brief as SessionStart additionalContext (after a compaction); never fails")
     args = p.parse_args(argv)
+    if args.hook:
+        if not args.latest:
+            p.error("--hook needs --latest")
+        try:
+            text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}},
+                             ensure_ascii=False))
+            memory.log_hook("SessionStart", True, f"brief {memory.estimate_tokens(text)} tokens")
+        except Exception as exc:  # noqa: BLE001 - a hook must never take the session down
+            print(f"cimcime handoff: {type(exc).__name__}: {exc}", file=sys.stderr)
+            memory.log_hook("SessionStart", False, f"{type(exc).__name__}: {exc}")
+        return 0
     if args.latest:
         text = handoff.latest_text(memory.default_path(), stale_after_h=s.stale_brief_h, state_dir=state_dir())
         print(json.dumps({"brief": text}, ensure_ascii=False) if args.as_json else text)

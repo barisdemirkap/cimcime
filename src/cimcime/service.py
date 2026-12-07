@@ -7,6 +7,7 @@ One entry point, `cimcime service install|uninstall|status|restart`, installs tw
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -52,6 +53,14 @@ class ServiceError(RuntimeError):
 DEFAULT_MODEL = "opus"
 
 
+TELEGRAM_PLUGIN = "telegram@claude-plugins-official"
+AUTOCOMPACT_MIN = 100_000  # `claude --autocompact` refuses less (2.1.332 help)
+# Memory plan section 9, mode "compact": the drill and step 1 render these; legacy renders none of it.
+DRILL_LABEL = "com.cimcime.drill-channel"
+DRILL_MODEL = "haiku"
+DRILL_PROMPT = "Drill session. Reply with the single word ready and do nothing else."
+
+
 @dataclass(frozen=True)
 class Spec:
     workdir: Path
@@ -60,16 +69,52 @@ class Spec:
     path_env: str
     logs: Path
     model: str = ""  # `--model` alias; default_spec() fills DEFAULT_MODEL. Empty = Claude Code default
+    memory_mode: str = "legacy"  # [memory] mode; only "compact"/"budget" change the render
+    hard_tokens: int = 0  # [memory] hard_tokens, passed as --autocompact outside legacy
+    label: str = CHANNEL_LABEL
+    channels: bool = True  # False only for the drill unit: no --channels, Telegram plugin off
+    startup_prompt: str = STARTUP_PROMPT
+    env: tuple = ()  # extra (name, value) environment pairs, drill unit only
+
+    def settings(self) -> str:
+        if self.memory_mode == "legacy" and self.channels:
+            return CHANNEL_SETTINGS  # byte-identical to the render before memory modes
+        data: dict = {"enabledPlugins": {TELEGRAM_PLUGIN: self.channels}}
+        if self.memory_mode != "legacy":
+            hook = lambda sub: [{"type": "command", "command": f"{self.cimcime} {sub}"}]  # noqa: E731
+            data["hooks"] = {
+                "PreCompact": [{"hooks": hook("memory-snapshot --hook")}],
+                "PostCompact": [{"hooks": hook("memory-compact --hook")}],
+                "SessionStart": [{"matcher": "compact", "hooks": hook("handoff --latest --hook")}],
+            }
+        return json.dumps(data, separators=(",", ":"))
 
     def claude_args(self) -> list[str]:
-        args = [
-            self.claude, "--agent", "cimcime", "--settings", CHANNEL_SETTINGS,
-            "--channels", "plugin:telegram@claude-plugins-official",
-            "--append-system-prompt", CHANNEL_PROMPT,
-        ]
+        args = [self.claude, "--agent", "cimcime", "--settings", self.settings()]
+        if self.channels:
+            args += ["--channels", f"plugin:{TELEGRAM_PLUGIN}"]
+        args += ["--append-system-prompt", CHANNEL_PROMPT]
         if self.model:
             args += ["--model", self.model]
-        return args + [STARTUP_PROMPT]  # positional prompt last, after every flag value
+        if self.memory_mode != "legacy":
+            if self.hard_tokens < AUTOCOMPACT_MIN:
+                raise ServiceError(f"[memory] mode = {self.memory_mode!r} needs [memory] hard_tokens >= "
+                                   f"{AUTOCOMPACT_MIN} (got {self.hard_tokens})")
+            args += ["--autocompact", str(self.hard_tokens)]
+        return args + [self.startup_prompt]  # positional prompt last, after every flag value
+
+
+def memory_settings() -> tuple[str, int]:
+    """([memory] mode, [memory] hard_tokens) from cimcime.toml; legacy and 0 when absent."""
+    from cimcime.config import load_config, memory_mode
+
+    mode = memory_mode()[0]
+    try:
+        section = load_config().get("memory") or {}
+        hard = int(section.get("hard_tokens") or 0) if isinstance(section, dict) else 0
+    except (OSError, ValueError, TypeError):
+        hard = 0
+    return mode, hard
 
 
 def _sh_quote(s: str) -> str:
@@ -87,15 +132,16 @@ def channel_shell_command(spec: Spec, system: str) -> str:
 
 def render_launchd_channel(spec: Spec) -> str:
     cmd = escape(channel_shell_command(spec, "darwin"))
+    extra = "".join(f"<key>{escape(k)}</key><string>{escape(str(v))}</string>" for k, v in spec.env)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>{CHANNEL_LABEL}</string>
+  <key>Label</key><string>{escape(spec.label)}</string>
   <key>ProgramArguments</key>
   <array><string>/bin/sh</string><string>-c</string><string>{cmd}</string></array>
   <key>WorkingDirectory</key><string>{escape(str(spec.workdir))}</string>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(spec.path_env)}</string></dict>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{escape(spec.path_env)}</string>{extra}</dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>{escape(str(spec.logs / "channel.out"))}</string>
@@ -244,7 +290,9 @@ def build_spec() -> Spec:
     path_env = os.pathsep.join(dict.fromkeys(dirs + base.split(os.pathsep)))
     logs = data_dir() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    return Spec(Path.cwd(), claude, cim, path_env, logs, os.environ.get("CIMCIME_CLAUDE_MODEL", "").strip() or DEFAULT_MODEL)
+    mode, hard = memory_settings()
+    return Spec(Path.cwd(), claude, cim, path_env, logs, os.environ.get("CIMCIME_CLAUDE_MODEL", "").strip() or DEFAULT_MODEL,
+                memory_mode=mode, hard_tokens=hard)
 
 
 def install(spec: Spec | None = None) -> list[str]:
@@ -326,3 +374,50 @@ def restart() -> bool:
         _run(["schtasks", "/End", "/TN", WIN_CHANNEL], check=False)
         return _run(["schtasks", "/Run", "/TN", WIN_CHANNEL], check=False).returncode == 0
     return False
+
+
+# --- non-live drill unit (memory plan section 9, spike S6) --------------------------------------------
+
+LIVE_LABELS = (CHANNEL_LABEL, WATCHDOG_LABEL, CONTINUITY_LABEL)
+
+
+def drill_spec(base: Spec, root: Path, memory_mode: str = "legacy", hard_tokens: int = 0) -> Spec:
+    """The channel unit as a drill: its own label, scratch state/config/workdir/logs under `root`, no
+    `--channels` and the Telegram plugin off, the cheapest model, a one-line startup prompt."""
+    return Spec(root / "work", base.claude, base.cimcime, base.path_env, root / "logs", DRILL_MODEL,
+                memory_mode=memory_mode, hard_tokens=hard_tokens, label=DRILL_LABEL, channels=False,
+                startup_prompt=DRILL_PROMPT,
+                env=(("CIMCIME_STATE_DIR", str(root / "state")), ("CIMCIME_CONFIG", str(root / "cimcime.toml")),
+                     ("CIMCIME_MESSAGE_LOG", str(root / "state" / "messages.db"))))
+
+
+def _agents_dir(agents_dir: Path | None) -> Path:
+    return agents_dir if agents_dir is not None else Path.home() / "Library" / "LaunchAgents"
+
+
+def install_drill(spec: Spec, agents_dir: Path | None = None, run=None) -> Path:
+    """Write and load the drill plist (macOS only). Refuses any spec whose label is a live one."""
+    run = run or _run
+    if spec.label in LIVE_LABELS or spec.label != DRILL_LABEL or spec.channels:
+        raise ServiceError(f"drill install refused: label {spec.label!r} / channels={spec.channels} is not the drill unit")
+    agents = _agents_dir(agents_dir)
+    agents.mkdir(parents=True, exist_ok=True)
+    spec.logs.mkdir(parents=True, exist_ok=True)
+    spec.workdir.mkdir(parents=True, exist_ok=True)
+    p = agents / f"{DRILL_LABEL}.plist"
+    p.write_text(render_launchd_channel(spec), encoding="utf-8")
+    run(["launchctl", "unload", str(p)], check=False)
+    run(["launchctl", "load", str(p)])
+    return p
+
+
+def uninstall_drill(agents_dir: Path | None = None, run=None) -> None:
+    run = run or _run
+    p = _agents_dir(agents_dir) / f"{DRILL_LABEL}.plist"
+    run(["launchctl", "unload", str(p)], check=False)
+    p.unlink(missing_ok=True)
+
+
+def restart_drill(run=None) -> bool:
+    run = run or _run
+    return run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{DRILL_LABEL}"], check=False).returncode == 0

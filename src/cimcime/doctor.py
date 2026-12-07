@@ -52,6 +52,7 @@ def run_checks() -> list[Check]:
     checks += data_protection_checks()
     checks += backup_checks()
     checks.append(handoff_startup_check())
+    checks.append(memory_index_check())
     installed = installed_prompt_check()
     if installed is not None:
         checks.append(installed)
@@ -272,6 +273,35 @@ def linux_vm_checks(which=shutil.which, run=subprocess.run, user: str | None = N
     out.append(Check("linger", linger, "the service survives logout" if linger else "run `loginctl enable-linger $USER` or the service stops when you log out"))
     out.append(Check("claude auth", True, "on a VM sign in once with `claude` (device/URL login) or export ANTHROPIC_API_KEY (spend: your decision)", required=False))
     return out
+
+
+def memory_index_check(memory_path: Path | None = None, source: Path | None = None, now=None,
+                       mode: str | None = None) -> Check:
+    """Memory plan 1.2: the context index must keep up with the message log. Freshness is lag (age of the
+    oldest row not yet indexed), so a quiet day passes. Required: fails over 24 h, and when the index is
+    missing while the memory mode is not legacy; warns over 30 min. A stale index always says
+    `index stale`, never something that reads like an empty but healthy one."""
+    from cimcime import memory
+    from cimcime.config import memory_mode
+    from cimcime.message_log import default_path
+
+    memory_path = memory_path or memory.default_path()
+    source = source or default_path()
+    mode = mode or memory_mode()[0]
+    name = "memory index fresh"
+    try:
+        lag = memory.index_lag(memory_path, source, now)
+    except Exception as exc:  # noqa: BLE001 - an unreadable log is reported, not raised
+        return Check(name, False, f"cannot read the index or the message log ({type(exc).__name__}: {exc})")
+    if lag.state == "missing":
+        return Check(name, False, f"index missing at {memory_path} ({lag.rows_behind} rows not indexed): the "
+                                  "continuity driver creates it on its next pass", required=mode != "legacy")
+    if lag.state == "fresh":
+        return Check(name, True, f"{lag.rows_behind} rows behind, last fed {lag.last_fed_at or 'never recorded'}")
+    detail = (f"index stale: {lag.rows_behind} rows behind, oldest unindexed {lag.lag_s / 3600:.1f} h old, "
+              f"last fed {lag.last_fed_at or 'never recorded'}. Is the continuity driver running? "
+              "`cimcime memory-index` feeds it by hand")
+    return Check(name, False, detail, required=lag.state == "stale")
 
 
 def format_report(checks: list[Check]) -> str:

@@ -69,6 +69,31 @@ def fable_setting() -> tuple[bool, str | None]:
     return False, f"{source} = {raw!r} is not on/off: fable off"
 
 
+MEMORY_MODES = ("legacy", "compact", "budget")
+MEMORY_MODE_ENV_VAR = "CIMCIME_MEMORY_MODE"
+
+
+def memory_mode() -> tuple[str, str | None]:
+    """(mode, warning). `[memory] mode` in cimcime.toml (memory plan section 9), env CIMCIME_MEMORY_MODE
+    overrides. Absent or unreadable is "legacy", the behaviour of today: nothing in phase 0 acts on it
+    except the checks in `doctor`."""
+    raw: object = os.environ.get(MEMORY_MODE_ENV_VAR)
+    source = MEMORY_MODE_ENV_VAR
+    if raw is None:
+        try:
+            section = load_config().get("memory") or {}
+        except (OSError, ValueError) as exc:
+            return "legacy", f"config unreadable ({type(exc).__name__}): memory mode legacy"
+        raw = section.get("mode") if isinstance(section, dict) else None
+        source = "[memory] mode"
+        if raw is None:
+            return "legacy", None
+    text = str(raw).strip().lower()
+    if text in MEMORY_MODES:
+        return text, None
+    return "legacy", f"{source} = {raw!r} is not one of {', '.join(MEMORY_MODES)}: memory mode legacy"
+
+
 def _repo_from_git_remote() -> str | None:
     """Infer owner/name from the origin remote of the current checkout."""
     import re

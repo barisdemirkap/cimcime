@@ -142,6 +142,8 @@ def run_once(
     restart: Callable[[], bool] | None = None,
     refresh: Callable[[], str] | None = None,
     alarm: Callable[[str], bool] | None = None,
+    feed: Callable[[], dict] | None = None,
+    lag: Callable[[], object] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -195,6 +197,7 @@ def run_once(
     stall = ""
     if not dry_run:
         stall = _stall_alarm(queue, now, decision, reason, trace, state, alarm or send_alarm, queue_unreadable)
+        stall += _feed_index(feed or _default_feed, lag or _default_lag, state, now, alarm or send_alarm)
     d.mkdir(parents=True, exist_ok=True)
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
@@ -295,6 +298,48 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
     if sent:
         state["stall_alarm_sent_at"] = state["last_alarm_at"] = now
     return " stall-alarm=sent" if sent else " stall-alarm=failed"
+
+
+INDEX_ALARM_GAP_S = 86400  # memory plan 1.2: one index alarm a day at most
+
+
+def _default_feed() -> dict:
+    from cimcime import memory
+
+    return memory.feed(memory.default_path(), default_path())
+
+
+def _default_lag():
+    from cimcime import memory
+
+    return memory.index_lag(memory.default_path(), default_path())
+
+
+def _feed_index(feed, lag, state: dict, now: float, send) -> str:
+    """Feed the memory index (memory plan 1.2: a running, monitored process feeds it), then alarm once a
+    day when lag still exceeds LAG_ALARM_S. Returns a log suffix. Never breaks the pass."""
+    from cimcime import memory
+
+    try:
+        out = f" index=+{int(feed().get('added', 0))}"
+    except Exception as e:  # noqa: BLE001
+        out = f" index=error {type(e).__name__}"
+    try:
+        current = lag()
+    except Exception as e:  # noqa: BLE001
+        return out + f" lag=error {type(e).__name__}"
+    out += f" lag={current.lag_s / 60:.0f}m"
+    if current.lag_s <= memory.LAG_ALARM_S:
+        return out
+    last = state.get("index_alarm_at")
+    if isinstance(last, (int, float)) and now - last < INDEX_ALARM_GAP_S:
+        return out
+    sent = _send(send, f"Cimcime: memory index stale: {current.rows_behind} rows not indexed, the oldest "
+                       f"{current.lag_s / 3600:.1f} h old (last fed {current.last_fed_at or 'never recorded'}). "
+                       "The continuity driver feeds it every 5 minutes; see `cimcime doctor`.")
+    if sent:
+        state["index_alarm_at"] = now
+    return out + (" index-alarm=sent" if sent else " index-alarm=failed")
 
 
 def send_alarm(text: str) -> bool:

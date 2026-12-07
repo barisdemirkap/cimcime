@@ -290,6 +290,13 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
     except Exception as exc:  # status must never crash
         out.append(f"agent dispatches: unknown ({type(exc).__name__})")
 
+    try:
+        from cimcime import memory
+
+        out.append(memory.status_line(memory.index_lag(memory.default_path(), default_path(), now), now))
+    except Exception as exc:  # status must never crash
+        out.append(f"memory index: unknown ({type(exc).__name__})")
+
     un = watchdog.oldest_unanswered(default_path(), now)
     out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}")
     try:

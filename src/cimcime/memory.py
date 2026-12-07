@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS embeddings(
   chunk_id INTEGER PRIMARY KEY REFERENCES chunks ON DELETE CASCADE,
   model TEXT NOT NULL, dim INTEGER NOT NULL, vec BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS archives_session ON archives(session_id, id);
+CREATE TABLE IF NOT EXISTS feeds(
+  source TEXT PRIMARY KEY, fed_at TEXT NOT NULL, added INTEGER NOT NULL);
 """
 
 COMPACT_SOURCE = "claude-code:PostCompact"
@@ -406,6 +408,15 @@ class Memory:
             src.close()
         self._conn.commit()
         return {"added": added, "pruned": self.prune()}
+
+    def record_feed(self, source: str, added: int) -> None:
+        """Watermark: when `source` was last ingested (memory plan 1.2: `status` prints it)."""
+        self._conn.execute(
+            "INSERT INTO feeds(source, fed_at, added) VALUES (?, ?, ?)"
+            " ON CONFLICT(source) DO UPDATE SET fed_at = excluded.fed_at, added = excluded.added",
+            (source, self._now().astimezone(timezone.utc).isoformat(), added),
+        )
+        self._conn.commit()
 
     def prune(self) -> int:
         """Retention: drop chunks, summaries and archives older than RETENTION_DAYS."""
@@ -851,3 +862,108 @@ class Memory:
             if len(block) > 1:
                 body += block
         return head + "\n".join(body).lstrip("\n") + "\n" + tail
+
+
+# --- feed and freshness (memory plan 1.2, phase 0) ---------------------------------------------------
+
+FEED_SOURCE = "message-log"  # messages and decisions, both in the message log database
+LAG_WARN_S = 30 * 60  # `status` says STALE and `doctor` warns above this
+LAG_ALARM_S = 2 * 3600  # the continuity driver sends one Telegram alarm a day above this
+LAG_FAIL_S = 24 * 3600  # `doctor` fails (required check) above this
+
+
+@dataclass(frozen=True)
+class IndexLag:
+    """Freshness is lag, not age: `lag_s` is the age of the oldest source row (message or decision) that
+    is not in the index yet, 0 when everything is in. A quiet day is never stale."""
+
+    state: str  # fresh | warn | stale | missing
+    rows_behind: int
+    lag_s: float
+    oldest_at: str | None  # sent_at / decided_at of the oldest row not yet indexed
+    last_fed_at: str | None  # watermark written by feed(); None when never recorded
+
+
+def lag_state(lag_s: float) -> str:
+    if lag_s > LAG_FAIL_S:
+        return "stale"
+    return "warn" if lag_s > LAG_WARN_S else "fresh"
+
+
+def feed(memory_path: Path, source: Path, now: Callable[[], datetime] | None = None) -> dict:
+    """Incremental ingest of the message log into the index plus the watermark. Keyword only: never
+    calls an embedder (the continuity driver runs this every pass and must stay fast and offline)."""
+    mem = Memory(memory_path, now=now)
+    try:
+        out = mem.index(source)
+        mem.record_feed(FEED_SOURCE, out["added"])
+        return out
+    finally:
+        mem.close()
+
+
+def index_lag(memory_path: Path, source: Path, now: datetime | None = None) -> IndexLag:
+    """How far the index is behind the message log. Read-only on both databases. Rows that index() skips
+    on purpose (blank text, older than RETENTION_DAYS) are never counted as behind."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=RETENTION_DAYS)).astimezone(timezone.utc).isoformat()
+    src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        rows: list[tuple[str, str, str]] = []
+        if "messages" in tables:
+            rows += [("messages", str(i), _utc(at)) for i, at, text in
+                     src.execute("SELECT id, sent_at, text FROM messages") if text.strip()]
+        if "decisions" in tables:
+            rows += [("decisions", str(i), _utc(at)) for i, at in src.execute("SELECT id, decided_at FROM decisions")]
+    finally:
+        src.close()
+    rows = [r for r in rows if r[2] >= cutoff]
+    if not memory_path.exists():
+        oldest = min((r[2] for r in rows), default=None)
+        return IndexLag("missing", len(rows), _age_s(oldest, now), oldest, None)
+    con = sqlite3.connect(f"file:{memory_path}?mode=ro", uri=True)
+    try:
+        have = set(con.execute("SELECT DISTINCT source_table, source_id FROM chunks"))
+        try:
+            fed = con.execute("SELECT fed_at FROM feeds WHERE source = ?", (FEED_SOURCE,)).fetchone()
+        except sqlite3.OperationalError:  # an index created before the feeds table
+            fed = None
+    finally:
+        con.close()
+    behind = [r for r in rows if (r[0], r[1]) not in have]
+    oldest = min((r[2] for r in behind), default=None)
+    lag = _age_s(oldest, now)
+    return IndexLag(lag_state(lag), len(behind), lag, oldest, fed[0] if fed else None)
+
+
+def _age_s(at: str | None, now: datetime) -> float:
+    if not at:
+        return 0.0
+    try:
+        return max(0.0, (now - datetime.fromisoformat(at)).total_seconds())
+    except ValueError:
+        return 0.0
+
+
+def _ago(at: str | None, now: datetime) -> str:
+    if not at:
+        return "never recorded"
+    s = _age_s(at, now)
+    if s < 3600:
+        return f"{s / 60:.0f} min ago"
+    if s < 2 * 86400:
+        return f"{s / 3600:.0f} h ago"
+    return at[:10]
+
+
+def status_line(lag: IndexLag, now: datetime | None = None) -> str:
+    """One `cimcime status` line: `memory index: 0 rows behind, fed 2 min ago`; over LAG_WARN_S it says
+    STALE with the rows behind, the age of the oldest one and the last feed."""
+    now = now or datetime.now(timezone.utc)
+    if lag.state == "missing":
+        return f"memory index MISSING: {lag.rows_behind} rows not indexed"
+    if lag.state == "fresh":
+        return f"memory index: {lag.rows_behind} rows behind, fed {_ago(lag.last_fed_at, now)}"
+    return (f"memory index STALE: {lag.rows_behind} rows behind, oldest {lag.lag_s / 3600:.1f} h, "
+            f"last fed {_ago(lag.last_fed_at, now)}")

@@ -74,10 +74,12 @@ on it. Run it this way (ADR-0024):
      approves the decision at the cycle checkpoint first (then `queue done` it with that note).
      A refused review is never skipped and the decision is not acted on meanwhile.
    - Exit 2: fix the input (usually the file is too long) and run it again.
-3. When the board returns, run `council status <run>`. If `over_budget` is true, say so in your next
-   message to the owner. If the board returned `REFUSED: plan-stale`, start again from step 2. If it
-   returned `REVIEW FAILED` or nothing, run `council abandon <run>` and queue one re-run
-   (`--rerun-of <run>`); do not re-dispatch now.
+3. When the board returns, whatever it returned, run `council status <run>`. If `status` is not
+   `finished` or `abandoned`, run `council abandon <run>`: an `OUT OF SCOPE`, `REFUSED` or helper-error
+   return, or no return at all, leaves the run open, and an open run refuses every new review
+   (`council-busy`) for 45 minutes. If `over_budget` is true, say so in your next message to the owner.
+   If the board returned `REFUSED: plan-stale`, start again from step 2. If it returned
+   `REVIEW FAILED` or nothing, queue one re-run (`--rerun-of <run>`); do not re-dispatch now.
 4. After you revise a decision, one re-run: `council start ... --rerun-of <run>`. More than one only if
    the owner asks (`--owner-asked`, which also lifts the three-councils-a-day limit).
 

@@ -310,6 +310,19 @@ def test_busy_lock_holds_for_45_minutes(env, capsys, monkeypatch):
     assert _state(env, first["run"])["status"] == "started"
 
 
+def test_helper_error_path_releases_lock_on_abandon(env, capsys, monkeypatch):
+    """board.md: ingest exit 2 means continue as synthesize; the run stays open until Cimcime abandons it."""
+    run = _briefed(capsys, monkeypatch, env)
+    assert _cmd(capsys, monkeypatch, "ingest", run, stdin="=== board-coo ===\nx\n")[0] == 2
+    assert _cmd(capsys, monkeypatch, "finish", run)[0] == 2
+    _, st, _ = _cmd(capsys, monkeypatch, "status", run)
+    assert st["status"] == "briefed"
+    assert _start(capsys, monkeypatch, _decision(env))[1]["reason"].startswith("council-busy")
+    assert _cmd(capsys, monkeypatch, "abandon", run)[1]["status"] == "abandoned"
+    code, out, _ = _start(capsys, monkeypatch, _decision(env))
+    assert code == 0 and out["refused"] is False
+
+
 def test_foreign_state_files_are_skipped(env, capsys, monkeypatch):
     root = env / "state" / "council"
     for name, content in (("20260101-000000-aaaa", "[1, 2]"), ("20260101-000000-bbbb", '{"status": "started"}')):

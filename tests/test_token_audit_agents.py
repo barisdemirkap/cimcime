@@ -20,7 +20,8 @@ def test_lean_worker_agent():
 
 def test_orchestrator_prompt_is_short_and_keeps_its_rules():
     text = (REPO / ".claude" / "agents" / "cimcime.md").read_text(encoding="utf-8")
-    assert len(text) < 12_000
+    # 13k, not 10k: the owner's never-skip rules stay inline (review of PR #211 restored the ones the cut dropped).
+    assert len(text) < 13_000
     for rule in ("Message log (never skip)", "Decision log (never skip)", "Model picker (owner m2332)",
                  "Usage guard", "usage-check", "stop_dev", "Operational claims (owner 2026-12-04",
                  "Approval gates (ADR-0001)", "Language (owner rule", "turkish-translator", "stage-english",

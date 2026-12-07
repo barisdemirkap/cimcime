@@ -525,13 +525,18 @@ def _local_command(argv: list[str]) -> int | None:
                    "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
         if cap and cap.get("error"):
             print(f"warning: {cap['error']}", file=sys.stderr)
+        from cimcime.config import fable_setting
+
+        fable_on, fable_warning = fable_setting()
+        if fable_warning:
+            print(f"warning: {fable_warning}", file=sys.stderr)
         try:
             r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by,
-                             worker_cap_reached=bool(cap and cap.get("reached")))
+                             worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on)
         except ValueError as e:
             print(json.dumps({"error": str(e), "verdict": verdict}))
             return 2
-        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict}
+        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
         if cap is not None:
             out["worker_cap"] = cap
         if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:

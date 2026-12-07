@@ -65,3 +65,9 @@ edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus ->
 ## Decisions (owner m2278)
 
 Kind `decision` (and the other Fable kinds) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
+
+## Fable on/off (owner m3198)
+`[models] fable = false` in cimcime.toml (env `CIMCIME_FABLE=on|off` overrides; absent = on, unreadable = off
+with a warning) makes `model-select` never return fable: what would be fable is opus, and with usage normal a
+review of opus-built work (`self_review`) stays on opus instead of being refused. Cheaper tiers are unchanged.
+The output JSON carries `"fable": true|false`.

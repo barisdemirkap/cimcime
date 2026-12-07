@@ -41,6 +41,34 @@ def load_config() -> dict:
     return {}
 
 
+FABLE_ENV_VAR = "CIMCIME_FABLE"
+
+
+def fable_setting() -> tuple[bool, str | None]:
+    """(enabled, warning). `[models] fable = true|false` in cimcime.toml, env CIMCIME_FABLE (on/off, true/false,
+    1/0) overrides. Absent is on (the behaviour before the switch); an unreadable value is OFF with a warning,
+    because the switch exists to save tokens (owner m3198)."""
+    raw: object = os.environ.get(FABLE_ENV_VAR)
+    source = FABLE_ENV_VAR
+    if raw is None:
+        try:
+            models = load_config().get("models") or {}
+        except (OSError, ValueError) as exc:
+            return False, f"config unreadable ({type(exc).__name__}): fable off"
+        raw = models.get("fable") if isinstance(models, dict) else None
+        source = "[models] fable"
+        if raw is None:
+            return True, None
+    if isinstance(raw, bool):
+        return raw, None
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "on", "yes"):
+        return True, None
+    if text in ("0", "false", "off", "no"):
+        return False, None
+    return False, f"{source} = {raw!r} is not on/off: fable off"
+
+
 def _repo_from_git_remote() -> str | None:
     """Infer owner/name from the origin remote of the current checkout."""
     import re

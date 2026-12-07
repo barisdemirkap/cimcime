@@ -17,3 +17,9 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # [workers]
 # daily_token_cap = 0
 # transcript_dir = "~/.claude/projects/<slug of the session's working directory>"
+
+# Fable on/off (owner m3198, token optimization). false: model-select never returns fable; what would be
+# fable (decision/architecture/design/data_model/complex_problem/self_review, very_high, pinned:fable) is
+# opus. Absent is on. An unreadable value is off with a warning. Env override: CIMCIME_FABLE=on|off.
+# [models]
+# fable = false

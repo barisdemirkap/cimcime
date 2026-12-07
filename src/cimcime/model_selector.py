@@ -40,23 +40,32 @@ class Selection:
 WORKER_CAP_REASON = "worker-daily-cap"
 
 
+FABLE_OFF_NOTE = "fable off ([models] fable = false, owner m3198)"
+
+
 def select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None = None,
-                 worker_cap_reached: bool = False) -> Selection:
+                 worker_cap_reached: bool = False, fable_enabled: bool = True) -> Selection:
     """built_by: the model that built the work under review; the result never equals it (a reviewer is
     not the builder). self_review defaults it to opus, the model the Cimcime session runs on (m2334).
-    worker_cap_reached: the caller's daily worker token cap is used up (ADR-0023); off by default."""
-    sel = _select_model(kind, complexity, risk, verdict, built_by)
+    worker_cap_reached: the caller's daily worker token cap is used up (ADR-0023); off by default.
+    fable_enabled: False (owner m3198, token optimization) never returns fable: what would be fable is opus,
+    and with usage normal a review of opus-built work stays on opus when no other allowed tier exists
+    (not refused; from watch on it is still refused as before)."""
+    sel = _select_model(kind, complexity, risk, verdict, built_by, fable_enabled)
     if worker_cap_reached and not sel.refused and not kind.startswith("pinned:") and kind not in SMALL_OK_AT_STOP_DEV:
         return Selection(None, f"{WORKER_CAP_REASON}: daily worker token cap reached ({kind} refused): queue it", True)
     return sel
 
 
-def _select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None) -> Selection:
+def _select_model(kind: str, complexity: str, risk: str, verdict: str, built_by: str | None,
+                  fable_enabled: bool = True) -> Selection:
     if built_by is None and kind == "self_review":
         built_by = "opus"
     if built_by is not None and built_by not in LADDER:
         raise ValueError(f"built_by must be one of {LADDER}, got {built_by!r}")
     sel = _select(kind, complexity, risk, verdict)
+    if not fable_enabled and sel.model == "fable":
+        sel = Selection("opus", f"{sel.reason}; {FABLE_OFF_NOTE}: opus")
     if sel.refused or built_by is None or sel.model != built_by:
         return sel
     i = LADDER.index(sel.model)
@@ -65,9 +74,12 @@ def _select_model(kind: str, complexity: str, risk: str, verdict: str, built_by:
     order = (i + 1, i - 1) if verdict == "normal" else (i - 1, i + 1)
     floor = LADDER.index("opus") if kind in FABLE_KINDS else 0
     for j in order:
-        if not floor <= j < len(LADDER) or (LADDER[j] == "fable" and verdict != "normal"):
+        if not floor <= j < len(LADDER) or (LADDER[j] == "fable" and (verdict != "normal" or not fable_enabled)):
             continue
         return Selection(LADDER[j], f"{sel.reason}; {sel.model} built it, reviewer moved to {LADDER[j]}")
+    if not fable_enabled and verdict == "normal":
+        return Selection(sel.model, f"{sel.reason}; {FABLE_OFF_NOTE}: no other allowed tier, stays on {sel.model} "
+                                    f"(same tier as the builder)")
     return Selection(None, f"{sel.reason}; built by {built_by}, no other allowed tier under usage verdict "
                            f"{verdict}: refused, queue it", True)
 

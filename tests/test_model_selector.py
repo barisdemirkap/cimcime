@@ -3,6 +3,12 @@ import pytest
 from cimcime.model_selector import Selection, select_model
 
 
+@pytest.fixture(autouse=True)
+def _fable_on(monkeypatch):
+    # The CLI tests below assume Fable on; the live machine config may switch it off (owner m3198).
+    monkeypatch.setenv("CIMCIME_FABLE", "on")
+
+
 def sel(kind, complexity="med", risk="low", verdict="normal"):
     return select_model(kind, complexity, risk, verdict)
 
@@ -220,3 +226,77 @@ def test_fable_kinds(kind):
     # self_review: Cimcime (opus) built the work, so opus cannot review it; below opus is not allowed.
     assert watch.refused if kind == "self_review" else watch.model == "opus"
     assert select_model(kind, "med", "low", "defer").refused
+
+
+# --- Fable on/off switch (owner m3198, token optimization) ------------------------------------------------
+
+FABLE_KINDS_ALL = ["decision", "architecture", "design", "data_model", "complex_problem", "self_review"]
+
+
+@pytest.mark.parametrize("kind", FABLE_KINDS_ALL)
+def test_fable_off_fable_kinds_go_to_opus(kind):
+    s = select_model(kind, "med", "low", "normal", fable_enabled=False)
+    assert s.model == "opus" and not s.refused and "fable off" in s.reason
+
+
+def test_fable_off_never_returns_fable():
+    import itertools
+
+    from cimcime.model_selector import COMPLEXITY, KIND_TIER, RISK, VERDICTS
+    kinds = list(KIND_TIER) + FABLE_KINDS_ALL + ["pinned:fable", "pinned:opus", "pinned:sonnet", "pinned:haiku"]
+    for kind, c, r, v, b in itertools.product(kinds, COMPLEXITY, RISK, VERDICTS, [None, "opus", "sonnet"]):
+        assert select_model(kind, c, r, v, built_by=b, fable_enabled=False).model != "fable", (kind, c, r, v, b)
+
+
+def test_fable_off_pinned_fable_is_opus():
+    assert select_model("pinned:fable", "med", "low", "normal", fable_enabled=False).model == "opus"
+
+
+def test_fable_off_very_high_is_opus():
+    assert select_model("security", "very_high", "low", "normal", fable_enabled=False).model == "opus"
+
+
+def test_fable_off_review_of_opus_work_moves_down_not_up():
+    # review is not a Fable kind: the reviewer steps away from opus to sonnet instead of up to fable
+    assert select_model("review", "med", "low", "normal", built_by="opus", fable_enabled=False).model == "sonnet"
+
+
+def test_fable_off_self_review_stays_on_opus_when_normal_refused_at_watch():
+    s = select_model("self_review", "med", "low", "normal", fable_enabled=False)
+    assert s.model == "opus" and not s.refused
+    assert select_model("self_review", "med", "low", "watch", fable_enabled=False).refused
+
+
+def test_fable_off_leaves_cheap_tiers_alone():
+    assert select_model("translation", "low", "low", "normal", fable_enabled=False).model == "haiku"
+    assert select_model("edit", "med", "low", "normal", fable_enabled=False).model == "sonnet"
+
+
+@pytest.mark.parametrize("value,expected", [("off", False), ("false", False), ("0", False), ("on", True),
+                                            ("true", True), ("1", True), ("maybe", False)])
+def test_fable_env_switch(monkeypatch, value, expected):
+    from cimcime.config import fable_setting
+    monkeypatch.setenv("CIMCIME_FABLE", value)
+    on, warning = fable_setting()
+    assert on is expected and (warning is not None) == (value == "maybe")
+
+
+@pytest.mark.parametrize("body,expected", [("[models]\nfable = false\n", False), ("[models]\nfable = true\n", True),
+                                           ("[remote.x]\nhost = 'h'\n", True), ("[models]\nfable = 'off'\n", False)])
+def test_fable_config_switch(monkeypatch, tmp_path, body, expected):
+    from cimcime.config import fable_setting
+    monkeypatch.delenv("CIMCIME_FABLE", raising=False)
+    cfg = tmp_path / "cimcime.toml"
+    cfg.write_text(body)
+    monkeypatch.setenv("CIMCIME_CONFIG", str(cfg))
+    assert fable_setting()[0] is expected
+
+
+def test_cli_model_select_fable_off(monkeypatch, capsys):
+    import json
+
+    from cimcime.cli import _local_command as main
+    monkeypatch.setenv("CIMCIME_FABLE", "off")
+    assert main(["model-select", "architecture", "--verdict", "normal"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["model"] == "opus" and out["fable"] is False

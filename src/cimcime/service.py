@@ -37,10 +37,12 @@ CHANNEL_PROMPT = (
 # continuity nudge, watchdog restart) passes this as the initial prompt. Without it a restarted
 # session sat idle until the owner wrote (2026-12-04: 25 nudges, zero self-started sessions).
 # No single quotes: scripts/com.cimcime.telegram-channel.plist single-quotes the same text.
+# One `session-start` call replaces four startup round trips (token audit 2026-12-07, item 6). The step
+# names stay in the text: doctor's handoff check and the tests look for them, in this order.
 STARTUP_PROMPT = (
-    "Session start. Run your startup protocol now: unanswered-messages first, then handoff --latest, then open-decisions, "
-    "then queue next, and keep working through the queue. Verify state with a live check before "
-    "you report it."
+    "Session start. Run your startup protocol now: one call to cimcime session-start (unanswered-messages "
+    "first, then handoff --latest, then open-decisions --compact, then queue next, which claims the item), "
+    "then keep working through the queue. Verify state with a live check before you report it."
 )
 CHANNEL_SETTINGS = '{"enabledPlugins":{"telegram@claude-plugins-official":true}}'
 

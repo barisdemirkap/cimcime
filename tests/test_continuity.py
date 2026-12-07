@@ -937,9 +937,9 @@ def test_cli_queue_await_list_and_release(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["status"] == "awaiting_owner"
     _local_command(["queue", "list"])
     out = json.loads(capsys.readouterr().out)
-    # `items` keeps awaiting items too (old readers still see them); `awaiting_owner` lists them apart
-    assert [i["id"] for i in out["items"]] == [1, 2] and [i["id"] for i in out["awaiting_owner"]] == [1]
-    assert out["items"][0]["status"] == "awaiting_owner" and out["awaiting_owner"][0]["age"] == "awaiting 0 min"
+    # each item appears once: awaiting ones only under `awaiting_owner` (token audit item 6)
+    assert [i["id"] for i in out["items"]] == [2] and [i["id"] for i in out["awaiting_owner"]] == [1]
+    assert out["awaiting_owner"][0]["status"] == "awaiting_owner" and out["awaiting_owner"][0]["age"] == "awaiting 0 min"
     assert out["awaiting_owner"][0]["note"] == "decision 640: owner yes"
     _local_command(["queue", "next"])
     assert json.loads(capsys.readouterr().out)["id"] == 2

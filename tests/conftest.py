@@ -60,3 +60,9 @@ def _memory_mode_legacy(monkeypatch):
 def _worker_cap_off(monkeypatch):
     """The real cimcime.toml may turn the worker daily cap on (ADR-0023); tests start with it off."""
     monkeypatch.setenv("CIMCIME_WORKER_DAILY_CAP", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_pick_log(monkeypatch, tmp_path_factory):
+    """`model-select` appends every pick to a log (worker meter); tests must not write the real one."""
+    monkeypatch.setenv("CIMCIME_PICK_LOG", str(tmp_path_factory.mktemp("picks") / "model-picks.jsonl"))

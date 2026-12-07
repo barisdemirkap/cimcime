@@ -70,10 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     log_message.add_argument("text")
     log_message.add_argument("--message-id")
     log_message.add_argument("--sent-at")
+    log_message.add_argument("-q", "--quiet", action="store_true", help='print only {"ok":true,"id":N}')
 
     stage_en = subparsers.add_parser("stage-english", help="English copy of the next Telegram reply, logged by the reply hook instead of the sent text")
     stage_en.add_argument("chat_id")
     stage_en.add_argument("text")
+    stage_en.add_argument("-q", "--quiet", action="store_true", help='print only {"ok":true}')
 
     recent_messages = subparsers.add_parser("recent-messages")
     recent_messages.add_argument("chat_id")
@@ -195,21 +197,27 @@ def _handle_seed(store: StateStore, args: argparse.Namespace) -> dict:
 
 
 def _handle_log_message(store: StateStore, args: argparse.Namespace) -> dict:
-    """Appends one Telegram message to the local message log (not the GitHub-backed store)."""
-    MessageLog(default_path()).log(
+    """Appends one Telegram message to the local message log (not the GitHub-backed store).
+    --quiet: {"ok": true, "id": <row id, null when the message was already logged>}."""
+    row_id = MessageLog(default_path()).log(
         args.chat_id,
         Direction(args.direction),
         args.text,
         message_id=args.message_id,
         sent_at=args.sent_at,
     )
+    if getattr(args, "quiet", False):
+        return {"ok": True, "id": row_id}
     return {"logged": True}
 
 
 def _handle_stage_english(store: StateStore, args: argparse.Namespace) -> dict:
     """Stages the English version of the next reply; the PostToolUse reply hook logs it instead."""
     from cimcime.telegram_reply_hook import STAGE_TTL_S, stage_english
-    return {"staged": str(stage_english(args.chat_id, args.text)), "ttl_s": STAGE_TTL_S}
+    staged = stage_english(args.chat_id, args.text)
+    if getattr(args, "quiet", False):
+        return {"ok": True}
+    return {"staged": str(staged), "ttl_s": STAGE_TTL_S}
 
 
 def _handle_recent_messages(store: StateStore, args: argparse.Namespace) -> dict:
@@ -325,7 +333,10 @@ def _queue_parser() -> argparse.ArgumentParser:
     """Pure parser for `cimcime queue` (also used by validate_args)."""
     p = argparse.ArgumentParser(prog="cimcime queue")
     sub = p.add_subparsers(dest="action", required=True)
-    a = sub.add_parser("add")
+    # --quiet on the writes: {"ok": true, "id": N} instead of the whole item (token budget, audit item 2)
+    quiet = argparse.ArgumentParser(add_help=False)
+    quiet.add_argument("-q", "--quiet", action="store_true", help='print only {"ok":true,"id":N}')
+    a = sub.add_parser("add", parents=[quiet])
     a.add_argument("task")
     a.add_argument("--priority", type=int, default=0)
     a.add_argument("--not-before", dest="not_before")
@@ -334,17 +345,17 @@ def _queue_parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list")
     ls.add_argument("--all", action="store_true")
     sub.add_parser("next")
-    d = sub.add_parser("done")
+    d = sub.add_parser("done", parents=[quiet])
     d.add_argument("id", type=int)
     d.add_argument("--note")
-    df = sub.add_parser("defer")
+    df = sub.add_parser("defer", parents=[quiet])
     df.add_argument("id", type=int)
     df.add_argument("--until", required=True)
     df.add_argument("--note")
-    aw = sub.add_parser("await", help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
+    aw = sub.add_parser("await", parents=[quiet], help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
     aw.add_argument("id", type=int)
     aw.add_argument("--note", help="what the owner has to answer, e.g. the decision or message id")
-    rl = sub.add_parser("release", help="the owner answered: an awaiting item goes back to pending")
+    rl = sub.add_parser("release", parents=[quiet], help="the owner answered: an awaiting item goes back to pending")
     rl.add_argument("id", type=int)
     rl.add_argument("--note")
     sub.add_parser("pause")
@@ -365,11 +376,11 @@ def _queue_command(argv: list[str]) -> int:
             nb = parse_when(args.not_before) if args.not_before else None
             out = q.add(args.task, args.priority, nb, args.project, source=args.source)
         elif args.action == "list":
-            # `items` keeps every open item, awaiting ones included (backward compatible for old readers);
-            # `awaiting_owner` repeats those apart, each with its age, so a stale ask is visible.
+            # Each item appears once: awaiting ones only under `awaiting_owner`, with their age, so a stale
+            # ask is visible; `items` holds the rest (it used to repeat the awaiting rows).
             items = q.list(args.all)
             now = time.time()
-            out = {"paused": q.paused(), "items": items,
+            out = {"paused": q.paused(), "items": [i for i in items if i["status"] != AWAITING_OWNER],
                    "awaiting_owner": [{**i, "age": awaiting_age(i, now)} for i in items if i["status"] == AWAITING_OWNER]}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
@@ -389,8 +400,19 @@ def _queue_command(argv: list[str]) -> int:
     except (KeyError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    if getattr(args, "quiet", False):
+        out = _quiet_item(out)
     print(json.dumps(out))
     return 0
+
+
+def _quiet_item(item: dict) -> dict:
+    """The short form of a queue write: id and status, plus the linked decision's id and status."""
+    short = {"ok": True, "id": item.get("id"), "status": item.get("status")}
+    decision = item.get("decision")
+    if isinstance(decision, dict):
+        short["decision"] = {k: decision.get(k) for k in ("id", "status", "error") if decision.get(k) is not None}
+    return short
 
 
 def _close_linked_decision(item: dict, note: str | None) -> dict:
@@ -414,6 +436,8 @@ def _decision_command(argv: list[str]) -> int:
     sub = p.add_subparsers(dest="command", required=True)
     o = sub.add_parser("open-decisions", help="open decisions, oldest first, with their queue item state")
     o.add_argument("--project")
+    o.add_argument("--compact", action="store_true",
+                   help="inconsistent rows in full, the rest as id, project, queue state and the first 100 chars")
     d = sub.add_parser("decision")
     dsub = d.add_subparsers(dest="action", required=True)
     c = dsub.add_parser("close", help="mark an open decision done by other means")
@@ -427,7 +451,8 @@ def _decision_command(argv: list[str]) -> int:
     try:
         if args.command == "open-decisions":
             rows = followthrough.open_decisions(log, q, args.project)
-            out: dict = {"decisions": rows, "inconsistent": sum(1 for r in rows if r["inconsistent"])}
+            out: dict = {"decisions": followthrough.compact_rows(rows) if args.compact else rows,
+                         "inconsistent": sum(1 for r in rows if r["inconsistent"])}
         elif args.action == "close":
             out = followthrough.close_decision(log, q, args.id, args.evidence)
         else:
@@ -512,6 +537,8 @@ def _local_command(argv: list[str]) -> int | None:
         mp.add_argument("--risk", choices=RISK, default="low")
         mp.add_argument("--verdict", choices=VERDICTS, default=None, help="default: the live usage-check verdict")
         mp.add_argument("--built-by", default=None, help="model that built the work under review; result differs")
+        mp.add_argument("-q", "--quiet", action="store_true",
+                        help='print only {"model": ...} when not refused (a refusal still prints everything)')
         a = mp.parse_args(argv[1:])
         verdict = a.verdict
         if verdict is None:
@@ -540,12 +567,15 @@ def _local_command(argv: list[str]) -> int | None:
         except ValueError as e:
             print(json.dumps({"error": str(e), "verdict": verdict}))
             return 2
+        worker_meter.log_pick(a.kind, a.complexity, a.risk, verdict, r.model, r.refused, built_by=a.built_by)
         out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
         if cap is not None:
             out["worker_cap"] = cap
         if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:
             # queue the job with --not-before <resets_at>: nothing is due again before the cap resets
             out["resets_at"], out["resets_at_epoch"] = cap["resets_at"], cap["resets_at_epoch"]
+        if a.quiet and not r.refused:
+            out = {"model": r.model}
         print(json.dumps(out))
         return 1 if r.refused else 0
     if argv[0] == "continuity":
@@ -572,6 +602,8 @@ def _local_command(argv: list[str]) -> int | None:
         return 0
     if argv[0] == "queue":
         return _queue_command(argv[1:])
+    if argv[0] == "session-start":
+        return _session_start_command(argv[1:])
     if argv[0] == "status":
         from cimcime.monitor import snapshot
 
@@ -637,6 +669,12 @@ def _local_command(argv: list[str]) -> int | None:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def _session_start_command(argv: list[str]) -> int:
+    from cimcime import session_start
+
+    return session_start.run(argv)
 
 
 def _handoff_command(argv: list[str]) -> int:
@@ -738,7 +776,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff", "worker-meter", "usage-calibrate", "council", "context-report",
+    "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

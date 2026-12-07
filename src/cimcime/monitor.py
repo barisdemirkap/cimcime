@@ -312,6 +312,12 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
         out.append(worker_meter.cap_line(worker_meter.cap_status(now.timestamp())))
     except Exception as exc:  # status must never crash
         out.append(f"worker daily cap: unknown ({type(exc).__name__})")
+    try:
+        from cimcime import worker_meter
+
+        out.append(worker_meter.pick_line(worker_meter.pick_summary(7, now.timestamp())))
+    except Exception as exc:  # status must never crash
+        out.append(f"model picks: unknown ({type(exc).__name__})")
     health = _tail(data_dir() / "logs" / "health.log", 3)
     out.append("watchdog health (last 3):")
     out += [f"  {h}" for h in health] or ["  (no health.log yet)"]

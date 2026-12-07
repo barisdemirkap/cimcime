@@ -106,3 +106,20 @@ def open_decisions(log: DecisionLog, queue: WorkQueue, project: str | None = Non
             row["issue"] = None
         out.append(row)
     return out
+
+
+COMPACT_CHARS = 100
+
+
+def compact_rows(rows: list[dict]) -> list[dict]:
+    """`open-decisions --compact`: an inconsistent row stays whole (it needs repair now); every other row
+    keeps its id, so `recent-decisions` or the decision log can still fetch it in full."""
+    out = []
+    for row in rows:
+        if row["inconsistent"]:
+            out.append(row)
+            continue
+        text = " ".join(str(row.get("decision") or "").split())
+        out.append({"id": row["id"], "project": row.get("project"), "queue_state": row.get("queue_state"),
+                    "decision": text if len(text) <= COMPACT_CHARS else text[:COMPACT_CHARS] + "..."})
+    return out

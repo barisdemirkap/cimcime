@@ -459,9 +459,13 @@ def test_startup_prompt_and_agent_file_agree_on_reading_the_brief():
     assert check.ok and "both" in check.detail, check.detail
     assert "handoff --latest" in service.STARTUP_PROMPT
     agent = doctor.AGENT_FILE.read_text(encoding="utf-8")
-    after = agent.split("right after `unanswered-messages`, run\n`uv run python -m cimcime.cli handoff --latest`")
-    assert len(after) == 2
+    # one session-start list in the agent file, in the same order as the prompt and the command
+    start = agent.index("## Session start")
+    steps = agent[start:agent.index("\n## ", start + 1)]
+    assert "cimcime session-start" in steps
+    assert steps.index("unanswered-messages") < steps.index("handoff --latest") < steps.index("queue next")
     prompt = service.STARTUP_PROMPT
+    assert "session-start" in prompt
     assert prompt.index("unanswered-messages") < prompt.index("handoff --latest") < prompt.index("queue next")
 
 

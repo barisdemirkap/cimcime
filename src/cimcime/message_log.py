@@ -66,8 +66,9 @@ class MessageLog:
         text: str,
         message_id: str | None = None,
         sent_at: str | None = None,
-    ) -> None:
-        self._conn.execute(
+    ) -> int | None:
+        """The new row id, or None when this Telegram message was already logged (idempotent)."""
+        cur = self._conn.execute(
             "INSERT OR IGNORE INTO messages (chat_id, direction, message_id, sent_at, text)"
             " VALUES (?, ?, ?, ?, ?)",
             (
@@ -79,6 +80,7 @@ class MessageLog:
             ),
         )
         self._conn.commit()
+        return cur.lastrowid if cur.rowcount else None
 
     def recent(self, chat_id: str, limit: int = 20) -> list[LoggedMessage]:
         """Oldest-first, so the result reads as a conversation."""

@@ -54,8 +54,8 @@ it stayed `pending`, so the driver nudged for it and the stall alarm fired on it
    `queue defer` refuses it: only `queue release` un-parks it. Release stamps `released_at`, and the
    item counts as due from then, not from creation, so the lost-time ledger, `queue wait` and the stall
    alarm do not count the awaiting period. Re-running `queue await` keeps the first `awaiting_since`;
-   `queue done` clears it. `queue list` keeps the item in `items` (unchanged for existing readers) and
-   repeats it under `awaiting_owner` with its age; `status` shows the age (`awaiting 26h`) and flags an
+   `queue done` clears it. `queue list` lists the item once, under `awaiting_owner` with its age (amended
+   2026-12-07, token audit: it was also repeated in `items`; no reader used that copy); `status` shows the age (`awaiting 26h`) and flags an
    ask older than 24 h as stale; the handoff brief lists it in its own section. Asking the owner adds
    no outbound message category: a gate goes through the approval flow, any other ask rides on the next
    message already sent. Release is an explicit command; binding release to an owner message id on the

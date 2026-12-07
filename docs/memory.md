@@ -224,6 +224,7 @@ with its age; the startup protocol runs it right after `unanswered-messages`. Ro
   (q246/q247 pattern) audits the week's alarms.
 - **Re-run spike S1 after every Claude Code upgrade.** `--autocompact`, the hook events and their
   payloads are not a published contract; `doctor` flags a hook that fails, not a changed threshold.
+  The harness is `scripts/spikes/s1.py` (see `scripts/spikes/README.md`).
 - **Rollback drill (S6).** `cimcime service drill --dir <scratch>` installs
   `com.cimcime.drill-channel` (scratch state and config, no `--channels`, Telegram plugin off,
   haiku), flips it legacy -> compact -> legacy, checks the arguments, the hooks and each session's

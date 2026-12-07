@@ -7,11 +7,15 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
 
 from cimcime import service
+
+# launchd units and the drill are macOS/POSIX only (os.getuid, POSIX paths in the plist).
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="launchd drill is macOS/POSIX only")
 
 
 def _spec(**kw):

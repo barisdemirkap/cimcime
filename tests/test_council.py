@@ -289,6 +289,8 @@ def test_brief_prompts(env, capsys, monkeypatch):
     _edit_state(env, s2["run"], started_at=time.time() - 16 * 60)
     code, out, _ = _cmd(capsys, monkeypatch, "brief", s2["run"])
     assert code == 1 and out == {"refused": True, "reason": "plan-stale"}
+    assert _state(env, s2["run"])["status"] == "abandoned"  # releases the busy lock for the new start
+    assert _start(capsys, monkeypatch, decision)[0] == 0
 
 
 def test_ingest_scrub_and_labels(env, capsys, monkeypatch):
@@ -511,7 +513,8 @@ def test_review_tokens_two_measures(env, monkeypatch):
 
 def test_review_tokens_never_raises(env, capsys, monkeypatch):
     run = _briefed(capsys, monkeypatch, env)
-    _stage1_transcripts(env / "transcripts", time.time(), [1] * 5)
+    st = _edit_state(env, run, started_at=_state(env, run)["started_at"] - 60)
+    _stage1_transcripts(env / "transcripts", st["started_at"] + 1, [1] * 5)
 
     def boom(*a, **k):
         raise RuntimeError("unreadable")

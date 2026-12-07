@@ -336,6 +336,9 @@ def cmd_brief(a: argparse.Namespace) -> int:
     if state.get("status") != "started":
         raise InputError(f"run {a.run} is {state.get('status')}, not started")
     if time.time() - float(state["started_at"]) > PLAN_TTL_S:
+        # Close the stale run so it does not hold the busy lock: Cimcime starts again at once.
+        state["status"] = "abandoned"
+        save_state(state)
         return _out({"refused": True, "reason": "plan-stale"}, 1)
     state["status"], state["briefed_at"] = "briefed", time.time()
     save_state(state)
@@ -455,7 +458,10 @@ def cmd_ingest(a: argparse.Namespace) -> int:
     if state.get("status") != "briefed":
         raise InputError(f"run {a.run} is {state.get('status')}, not briefed")
     answers = parse_sections(sys.stdin.read())
-    decision_text = Path(state["decision_file"]).read_text(encoding="utf-8", errors="replace")
+    try:
+        decision_text = Path(state["decision_file"]).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        raise InputError(f"decision file no longer readable: {state['decision_file']}") from None
     roots = [Path(r) for r in state["repo_roots"]]
     extra = [Path(state["decision_file"])] + ([Path(state["full_document"])] if state.get("full_document") else [])
     git_cache: dict = {}
@@ -840,7 +846,7 @@ def _add(group: dict, calls: list[dict]) -> None:
 # --- CLI -----------------------------------------------------------------------------------------------
 
 def _out(obj: dict, code: int) -> int:
-    print(json.dumps(obj, ensure_ascii=False))
+    print(json.dumps(obj))
     return code
 
 

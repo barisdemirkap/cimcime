@@ -19,6 +19,13 @@ router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] 
 ## Output
 `Selection(model, reason, refused)`. `model` is None when refused.
 
+CLI extras (token audit 2026-12-07): `-q`/`--quiet` prints only `{"model": ...}` when the pick is not
+refused (a refusal still prints the whole object). Every CLI call appends one line
+`{t, kind, complexity, risk, verdict, model, refused[, built_by]}` to `<state dir>/model-picks.jsonl`
+(`CIMCIME_PICK_LOG` overrides the path); `cimcime worker-meter --picks [--days 7] [--json]` and the
+`model picks (7d)` line of `cimcime status` show the opus share by kind/complexity. Picks made inside
+`council start` are not logged.
+
 ## Rules, applied in order
 1. verdict unknown (usage data stale) and complexity high/very_high: refused until a fresh reading.
 2. Pinned kinds: stop_dev refuses anything but complexity low (e.g. the translator); defer/stop_dev refuse

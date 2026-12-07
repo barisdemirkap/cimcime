@@ -255,6 +255,82 @@ def cap_line(status: dict | None) -> str:
             f"resets {status['resets_at']}){extra}")
 
 
+# --- model picks (token audit 2026-12-07, item 8) ----------------------------------------------------
+# One JSON line per `model-select` call: kind, complexity, risk, verdict and the resulting model, so the opus
+# share of worker dispatches can be reviewed after a week. Written next to the queue (state dir).
+
+PICK_LOG_ENV = "CIMCIME_PICK_LOG"
+PICK_LOG_FILE = "model-picks.jsonl"
+
+
+def pick_log_path() -> Path:
+    if os.environ.get(PICK_LOG_ENV):
+        return Path(os.environ[PICK_LOG_ENV])
+    from cimcime.workqueue import state_dir
+
+    return state_dir() / PICK_LOG_FILE
+
+
+def log_pick(kind: str, complexity: str, risk: str, verdict: str, model: str | None, refused: bool,
+             built_by: str | None = None, now: float | None = None, path: Path | None = None) -> None:
+    """Append one pick. Never raises: a logging failure must not change what the picker returned."""
+    row = {"t": int(time.time() if now is None else now), "kind": kind, "complexity": complexity, "risk": risk,
+           "verdict": verdict, "model": model, "refused": refused}
+    if built_by:
+        row["built_by"] = built_by
+    try:
+        target = path or pick_log_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def pick_summary(days: float = 7, now: float | None = None, path: Path | None = None) -> dict:
+    """{days, picks, refused, by_model {model: n}, opus_share (opus picks / non-refused picks, or None),
+    opus_by {"kind/complexity": n}} over the last `days`. Malformed lines are skipped."""
+    now = time.time() if now is None else now
+    since = now - days * 86400
+    by_model: dict[str, int] = defaultdict(int)
+    opus_by: dict[str, int] = defaultdict(int)
+    picks = refused = 0
+    try:
+        lines = (path or pick_log_path()).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+            if float(row["t"]) < since:
+                continue
+        except (ValueError, TypeError, KeyError):
+            continue
+        picks += 1
+        if row.get("refused"):
+            refused += 1
+            continue
+        model = str(row.get("model"))
+        by_model[model] += 1
+        if model == "opus":
+            opus_by[f"{row.get('kind')}/{row.get('complexity')}"] += 1
+    chosen = picks - refused
+    return {"days": days, "picks": picks, "refused": refused, "by_model": dict(sorted(by_model.items())),
+            "opus_share": round(by_model.get("opus", 0) / chosen, 3) if chosen else None,
+            "opus_by": dict(sorted(opus_by.items(), key=lambda kv: -kv[1]))}
+
+
+def pick_line(summary: dict) -> str:
+    """One `cimcime status` line."""
+    if not summary["picks"]:
+        return f"model picks ({summary['days']:g}d): none logged"
+    models = ", ".join(f"{m} {n}" for m, n in summary["by_model"].items()) or "-"
+    share = "n/a" if summary["opus_share"] is None else f"{summary['opus_share']:.0%}"
+    top = ", ".join(f"{k} {n}" for k, n in list(summary["opus_by"].items())[:3])
+    return (f"model picks ({summary['days']:g}d): {summary['picks']} ({summary['refused']} refused); {models}; "
+            f"opus share {share}" + (f" (top: {top})" if top else ""))
+
+
 # --- CLI ----------------------------------------------------------------------------------------------
 
 def format_table(report: dict) -> str:
@@ -272,7 +348,13 @@ def run(argv: list[str]) -> int:
     p.add_argument("--dir", type=Path, default=None, help="project transcript directory (default: this project's)")
     p.add_argument("--since", default=None, help="first day to include, YYYY-MM-DD (UTC)")
     p.add_argument("--json", action="store_true", dest="as_json")
+    p.add_argument("--picks", action="store_true", help="model-select picks instead: opus share by kind/complexity")
+    p.add_argument("--days", type=float, default=7, help="with --picks: window in days (default 7)")
     a = p.parse_args(argv)
+    if a.picks:
+        summary = pick_summary(a.days)
+        print(json.dumps(summary, indent=2) if a.as_json else pick_line(summary))
+        return 0
     root = a.dir or transcript_root()
     since_epoch = _epoch(a.since + "T00:00:00+00:00") if a.since else None
     report = daily(load_calls(project_files(root, since=since_epoch, subagents_only=True)), a.since)

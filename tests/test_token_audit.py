@@ -105,14 +105,14 @@ def test_open_decisions_compact(capsys):
 def test_session_start_runs_all_four_steps_and_claims_the_item(capsys):
     log = MessageLog(default_path())
     log.log("7", Direction.OUTBOUND, "done", message_id="1")
-    log.log("7", Direction.INBOUND, "merhaba", message_id="2")
+    log.log("7", Direction.INBOUND, "hello there", message_id="2")
     _decisions()
     code, out = _local(["session-start", "7"], capsys)
     assert code == 0
     order = [out.index(h) for h in ("== unanswered messages (chat 7): 1", "== handoff brief (handoff --latest)",
                                     "== open decisions: 2 (1 inconsistent", "== queue next: CLAIMED")]
     assert order == sorted(order)
-    assert "m2 [" in out and "merhaba" in out and "No handoff brief stored yet" in out
+    assert "m2 [" in out and "hello there" in out and "No handoff brief stored yet" in out
     assert "#1 [p] (pending) " + "x" * 100 + "..." in out and "INCONSISTENT {" in out
     assert WorkQueue().get(1)["status"] == "active"  # claimed exactly as `queue next` does
     code, out = _local(["session-start", "7"], capsys)

@@ -95,6 +95,8 @@ def test_restore_into_a_scratch_dir_reproduces_every_file(fake_home: Path, tmp_p
     assert (scratch / "cimcime.toml").read_text() == _config_path(fake_home).read_text()
     assert (scratch / "queue.json").read_text() == '{"items": []}\n'
     assert "restore ok" in r.stdout
+    # a successful restore leaves the drill marker `cimcime doctor` reads
+    assert (fake_home / ".local" / "state" / "cimcime" / "backups" / "restore-drill").is_file()
     # the live files are untouched
     assert _config_path(fake_home).is_file()
 
@@ -112,9 +114,11 @@ def test_restore_refuses_a_non_empty_target(fake_home: Path, tmp_path: Path) -> 
 def test_restore_fails_on_a_corrupt_database(fake_home: Path, tmp_path: Path) -> None:
     dest = _run_backup(fake_home, tmp_path)
     (dest / "cimcime-memory.db").write_bytes(b"not a database at all" * 100)
-    r = subprocess.run(["bash", str(RESTORE), str(dest), str(tmp_path / "scratch")], capture_output=True, text=True)
+    r = subprocess.run(["bash", str(RESTORE), str(dest), str(tmp_path / "scratch")], capture_output=True, text=True,
+                       env=_env(fake_home, tmp_path))
     assert r.returncode != 0
     assert "FAIL cimcime-memory" in r.stdout
+    assert not (fake_home / ".local" / "state" / "cimcime" / "backups" / "restore-drill").exists()
 
 
 def test_restore_fails_on_an_unreadable_config(fake_home: Path, tmp_path: Path) -> None:

@@ -5,6 +5,8 @@
 # place is a separate, deliberate step by hand. Each database is copied with `sqlite3 .backup`, must pass
 # `pragma integrity_check` and list its tables; queue.json must parse as JSON and cimcime.toml as TOML.
 # Prints one line per file and `restore ok N files` or `restore FAILED`; exit 1 on any failure.
+# On success it touches ~/.local/state/cimcime/backups/restore-drill, the marker `cimcime doctor` reads
+# as proof of a recent restore drill (set CIMCIME_RESTORE_MARKER to write it elsewhere, e.g. in tests).
 set -uo pipefail
 
 SRC="${1:-}"; DST="${2:-}"
@@ -45,5 +47,10 @@ if [ -f "$SRC/cimcime.toml" ]; then
   fi
 fi
 
-if [ "$fail" -eq 0 ] && [ "$ok" -gt 0 ]; then echo "restore ok $ok files into $DST"; exit 0; fi
+if [ "$fail" -eq 0 ] && [ "$ok" -gt 0 ]; then
+  echo "restore ok $ok files into $DST"
+  MARKER="${CIMCIME_RESTORE_MARKER:-$HOME/.local/state/cimcime/backups/restore-drill}"
+  mkdir -p "$(dirname "$MARKER")" && touch "$MARKER" && echo "drill marker: $MARKER"
+  exit 0
+fi
 echo "restore FAILED ok=$ok fail=$fail"; exit 1

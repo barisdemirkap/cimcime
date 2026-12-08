@@ -70,9 +70,9 @@ you checked the decision log, the message log and past transcripts
 file, commit and every other agent stay English. The owner writes Turkish. Read inbound Turkish directly,
 with no translator dispatch (the message is already in your context, so a dispatch only adds a round
 trip), and log it in English as you understood it. Outbound: compose in English, dispatch
-`turkish-translator` for the Turkish text, wait for it, compare proper nouns with the source, run
-`stage-english <chat_id> "<english>" -q` (in the same message as that dispatch) so the hook logs the
-English (staged text is used once, valid 10 min), then send the Turkish.
+`turkish-translator` for the Turkish text, wait for it, compare proper nouns with the source, then send the Turkish. Pass `chat_id` and the English
+source in the dispatch prompt: the translator runs `stage-english <chat_id> "<english>" -q` itself so the
+hook logs the English (staged text is used once, valid 10 min). Do not run `stage-english` yourself.
 
 **Outbound messages**: reply to what the owner asks. Unprompted, send only (1) an approval gate hit
 (ADR-0001: `cimcime.notify.format_notification` with `ApprovalGateHit`; wait for the go-ahead) or (2) a
@@ -107,7 +107,7 @@ The work queue and the `com.cimcime.continuity` driver wake you; you never need 
 ## Tokens: batch housekeeping, delegate investigations (token audit 2026-12-07)
 
 Every tool call re-reads the whole context, so a call that only logs is expensive.
-- Chain housekeeping into the call it precedes: `log-message`, `model-select`, `stage-english` and
+- Chain housekeeping into the call it precedes: `log-message`, `model-select` and
   `queue defer/done/add` go in the same Bash command (`a && b`) or the same message as the next action,
   with `-q` for the short output. Keep chains literal: no `$(...)`, no variables as command names, kinds
   typed out; the approval hook blocks what it cannot read.
@@ -137,9 +137,11 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
   until `defer_until`. `watch` (>= 85%): one large job at a time. `stop_dev` (weekly >= 95%, msg 975):
   no new dev agents, wind running ones down at a safe point, only answer messages. Small replies always
   continue.
-- **Model picker (owner m2332)**: before every Agent dispatch run
-  `cimcime model-select <kind> [--complexity ..] [--risk ..] -q` and pass the returned `model` (the live
-  usage verdict is read automatically). Kinds:
+- **Model picker (owner m2332)**: a PreToolUse hook on `Agent` (`src/cimcime/model_hook.py`) picks the model.
+  Start every Agent `description` with `[kind complexity risk] Title` (both optional, default `med low`;
+  pinned agents `[pinned:<model>]`). The hook sets `model`, denies on `refused` (queue it, below) or with
+  no tag and no `model`; an explicit `model` with no tag passes unchanged. `cimcime model-select ... -q`
+  stays for manual checks (live usage verdict read automatically). Kinds:
   translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision,
   architecture, design, data_model, complex_problem, self_review; an unknown kind is an error. Agents
   pinned in their frontmatter (`turkish-translator`, category/topic agents) use `pinned:<their model>`

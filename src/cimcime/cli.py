@@ -567,7 +567,7 @@ def _local_command(argv: list[str]) -> int | None:
         print(json.dumps({k: v for k, v in usage_guard.check().items() if not k.startswith("_")}))
         return 0
     if argv[0] == "model-select":
-        from cimcime.model_selector import COMPLEXITY, RISK, VERDICTS, select_model
+        from cimcime.model_selector import COMPLEXITY, RISK, VERDICTS
 
         mp = argparse.ArgumentParser(prog="cimcime model-select")
         mp.add_argument("kind")
@@ -578,47 +578,13 @@ def _local_command(argv: list[str]) -> int | None:
         mp.add_argument("-q", "--quiet", action="store_true",
                         help='print only {"model": ...} when not refused (a refusal still prints everything)')
         a = mp.parse_args(argv[1:])
-        verdict = a.verdict
-        if verdict is None:
-            from cimcime import usage_guard
-
-            verdict = usage_guard.check().get("verdict", "unknown")
-            if verdict not in VERDICTS:
-                verdict = "unknown"
-        from cimcime import worker_meter
-
         try:
-            cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
-        except Exception as exc:  # noqa: BLE001 - belt and braces: cap_status never raises by contract
-            cap = {"cap": None, "used": None, "reached": None,
-                   "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
-        for line in worker_meter.cap_warnings(cap):
-            print(line, file=sys.stderr)
-        from cimcime.config import fable_setting
-
-        fable_on, fable_warning = fable_setting()
-        if fable_warning:
-            print(f"warning: {fable_warning}", file=sys.stderr)
-        try:
-            r = select_model(a.kind, a.complexity, a.risk, verdict, built_by=a.built_by,
-                             worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on)
+            out, refused = pick_model(a.kind, a.complexity, a.risk, a.verdict, a.built_by, a.quiet)
         except ValueError as e:
-            print(json.dumps({"error": str(e), "verdict": verdict}))
+            print(json.dumps({"error": str(e), "verdict": e.args[1] if len(e.args) > 1 else None}))
             return 2
-        worker_meter.log_pick(a.kind, a.complexity, a.risk, verdict, r.model, r.refused, built_by=a.built_by)
-        from cimcime.delegation import log_model_pick
-
-        log_model_pick(a.kind, r.model, r.refused, a.complexity, a.risk, verdict)
-        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
-        if cap is not None:
-            out["worker_cap"] = cap
-        if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:
-            # queue the job with --not-before <resets_at>: nothing is due again before the cap resets
-            out["resets_at"], out["resets_at_epoch"] = cap["resets_at"], cap["resets_at_epoch"]
-        if a.quiet and not r.refused:
-            out = {"model": r.model}
         print(json.dumps(out))
-        return 1 if r.refused else 0
+        return 1 if refused else 0
     if argv[0] == "continuity":
         from cimcime import continuity
 
@@ -1022,6 +988,52 @@ def validate_args(argv: list[str]) -> tuple[str, str]:
     rule = _ARG_RULES.get(cmd)
     problem = rule(ns) if rule else None
     return ("rejected", problem) if problem else ("accepted", "")
+
+
+def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: str | None = None,
+               built_by: str | None = None, quiet: bool = False) -> tuple[dict, bool]:
+    """The model-select logic (also used by model_hook): returns (output dict, refused). Logs the pick.
+    Raises ValueError(message, verdict) for an unknown kind or bad argument."""
+    from cimcime.model_selector import VERDICTS, select_model
+
+    if verdict is None:
+        from cimcime import usage_guard
+
+        verdict = usage_guard.check().get("verdict", "unknown")
+        if verdict not in VERDICTS:
+            verdict = "unknown"
+    from cimcime import worker_meter
+
+    try:
+        cap = worker_meter.cap_status()  # None when the cap is off (default): no behaviour change
+    except Exception as exc:  # noqa: BLE001 - belt and braces: cap_status never raises by contract
+        cap = {"cap": None, "used": None, "reached": None,
+               "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
+    for line in worker_meter.cap_warnings(cap):
+        print(line, file=sys.stderr)
+    from cimcime.config import fable_setting
+
+    fable_on, fable_warning = fable_setting()
+    if fable_warning:
+        print(f"warning: {fable_warning}", file=sys.stderr)
+    try:
+        r = select_model(kind, complexity, risk, verdict, built_by=built_by,
+                         worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on)
+    except ValueError as e:
+        raise ValueError(str(e), verdict) from e
+    worker_meter.log_pick(kind, complexity, risk, verdict, r.model, r.refused, built_by=built_by)
+    from cimcime.delegation import log_model_pick
+
+    log_model_pick(kind, r.model, r.refused, complexity, risk, verdict)
+    out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
+    if cap is not None:
+        out["worker_cap"] = cap
+    if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:
+        # queue the job with --not-before <resets_at>: nothing is due again before the cap resets
+        out["resets_at"], out["resets_at_epoch"] = cap["resets_at"], cap["resets_at_epoch"]
+    if quiet and not r.refused:
+        out = {"model": r.model}
+    return out, r.refused
 
 
 def main() -> None:

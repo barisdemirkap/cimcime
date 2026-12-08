@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse hook on the `Agent` tool: picks the model automatically.
+
+Description convention (the first thing in the Agent `description`):
+  `[kind complexity risk] Title`  e.g. `[edit high low] Fix the parser`; complexity (low|med|high|very_high)
+                                  and risk (low|high) are optional and default to med / low.
+  `[pinned]` / `[pinned:<model>]` for an agent pinned to a model (steps down a tier from the watch threshold);
+                                  bare `[pinned]` uses the `model` the caller passed.
+The hook runs the existing picker (`cimcime.cli.pick_model`, the same logic as `cimcime model-select`) and
+sets `model` through hookSpecificOutput.updatedInput. A refusal denies with the reason (and resets_at when
+the worker cap is the cause) so the caller queues the job. No tag and no model: deny, telling the caller to
+add the tag. No tag but an explicit model: allow unchanged. Internal errors fail open (allow) and are
+logged on stderr.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+try:
+    from cimcime.cli import pick_model
+except ImportError:  # run as a bare script, package not installed
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from cimcime.cli import pick_model
+
+AGENT_TOOL = "Agent"
+_TAG = re.compile(r"^\s*\[([^\]]*)\]")
+COMPLEXITY = ("low", "med", "high", "very_high")
+RISK = ("low", "high")
+TAG_HELP = ("add a tag at the start of the Agent description: `[kind complexity risk] Title` "
+            "(e.g. `[edit med low] Fix parser`; kinds: translation lookup formatting edit tests planning review "
+            "security decision architecture design data_model complex_problem self_review), or "
+            "`[pinned:<model>]` for a pinned agent, or pass an explicit `model`")
+
+
+def parse_tag(description: object) -> tuple[str, str, str] | None:
+    """(kind, complexity, risk) from the description's leading [..] tag, or None when there is no tag.
+    Raises ValueError for a tag that cannot be understood."""
+    if not isinstance(description, str):
+        return None
+    m = _TAG.match(description)
+    if not m:
+        return None
+    parts = m.group(1).split()
+    if not parts:
+        raise ValueError("empty tag")
+    kind, rest = parts[0], parts[1:]
+    if len(rest) > 2:
+        raise ValueError("too many words in tag")
+    complexity = rest[0] if rest else "med"
+    risk = rest[1] if len(rest) > 1 else "low"
+    if complexity not in COMPLEXITY:
+        raise ValueError(f"unknown complexity {complexity!r}")
+    if risk not in RISK:
+        raise ValueError(f"unknown risk {risk!r}")
+    return kind, complexity, risk
+
+
+def _out(decision: str, reason: str | None = None, updated: dict | None = None) -> dict:
+    spec: dict = {"hookEventName": "PreToolUse", "permissionDecision": decision}
+    if reason:
+        spec["permissionDecisionReason"] = reason
+    if updated is not None:
+        spec["updatedInput"] = updated
+    return {"hookSpecificOutput": spec}
+
+
+def decide(payload: dict) -> dict | None:
+    """The hook output for a payload, or None to stay silent (allow unchanged)."""
+    if payload.get("tool_name") != AGENT_TOOL:
+        return None
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return None
+    given = tool_input.get("model")
+    try:
+        tag = parse_tag(tool_input.get("description"))
+    except ValueError as exc:
+        return _out("deny", f"model hook: bad description tag ({exc}); {TAG_HELP}")
+    if tag is None:
+        if given:
+            return None
+        return _out("deny", f"model hook: no model and no description tag; {TAG_HELP}")
+    kind, complexity, risk = tag
+    if kind == "pinned" or kind.startswith("pinned:"):
+        base = kind.split(":", 1)[1] if ":" in kind else given
+        if not base:
+            return _out("deny", "model hook: [pinned] needs a model: use `[pinned:<model>]` or pass `model`")
+        kind = f"pinned:{base}"
+    try:
+        out, refused = pick_model(kind, complexity, risk, quiet=False)
+    except ValueError as exc:
+        return _out("deny", f"model hook: {exc.args[0]}; {TAG_HELP}")
+    if refused:
+        reason = f"model-select refused: {out.get('reason')} (usage verdict {out.get('verdict')}). Queue the job."
+        if out.get("resets_at"):
+            reason += f" resets_at: {out['resets_at']}"
+        return _out("deny", reason)
+    updated = dict(tool_input)
+    updated["model"] = out["model"]
+    return _out("allow", f"model-select: {out['model']} ({out.get('reason')})", updated)
+
+
+def main(stdin=None) -> int:
+    try:
+        payload = json.load(stdin or sys.stdin)
+        result = decide(payload) if isinstance(payload, dict) else None
+        if result is not None:
+            print(json.dumps(result))
+    except Exception as exc:  # fail open: a broken hook must not stop dispatching
+        print(f"model_hook: allowing unchanged ({type(exc).__name__}: {exc})", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

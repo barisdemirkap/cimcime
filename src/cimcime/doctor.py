@@ -60,6 +60,9 @@ def run_checks() -> list[Check]:
     installed = installed_prompt_check()
     if installed is not None:
         checks.append(installed)
+    installed_mode = installed_memory_mode_check()
+    if installed_mode is not None:
+        checks.append(installed_mode)
     if sys.platform.startswith("linux"):
         checks += linux_vm_checks()
     return checks
@@ -226,6 +229,54 @@ def installed_prompt_check(plist: Path | None = None) -> Check | None:
     return Check("installed startup prompt", False,
                  f"{path.name} does not pass the current STARTUP_PROMPT (an older prompt is installed): reinstall the service",
                  required=False)
+
+
+COMPACTION_HOOK_COMMANDS = ("memory-snapshot --hook", "memory-compact --hook", "handoff --latest --hook")
+
+
+def installed_memory_mode_check(plist: Path | None = None, mode: str | None = None,
+                                hard_tokens: int | None = None) -> Check | None:
+    """Memory plan section 10, step 1: does the INSTALLED channel unit run the configured `[memory] mode`?
+    Compact needs `--autocompact <hard_tokens>` and the three compaction hooks; legacy needs none of them.
+    A config change reaches the session only after the unit is reinstalled (scripts/install_telegram_launchd.sh,
+    which every deploy that restarts the session runs). Required outside legacy (step 1 is not live
+    otherwise); a leftover compact unit under a legacy config (rollback not applied) is a warning. None when
+    no channel plist is installed."""
+    import html
+    import re
+
+    from cimcime.service import memory_settings
+
+    path = plist if plist is not None else INSTALLED_CHANNEL_PLIST
+    try:
+        text = html.unescape(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        return Check("installed memory mode", False, f"{path} unreadable ({type(exc).__name__})", required=False)
+    if mode is None:
+        mode, hard = memory_settings()
+        hard_tokens = hard if hard_tokens is None else hard_tokens
+    m = re.search(r"--autocompact'?\s+'?(\d+)", text)  # bare in the installer's plist, shell-quoted in `service install`'s
+    installed = int(m.group(1)) if m else None
+    hooks = [h for h in COMPACTION_HOOK_COMMANDS if h in text]
+    fix = "reinstall: scripts/install_telegram_launchd.sh (or `cimcime service install`), then check again"
+    if mode == "legacy":
+        if installed is None and not hooks:
+            return Check("installed memory mode", True, f"{path.name}: legacy, no --autocompact, no compaction hooks",
+                         required=False)
+        return Check("installed memory mode", False,
+                     f"{path.name} still runs compact (--autocompact {installed}, {len(hooks)} hooks) but [memory] mode "
+                     f"is legacy: {fix}", required=False)
+    problems = []
+    if installed != hard_tokens:
+        problems.append(f"--autocompact {installed if installed is not None else 'missing'} (config {hard_tokens})")
+    if missing := [h for h in COMPACTION_HOOK_COMMANDS if h not in hooks]:
+        problems.append("hooks missing: " + ", ".join(missing))
+    if problems:
+        return Check("installed memory mode", False, f"{path.name} does not run [memory] mode {mode}: "
+                                                     + "; ".join(problems) + f". {fix}")
+    return Check("installed memory mode", True, f"{path.name}: {mode}, --autocompact {installed}, 3 compaction hooks")
 
 
 def _private_perms_check(path: Path) -> Check | None:

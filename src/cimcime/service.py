@@ -123,6 +123,30 @@ def memory_settings() -> tuple[str, int]:
     return mode, hard
 
 
+MEMORY_FLAGS_UNSAFE = "'\t\n#&\\<>"
+
+
+def channel_memory_flags(cimcime: str, mode: str | None = None, hard_tokens: int | None = None) -> tuple[str, str]:
+    """(settings JSON, extra argument text) for the live channel plist that scripts/install_telegram_launchd.sh
+    renders from scripts/com.cimcime.telegram-channel.plist (the unit deploy.yml reinstalls). Memory plan
+    section 9, step 1: in legacy this is CHANNEL_SETTINGS and "", so the rendered plist is byte-identical to
+    the one before memory modes; in compact the settings carry the three compaction hooks and the extra text
+    is "--autocompact <hard_tokens>". Raises ServiceError on a hard_tokens claude refuses, so the installer
+    stops before it touches the installed unit."""
+    if mode is None:
+        mode, hard = memory_settings()
+        hard_tokens = hard if hard_tokens is None else hard_tokens
+    spec = Spec(Path("."), "claude", cimcime, "", Path("."), memory_mode=mode, hard_tokens=hard_tokens or 0)
+    args = spec.claude_args()  # validates hard_tokens outside legacy
+    settings = spec.settings()
+    # The installer pastes this with sed (delimiter #) into XML, inside a single-quoted shell word.
+    if any(c in settings for c in MEMORY_FLAGS_UNSAFE):
+        raise ServiceError(f"cimcime path {cimcime!r} has one of {MEMORY_FLAGS_UNSAFE!r}; it cannot go into the "
+                           "channel plist's --settings argument")
+    extra = f"--autocompact {args[args.index('--autocompact') + 1]}" if "--autocompact" in args else ""
+    return settings, extra
+
+
 def _sh_quote(s: str) -> str:
     return "'" + s.replace("'", "'\\''") + "'"
 

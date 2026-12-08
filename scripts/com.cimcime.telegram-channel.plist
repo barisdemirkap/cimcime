@@ -26,10 +26,14 @@
     <!-- --model opus (service.DEFAULT_MODEL): the owner's rule is that the main session runs on Opus
          (m2334, m2338). Without the flag the session takes the user-level default model, and a
          hand-edited plist loses the flag on every reinstall (found 2026-12-05). -->
+    <!-- The settings JSON and the arguments before the prompt come from `cimcime service memory-flags`
+         (memory plan section 9, step 1; install_telegram_launchd.sh fills them in). [memory] mode legacy renders the plain plugin settings and nothing more, the unit as it was
+         before memory modes. Mode compact adds the PreCompact, PostCompact and SessionStart(compact) hooks
+         to the settings and passes autocompact with [memory] hard_tokens, so a deploy keeps the mode. -->
     <!-- The last argument is the initial prompt (service.STARTUP_PROMPT): a headless session
          takes no turn until prompted, so without it every restart left an idle session that
          never ran the startup protocol (2026-12-04). -->
-    <string>tail -f /dev/null | /usr/bin/script -q /dev/null CLAUDE_BIN_PATH --agent cimcime --model opus --chrome --settings '{"enabledPlugins":{"telegram@claude-plugins-official":true}}' --channels plugin:telegram@claude-plugins-official --append-system-prompt 'Messages arriving as &lt;channel source="telegram"&gt; are from the user on Telegram, who cannot see this terminal. ALWAYS answer them by calling the telegram reply tool with the chat_id from the tag; plain text output is never delivered.' 'Session start. Run your startup protocol now: one call to cimcime session-start (unanswered-messages first, then handoff --latest, then open-decisions --compact, then queue next, which claims the item), then keep working through the queue. Verify state with a live check before you report it.'</string>
+    <string>tail -f /dev/null | /usr/bin/script -q /dev/null CLAUDE_BIN_PATH --agent cimcime --model opus --chrome --settings 'SETTINGS_JSON' --channels plugin:telegram@claude-plugins-official --append-system-prompt 'Messages arriving as &lt;channel source="telegram"&gt; are from the user on Telegram, who cannot see this terminal. ALWAYS answer them by calling the telegram reply tool with the chat_id from the tag; plain text output is never delivered.'MEMORY_ARGS 'Session start. Run your startup protocol now: one call to cimcime session-start (unanswered-messages first, then handoff --latest, then open-decisions --compact, then queue next, which claims the item), then keep working through the queue. Verify state with a live check before you report it.'</string>
   </array>
   <key>WorkingDirectory</key><string>REPO_PATH</string>
   <key>EnvironmentVariables</key>

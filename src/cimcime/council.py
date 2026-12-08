@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cimcime import worker_meter
-from cimcime.model_selector import VERDICTS, select_model
+from cimcime.model_selector import DEFAULT_PROFILE, VERDICTS, select_model
 
 PERSONAS = ("board-ceo", "board-cto", "board-cfo", "board-cpo", "board-investor")
 PINS = {"board": "opus", "board-cto": "opus", "board-investor": "opus",
@@ -40,6 +40,8 @@ STAGE2_GATE = 70_000
 DECISION_MAX_CHARS = 10_000
 RANKERS = 3
 COUNCILS_PER_DAY = 3
+# Profiles v1: economy runs single unless the owner asked; max allows more councils a day (balanced = today).
+COUNCILS_PER_DAY_BY_PROFILE = {"economy": COUNCILS_PER_DAY, "balanced": COUNCILS_PER_DAY, "max": 5}
 PLAN_TTL_S = 900
 BUSY_S = 2700
 LABELS = "ABCDE"
@@ -152,32 +154,39 @@ def planned_tokens(state: dict) -> int:
 
 # --- mode and plan --------------------------------------------------------------------------------------
 
-def decide_mode(requested: str, verdict: str, cap_reached: bool, councils_today: int, owner_asked: bool) -> dict:
-    """{"refused": bool, "reason", "mode" (when not refused), "single_allowed" (when refused)}. Pure."""
-    b = select_model("pinned:opus", "high", "low", verdict)
+def decide_mode(requested: str, verdict: str, cap_reached: bool, councils_today: int, owner_asked: bool,
+                profile: str = DEFAULT_PROFILE) -> dict:
+    """{"refused": bool, "reason", "mode" (when not refused), "single_allowed" (when refused)}. Pure.
+    The profile only narrows the mode after every usage refusal (economy: single unless owner_asked)."""
+    b = select_model(f"pinned:{PINS['board']}", "high", "low", verdict, profile=profile, agent="board")
     if b.refused:
         return {"refused": True, "reason": b.reason, "single_allowed": False}
     if requested == "single":
         return {"refused": False, "mode": "single", "reason": "requested"}
-    g = select_model("review", "high", "low", verdict, worker_cap_reached=cap_reached)
+    g = select_model("review", "high", "low", verdict, worker_cap_reached=cap_reached, profile=profile)
     if g.refused:
         return {"refused": True, "reason": g.reason, "single_allowed": True}
     if verdict != "normal":
         return {"refused": False, "mode": "single", "reason": "usage-watch"}
-    if councils_today >= COUNCILS_PER_DAY and not owner_asked:
+    if profile == "economy" and not owner_asked:
+        return {"refused": False, "mode": "single", "reason": "profile-economy"}
+    if councils_today >= COUNCILS_PER_DAY_BY_PROFILE[profile] and not owner_asked:
         return {"refused": False, "mode": "single", "reason": "council-daily-count"}
     return {"refused": False, "mode": "council", "reason": "normal"}
 
 
-def build_plan(mode: str, verdict: str, cap_reached: bool) -> tuple[list[dict], str | None]:
-    """One picker call per dispatch. Returns (plan, refusal reason or None)."""
+def build_plan(mode: str, verdict: str, cap_reached: bool,
+               profile: str = DEFAULT_PROFILE) -> tuple[list[dict], str | None]:
+    """One picker call per dispatch. Returns (plan, refusal reason or None). The profile reaches the pins
+    only through select_model (model_selector.resolve_pin), the same path as the model hook."""
     calls = [(3, "board", f"pinned:{PINS['board']}", "high", "board:council" if mode == "council" else "board:single")]
     calls += [(1, a, f"pinned:{PINS[a]}", "med", a) for a in PERSONAS]
     if mode == "council":
         calls += [(2, "ranker", f"pinned:{RANKER_PIN}", "med", "ranker")] * RANKERS
     plan = []
     for stage, agent, kind, complexity, budget in calls:
-        sel = select_model(kind, complexity, "low", verdict, worker_cap_reached=cap_reached)
+        sel = select_model(kind, complexity, "low", verdict, worker_cap_reached=cap_reached, profile=profile,
+                           agent=agent)
         if sel.refused:
             return [], sel.reason
         plan.append({"stage": stage, "agent": agent, "model": sel.model, "reason": sel.reason,
@@ -301,7 +310,12 @@ def cmd_start(a: argparse.Namespace) -> int:
     day0 = _day_start(now)
     councils_today = sum(1 for st in _all_runs() if st.get("mode") == "council"
                          and st.get("status") != "abandoned" and float(st.get("started_at") or 0) >= day0)
-    m = decide_mode(a.mode, verdict, cap_reached, councils_today, a.owner_asked)
+    from cimcime.config import active_profile
+
+    profile, _, profile_warning = active_profile()
+    if profile_warning:
+        print(f"warning: {profile_warning}", file=sys.stderr)
+    m = decide_mode(a.mode, verdict, cap_reached, councils_today, a.owner_asked, profile)
     if m["refused"]:
         out = {"refused": True, "reason": m["reason"], "verdict": verdict, "single_allowed": m["single_allowed"]}
         if m["reason"].startswith(worker_meter.CAP_REASON) and cap and cap.get("resets_at"):
@@ -309,7 +323,7 @@ def cmd_start(a: argparse.Namespace) -> int:
         return _out(out, 1)
 
     # 5. plan
-    plan, refusal = build_plan(m["mode"], verdict, cap_reached)
+    plan, refusal = build_plan(m["mode"], verdict, cap_reached, profile)
     if refusal:
         return _out({"refused": True, "reason": refusal, "verdict": verdict, "single_allowed": False}, 1)
 
@@ -325,7 +339,7 @@ def cmd_start(a: argparse.Namespace) -> int:
     state = {
         "run_id": run_id, "title": a.title.strip(), "decision_file": str(decision_path), "repo_roots": roots,
         "full_document": full, "mode": m["mode"], "mode_reason": m["reason"], "verdict": verdict,
-        "started_at": now, "rerun_of": a.rerun_of, "owner_asked": bool(a.owner_asked), "plan": plan,
+        "profile": profile, "started_at": now, "rerun_of": a.rerun_of, "owner_asked": bool(a.owner_asked), "plan": plan,
         "labels": labels, "rankers": rankers, "status": "started", "briefed_at": None, "ingested_at": None,
         "ranked_at": None, "finished_at": None, "valid": [], "failed": [], "scrubbed": 0, "truncated": [],
         "checks": {}, "sweep": {}, "next": None, "next_reason": None, "ranked": False, "aggregate": [],
@@ -333,7 +347,7 @@ def cmd_start(a: argparse.Namespace) -> int:
     save_state(state)
     board = next(p for p in plan if p["agent"] == "board")
     return _out({"run": run_id, "mode": m["mode"], "mode_reason": m["reason"], "verdict": verdict,
-                 "board_model": board["model"], "planned_tokens": planned_tokens(state), "refused": False}, 0)
+                 "profile": profile, "board_model": board["model"], "planned_tokens": planned_tokens(state), "refused": False}, 0)
 
 
 # --- brief ---------------------------------------------------------------------------------------------

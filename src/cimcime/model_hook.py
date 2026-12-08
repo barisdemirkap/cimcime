@@ -9,7 +9,8 @@ Description convention (the first thing in the Agent `description`):
 The hook runs the existing picker (`cimcime.cli.pick_model`, the same logic as `cimcime model-select`) and
 sets `model` through hookSpecificOutput.updatedInput. A refusal denies with the reason (and resets_at when
 the worker cap is the cause) so the caller queues the job. No tag and no model: deny, telling the caller to
-add the tag. No tag but an explicit model: allow unchanged. Internal errors fail open (allow) and are
+add the tag. No tag but an explicit model: allow unchanged. The active profile (`cimcime profile show`) applies;
+`subagent_type` is passed as the agent name, which economy reads for opus pins. Internal errors fail open (allow) and are
 logged on stderr.
 """
 from __future__ import annotations
@@ -89,8 +90,10 @@ def decide(payload: dict) -> dict | None:
         if not base:
             return _out("deny", "model hook: [pinned] needs a model: use `[pinned:<model>]` or pass `model`")
         kind = f"pinned:{base}"
+    agent = tool_input.get("subagent_type")
+    extra = {"agent": agent} if isinstance(agent, str) and agent else {}
     try:
-        out, refused = pick_model(kind, complexity, risk, quiet=False)
+        out, refused = pick_model(kind, complexity, risk, quiet=False, **extra)
     except ValueError as exc:
         return _out("deny", f"model hook: {exc.args[0]}; {TAG_HELP}")
     if refused:

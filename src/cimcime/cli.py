@@ -538,6 +538,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import council
 
         return council.run(argv[1:])
+    if argv[0] == "profile":
+        from cimcime import profile
+
+        return profile.run(argv[1:])
     if argv[0] == "context-report":
         from cimcime import context_report
 
@@ -800,7 +804,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
-    "pr-wait", "deploy-verify", "verify-work", "health",
+    "pr-wait", "deploy-verify", "verify-work", "health", "profile",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
@@ -1007,8 +1011,9 @@ def validate_args(argv: list[str]) -> tuple[str, str]:
 
 
 def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: str | None = None,
-               built_by: str | None = None, quiet: bool = False) -> tuple[dict, bool]:
+               built_by: str | None = None, quiet: bool = False, agent: str | None = None) -> tuple[dict, bool]:
     """The model-select logic (also used by model_hook): returns (output dict, refused). Logs the pick.
+    The active profile (config.active_profile) shapes the pick; agent is the dispatched agent's name (pins).
     Raises ValueError(message, verdict) for an unknown kind or bad argument."""
     from cimcime.model_selector import VERDICTS, select_model
 
@@ -1027,21 +1032,26 @@ def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: s
                "error": f"worker meter failed ({type(exc).__name__}): cap unknown, nothing refused"}
     for line in worker_meter.cap_warnings(cap):
         print(line, file=sys.stderr)
-    from cimcime.config import fable_setting
+    from cimcime.config import active_profile, fable_setting
 
     fable_on, fable_warning = fable_setting()
     if fable_warning:
         print(f"warning: {fable_warning}", file=sys.stderr)
+    profile, _, profile_warning = active_profile()
+    if profile_warning:
+        print(f"warning: {profile_warning}", file=sys.stderr)
     try:
         r = select_model(kind, complexity, risk, verdict, built_by=built_by,
-                         worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on)
+                         worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on,
+                         profile=profile, agent=agent)
     except ValueError as e:
         raise ValueError(str(e), verdict) from e
     worker_meter.log_pick(kind, complexity, risk, verdict, r.model, r.refused, built_by=built_by)
     from cimcime.delegation import log_model_pick
 
     log_model_pick(kind, r.model, r.refused, complexity, risk, verdict)
-    out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
+    out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on,
+           "profile": profile}
     if cap is not None:
         out["worker_cap"] = cap
     if r.refused and r.reason.startswith(worker_meter.CAP_REASON) and cap:

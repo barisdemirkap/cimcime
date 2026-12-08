@@ -13,7 +13,7 @@ def _frontmatter(name):
 
 def test_lean_worker_agent():
     fm = _frontmatter("worker")
-    assert fm["name"] == "worker" and fm["model"] == "inherit"
+    assert fm["name"] == "worker" and fm["model"] == "sonnet"  # model profiles 2026-12-08: no silent opus fallback
     assert [t.strip() for t in fm["tools"].split(",")] == ["Read", "Write", "Edit", "Bash"]
     assert "general-purpose only when" in fm["description"]
 
@@ -21,7 +21,8 @@ def test_lean_worker_agent():
 def test_orchestrator_prompt_is_short_and_keeps_its_rules():
     text = (REPO / ".claude" / "agents" / "cimcime.md").read_text(encoding="utf-8")
     # 13k, not 10k: the owner's never-skip rules stay inline (review of PR #211 restored the ones the cut dropped).
-    assert len(text) < 13_000
+    # 13.1k: the owner-approved one-sentence profiles note (2026-12-08).
+    assert len(text) < 13_100
     for rule in ("Message log (never skip)", "Decision log (never skip)", "Model picker (owner m2332)",
                  "Usage guard", "usage-check", "stop_dev", "Operational claims (owner 2026-12-04",
                  "Approval gates (ADR-0001)", "Language (owner rule", "turkish-translator", "stage-english",

@@ -15,6 +15,8 @@ level (Cimcime invoking a topic-agent directly, bypassing its category-agent). T
 ADR-0002 — respect the hierarchy, no freeform cross-calling — holds; only the "centralize every
 dispatch in one place" reading of it was too strict.
 
+Note (2026-12-08): while the Learning Phase is idle, the category agents and `topic-agent` are parked in `.claude/agents-parked/` and restored with `cimcime unpark-agents`; the dispatch rule is unchanged.
+
 ## Consequences
 
 Category-agent definitions need `Agent`-dispatch tool access, not just `Read`/`Write`/`Bash`.

@@ -33,6 +33,34 @@ EXTENSION_RESEARCH_DOC_PATHS: tuple[Path, ...] = (
     Path(__file__).parent.parent.parent / "docs" / "research" / "ui-product-roadmap.md",
 )
 
+# Learning-phase agents parked out of .claude/agents/ (they cost tokens every turn while unused).
+# See .claude/agents-parked/README.md. Explicit, owner-initiated unparking only (ADR-0003).
+_REPO_ROOT = Path(__file__).parent.parent.parent
+PARKABLE_AGENTS: frozenset[str] = frozenset(CATEGORY_SLUGS.values()) | {"topic-agent"}
+
+
+def parked_agents(root: Path | None = None) -> list[str]:
+    """Sorted names of Learning-phase agents currently sitting in `.claude/agents-parked/`."""
+    parked_dir = (root or _REPO_ROOT) / ".claude" / "agents-parked"
+    if not parked_dir.is_dir():
+        return []
+    return sorted(p.stem for p in parked_dir.glob("*.md") if p.stem in PARKABLE_AGENTS)
+
+
+def unpark_agents(root: Path | None = None) -> list[str]:
+    """Move every parked agent back into `.claude/agents/`; returns the names moved. Refuses to
+    overwrite an existing agent file. Takes effect at the next session start."""
+    base = (root or _REPO_ROOT) / ".claude"
+    names = parked_agents(root)
+    for name in names:
+        if (base / "agents" / f"{name}.md").exists():
+            raise FileExistsError(f"{name}.md already exists in .claude/agents/")
+    (base / "agents").mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (base / "agents-parked" / f"{name}.md").rename(base / "agents" / f"{name}.md")
+    return names
+
+
 # `##` headings that are deliberately not categories (notes, not topics).
 NON_CATEGORY_HEADINGS: frozenset[str] = frozenset({"Gaps / notes"})
 

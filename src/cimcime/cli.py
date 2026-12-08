@@ -339,32 +339,40 @@ def _queue_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", parents=[quiet])
     a.add_argument("task")
     a.add_argument("--priority", type=int, default=0)
-    a.add_argument("--not-before", dest="not_before")
+    a.add_argument("--not-before", dest="not_before", help="iso | epoch | +30m / +2h | '21:30 TR'")
     a.add_argument("--project")
     a.add_argument("--source", help="provenance only, e.g. owner:m2309, cimcime, agent:<name> (default unknown)")
     ls = sub.add_parser("list")
     ls.add_argument("--all", action="store_true")
+    sh = sub.add_parser("show", help="one item in full (also a done one)")
+    sh.add_argument("id", type=int)
     sub.add_parser("next")
+
+    def note_args(parser: argparse.ArgumentParser, help: str | None = None) -> None:
+        g = parser.add_mutually_exclusive_group()
+        g.add_argument("--note", help=help or "replaces the item's note")
+        g.add_argument("--append-note", dest="append_note", help="added after the existing note (' | ')")
+
     d = sub.add_parser("done", parents=[quiet])
     d.add_argument("id", type=int)
-    d.add_argument("--note")
+    note_args(d)
     df = sub.add_parser("defer", parents=[quiet])
     df.add_argument("id", type=int)
-    df.add_argument("--until", required=True)
-    df.add_argument("--note")
+    df.add_argument("--until", required=True, help="iso | epoch | +30m / +2h / +1h30m / +1d | '21:30 TR'")
+    note_args(df)
     aw = sub.add_parser("await", parents=[quiet], help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
     aw.add_argument("id", type=int)
-    aw.add_argument("--note", help="what the owner has to answer, e.g. the decision or message id")
+    note_args(aw, "what the owner has to answer, e.g. the decision or message id")
     rl = sub.add_parser("release", parents=[quiet], help="the owner answered: an awaiting item goes back to pending")
     rl.add_argument("id", type=int)
-    rl.add_argument("--note")
+    note_args(rl)
     sub.add_parser("pause")
     sub.add_parser("resume")
     return p
 
 
 def _queue_command(argv: list[str]) -> int:
-    """queue add|list|next|done|defer|await|release|pause|resume. Always prints JSON (ADR-0018, ADR-0023)."""
+    """queue add|list|show|next|done|defer|await|release|pause|resume. Always prints JSON (ADR-0018, ADR-0023)."""
     import time
 
     from cimcime.workqueue import AWAITING_OWNER, WorkQueue, awaiting_age, parse_when
@@ -382,18 +390,28 @@ def _queue_command(argv: list[str]) -> int:
             now = time.time()
             out = {"paused": q.paused(), "items": [i for i in items if i["status"] != AWAITING_OWNER],
                    "awaiting_owner": [{**i, "age": awaiting_age(i, now)} for i in items if i["status"] == AWAITING_OWNER]}
+        elif args.action == "show":
+            out = q.get(args.id)
+            if out is None:
+                raise KeyError(f"no queue item {args.id}")
+            if out["status"] == AWAITING_OWNER:
+                out = {**out, "age": awaiting_age(out, time.time())}
         elif args.action == "next":
             out = q.next() or {"item": None, "paused": q.paused()}
         elif args.action == "done":
-            out = q.done(args.id, args.note)
+            note, append = _note_of(args)
+            out = q.done(args.id, note, append=append)
             if out.get("decision_id") is not None:  # only a linked item touches the decision log
-                out = {**out, "decision": _close_linked_decision(out, args.note)}
+                out = {**out, "decision": _close_linked_decision(out, note)}
         elif args.action == "defer":
-            out = q.defer(args.id, parse_when(args.until), args.note)
+            note, append = _note_of(args)
+            out = q.defer(args.id, parse_when(args.until), note, append=append)
         elif args.action == "await":
-            out = q.await_owner(args.id, args.note)
+            note, append = _note_of(args)
+            out = q.await_owner(args.id, note, append=append)
         elif args.action == "release":
-            out = q.release(args.id, args.note)
+            note, append = _note_of(args)
+            out = q.release(args.id, note, append=append)
         else:
             q.set_paused(args.action == "pause")
             out = {"paused": args.action == "pause"}
@@ -404,6 +422,13 @@ def _queue_command(argv: list[str]) -> int:
         out = _quiet_item(out)
     print(json.dumps(out))
     return 0
+
+
+def _note_of(args: argparse.Namespace) -> tuple[str | None, bool]:
+    """(note, append) from --note / --append-note (mutually exclusive)."""
+    if getattr(args, "append_note", None) is not None:
+        return args.append_note, True
+    return args.note, False
 
 
 def _quiet_item(item: dict) -> dict:
@@ -496,6 +521,19 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import worker_meter
 
         return worker_meter.run(argv[1:])
+    # Repeated jobs as plain scripts, no model (script audit 2026-12-08): all read-only.
+    if argv[0] in ("pr-wait", "deploy-verify"):
+        from cimcime import ci_wait
+
+        return (ci_wait.run_pr_wait if argv[0] == "pr-wait" else ci_wait.run_deploy_verify)(argv[1:])
+    if argv[0] == "verify-work":
+        from cimcime import verify_work
+
+        return verify_work.run(argv[1:])
+    if argv[0] == "health":
+        from cimcime import health
+
+        return health.run(argv[1:])
     if argv[0] == "council":
         from cimcime import council
 
@@ -568,6 +606,9 @@ def _local_command(argv: list[str]) -> int | None:
             print(json.dumps({"error": str(e), "verdict": verdict}))
             return 2
         worker_meter.log_pick(a.kind, a.complexity, a.risk, verdict, r.model, r.refused, built_by=a.built_by)
+        from cimcime.delegation import log_model_pick
+
+        log_model_pick(a.kind, r.model, r.refused, a.complexity, a.risk, verdict)
         out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": verdict, "fable": fable_on}
         if cap is not None:
             out["worker_cap"] = cap
@@ -777,6 +818,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
+    "pr-wait", "deploy-verify", "verify-work", "health",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

@@ -99,10 +99,12 @@ class DelegationLog:
         )
         self._conn.commit()
 
-    def record(self, task_type: str, backend: Backend, outcome: str, detail: str | None = None) -> None:
+    def record(self, task_type: str, backend: Backend | str, outcome: str, detail: str | None = None) -> None:
+        """`backend` is a Backend, or the model name an Agent dispatch was given (opus, fable, ...)."""
+        name = backend.value if isinstance(backend, Backend) else str(backend)
         self._conn.execute(
             "INSERT INTO delegations (task_type, backend, decided_at, outcome, detail) VALUES (?, ?, ?, ?, ?)",
-            (task_type, backend.value, datetime.now(timezone.utc).isoformat(), outcome, audit_safe_detail(detail)),
+            (task_type, name, datetime.now(timezone.utc).isoformat(), outcome, audit_safe_detail(detail)),
         )
         self._conn.commit()
 
@@ -175,6 +177,20 @@ def delegate_summarize(
         raise
     log.record("summarize", Backend.QWEN_LOCAL, "ok")
     return summary
+
+
+def log_model_pick(kind: str, model: str | None, refused: bool, complexity: str, risk: str, verdict: str,
+                   path: Path | None = None) -> None:
+    """One row per `model-select` pick: the delegation decision made before every Agent dispatch (ADR-0012
+    "every delegation decision is logged"). Until 2026-12-08 nothing wrote the log: the only writers were
+    `delegate-summarize` (Qwen, unused) and `log-delegation` (named in no prompt or hook), so
+    `recent-delegations` was always empty. Never raises: logging must not change what the picker returned."""
+    try:
+        log = DelegationLog(path or default_log_path())
+        log.record(f"agent:{kind}", model or "none", "refused" if refused else "picked",
+                   f"c={complexity}:r={risk}:v={verdict}")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def log_external_delegation(

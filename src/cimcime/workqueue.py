@@ -9,9 +9,10 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 try:
@@ -35,14 +36,49 @@ def state_dir() -> Path:
     return Path(os.environ["CIMCIME_STATE_DIR"]) if os.environ.get("CIMCIME_STATE_DIR") else usage_guard.STATE_DIR
 
 
-def parse_when(value: str | float | int) -> float:
-    """Epoch seconds from an epoch number/string or an ISO-8601 timestamp (naive = UTC)."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        pass
-    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+_RELATIVE = re.compile(r"^\+(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m(?:in)?)?(?:(\d+)s)?$")
+_CLOCK_TR = re.compile(r"^(\d{1,2}):(\d{2})\s*TR$", re.IGNORECASE)
+# The owner reads every clock time in Turkey time: Europe/Istanbul is UTC+3 all year (no DST since 2016), and a
+# fixed offset needs no tz database (Windows has none without the tzdata package).
+OWNER_TZ = timezone(timedelta(hours=3), "TR")
+
+
+def parse_when(value: str | float | int, now: float | None = None) -> float:
+    """Epoch seconds from an epoch number/string, an ISO-8601 timestamp (naive = UTC), a relative time
+    (`+30m`, `+2h`, `+1h30m`, `+1d`, `+45s`) or a Turkey clock time (`21:30 TR`, the next one to come)."""
+    text = str(value).strip()
+    if not text.startswith("+"):  # "+5" is no epoch: a relative time missing its unit
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            pass
+    now = time.time() if now is None else now
+    rel = _RELATIVE.match(text)
+    if rel and any(rel.groups()):
+        d, h, m, s = (int(g or 0) for g in rel.groups())
+        return now + d * 86400 + h * 3600 + m * 60 + s
+    clock = _CLOCK_TR.match(text)
+    if clock:
+        hh, mm = int(clock.group(1)), int(clock.group(2))
+        if hh > 23 or mm > 59:
+            raise ValueError(f"not a clock time: {text!r}")
+        local = datetime.fromtimestamp(now, OWNER_TZ)
+        target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if target.timestamp() <= now:
+            target += timedelta(days=1)
+        return target.timestamp()
+    dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
     return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def merge_note(old: str | None, note: str | None, append: bool) -> str | None:
+    """The note a write leaves: `note` replaces it (None keeps the old one); with `append` it goes after the
+    old note, separated by ' | ', so a fresh session sees the whole trail."""
+    if note is None:
+        return old
+    if append and old:
+        return f"{old} | {note}"
+    return note
 
 
 class QueueCorrupt(RuntimeError):
@@ -180,12 +216,14 @@ class WorkQueue:
                 return i
         raise KeyError(f"no queue item {item_id}")
 
-    def done(self, item_id: int, note: str | None = None, now: float | None = None, dropped: bool = False) -> dict:
-        """`dropped` marks an item closed because its decision was dropped, not because it was done."""
+    def done(self, item_id: int, note: str | None = None, now: float | None = None, dropped: bool = False,
+             append: bool = False) -> dict:
+        """`dropped` marks an item closed because its decision was dropped, not because it was done.
+        `append` adds `note` after the existing note instead of replacing it (also on defer/await/release)."""
         with self._locked():
             data = self._load()
             item = self._get(data, item_id)
-            item.update(status="done", note=note if note is not None else item.get("note"),
+            item.update(status="done", note=merge_note(item.get("note"), note, append),
                         done_at=time.time() if now is None else now)
             item.pop("awaiting_since", None)
             if dropped:
@@ -193,7 +231,7 @@ class WorkQueue:
             self._save(data)
             return item
 
-    def defer(self, item_id: int, until: float, note: str | None = None) -> dict:
+    def defer(self, item_id: int, until: float, note: str | None = None, append: bool = False) -> dict:
         """Back to pending with a not_before time; the driver wakes the session after it.
         An item awaiting the owner is refused: only `release` un-parks it (ADR-0023)."""
         with self._locked():
@@ -203,11 +241,12 @@ class WorkQueue:
                 raise ValueError(f"queue item {item_id} is {AWAITING_OWNER}; only `queue release {item_id}` "
                                  "un-parks it (after the owner answered)")
             item.update(status="pending", not_before=until, claimed_at=None,
-                        note=note if note is not None else item.get("note"))
+                        note=merge_note(item.get("note"), note, append))
             self._save(data)
             return item
 
-    def await_owner(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+    def await_owner(self, item_id: int, note: str | None = None, now: float | None = None,
+                    append: bool = False) -> dict:
         """Park an open item until the owner answers (ADR-0023). A done item cannot be parked. Parking an
         item that is already awaiting keeps its original `awaiting_since`, so its age keeps counting."""
         with self._locked():
@@ -218,11 +257,12 @@ class WorkQueue:
             since = item.get("awaiting_since") if item["status"] == AWAITING_OWNER else None
             item.update(status=AWAITING_OWNER, claimed_at=None,
                         awaiting_since=since if isinstance(since, (int, float)) else (time.time() if now is None else now),
-                        note=note if note is not None else item.get("note"))
+                        note=merge_note(item.get("note"), note, append))
             self._save(data)
             return item
 
-    def release(self, item_id: int, note: str | None = None, now: float | None = None) -> dict:
+    def release(self, item_id: int, note: str | None = None, now: float | None = None,
+                append: bool = False) -> dict:
         """The owner answered: an awaiting item goes back to pending (due at once unless not_before is later).
         `released_at` makes `due_at` start at the release, not at creation."""
         with self._locked():
@@ -231,7 +271,7 @@ class WorkQueue:
             if item["status"] != AWAITING_OWNER:
                 raise ValueError(f"queue item {item_id} is {item['status']}, not {AWAITING_OWNER}")
             item.update(status="pending", claimed_at=None, released_at=time.time() if now is None else now,
-                        note=note if note is not None else item.get("note"))
+                        note=merge_note(item.get("note"), note, append))
             item.pop("awaiting_since", None)
             self._save(data)
             return item

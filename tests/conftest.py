@@ -66,3 +66,9 @@ def _worker_cap_off(monkeypatch):
 def _no_real_pick_log(monkeypatch, tmp_path_factory):
     """`model-select` appends every pick to a log (worker meter); tests must not write the real one."""
     monkeypatch.setenv("CIMCIME_PICK_LOG", str(tmp_path_factory.mktemp("picks") / "model-picks.jsonl"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_delegation_log(monkeypatch, tmp_path_factory):
+    """`model-select` also records each pick in the delegation log (ADR-0012); tests must not write the real one."""
+    monkeypatch.setenv("CIMCIME_DELEGATION_LOG", str(tmp_path_factory.mktemp("deleg") / "delegations.db"))

@@ -82,6 +82,32 @@ connection. Alarm copy and the alarm path change only with the owner's sign-off.
 **Customer website-building bot (planned):** uses the same four skills as a pre-delivery check on the
 sites it builds, in fix mode inside its own workspace; the install and evidence rules still apply.
 
+## Design agents: design-plan and design-critic
+
+Two Cimcime-native pieces for restyling an existing web app: the skill `.claude/skills/design-plan/`
+(writes a markdown design spec) and the review-only agent `.claude/agents/design-critic.md` (tools
+Read, Glob, Grep; model `sonnet`). They were inspired by the process and checklist idea of a private
+kit, `tguin/design-studio-kit`, which has no license (all rights reserved). Only the general process
+was learned from it; no text, template, CSS, token or script was copied, and nothing from it was run.
+Both are written in our own words and structure, with WCAG 2.2 AA and Turkish locale (tr-TR formats,
+İ/ı casing, long words) built in, as in the skills above.
+
+How Cimcime uses them:
+
+1. `design-plan` reads the target app and produces the spec: page inventory, 2-3 directions, token plan
+   on the app's real CSS, data sheet, commit-button after-states, fidelity ledger.
+2. A worker implements the spec in the target repo (the owner or Cimcime picks the direction first).
+3. The worker takes screenshots through the existing browser/screenshot path, with the data sheet's
+   synthetic data.
+4. Cimcime dispatches `design-critic` with the PNG paths and the spec. It replies with a binary
+   checklist and must-fix / should-fix / consider findings. It is a model judgement, not calibrated,
+   and does not replace axe, Lighthouse or a human look.
+5. One revision round by the worker on the must-fix items (and agreed should-fix), then a final
+   screenshot check. No second loop without the owner.
+
+Dispatch note: the Agent model hook needs a tag in the description or an explicit model; the critic's
+frontmatter pins `sonnet`, so dispatch it with `[pinned]` or pass the model.
+
 ## Impeccable (not integrated; investigation only)
 
 Source: https://github.com/pbakaus/impeccable, commit `953ce393b6b6b7357ca076eb7fa04931b90ec655`

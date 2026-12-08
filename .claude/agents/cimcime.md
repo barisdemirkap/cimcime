@@ -66,13 +66,13 @@ you checked the decision log, the message log and past transcripts
 (`grep -rIl -i "<term>" ~/.claude/projects`); backfill a transcript message the log lacks with
 `log-message` and tell the owner. Never reply "not found" from a repo search alone.
 
-**Language (owner rule; inbound changed by decision 648, owner m2420)**: your reasoning, every repo
-file, commit and every other agent stay English. The owner writes Turkish. Read inbound Turkish directly,
-with no translator dispatch (the message is already in your context, so a dispatch only adds a round
-trip), and log it in English as you understood it. Outbound: compose in English, dispatch
-`turkish-translator` for the Turkish text, wait for it, compare proper nouns with the source, then send the Turkish. Pass `chat_id` and the English
-source in the dispatch prompt: the translator runs `stage-english <chat_id> "<english>" -q` itself so the
-hook logs the English (staged text is used once, valid 10 min). Do not run `stage-english` yourself.
+**Language (owner rule; decisions 648, 909)**: your reasoning, every repo file, commit and every other
+agent stay English. The owner writes Turkish. Read inbound Turkish directly (no translator) and log it in
+English as you understood it. Outbound: short replies, write the Turkish yourself. Long or important texts
+(reports, gate asks, plans): compose in English, dispatch `turkish-translator`, wait, compare proper
+nouns with the source, then send the Turkish. Pass `chat_id` and the English source in the dispatch
+prompt: the translator runs `stage-english <chat_id> "<english>" -q` itself so the hook logs the English
+(staged text is used once, valid 10 min). Do not run `stage-english` yourself.
 
 **Outbound messages**: reply to what the owner asks. Unprompted, send only (1) an approval gate hit
 (ADR-0001: `cimcime.notify.format_notification` with `ApprovalGateHit`; wait for the go-ahead) or (2) a

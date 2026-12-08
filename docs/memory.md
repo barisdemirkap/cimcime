@@ -232,3 +232,34 @@ with its age; the startup protocol runs it right after `unanswered-messages`. Ro
   `<state>/drills/rollback-<date>.log`. It refuses any live label.
 - **Backups** include `cimcime.toml`; `scripts/restore-backup.sh <backup> <scratch>` restores one
   into an empty directory and verifies every database, `queue.json` and the config.
+
+## Step 1: compact mode (go-live)
+
+Owner approved 2026-12-08 (decision 877) after phase 0 turned GO: S1 run 4 passed at `hard_tokens = 190000`
+(compaction at 156-158k, next call 53k, under the 60k bound of decision 860) and S5 measured a cache-read
+weight of 0.039 (above the 0.03 break-even). Step 1 is `--autocompact` plus the three compaction hooks and
+nothing else: no rotation, no recall, no prompt change.
+
+- **Where the mode is rendered.** The live channel unit on the Mac is written by
+  `scripts/install_telegram_launchd.sh` from `scripts/com.cimcime.telegram-channel.plist`, and every deploy
+  that restarts the session (and the daily Claude Code update) runs that script. The script asks
+  `cimcime service memory-flags` (from the repo's `.venv`) for the `--settings` JSON and the extra arguments,
+  so a deploy keeps whatever `[memory] mode` says. In legacy the rendered command is the one from before
+  memory modes. A bad `[memory]` section (compact without `hard_tokens >= 100000`) stops the installer
+  before it touches the unit. `cimcime service install` renders the same flags.
+- **Enable.** (1) `scripts/backup-dbs.sh`; (2) in the live `cimcime.toml`
+  (`~/Library/Application Support/cimcime/cimcime.toml` on the Mac) add
+  `[memory]` / `mode = "compact"` / `hard_tokens = 190000`; (3) when `cimcime status` shows no background
+  work and no unanswered owner message, run `scripts/install_telegram_launchd.sh` from the deploy checkout.
+  This ends the live Telegram session once.
+- **Check that it is live.** `cimcime doctor`: `installed memory mode` is ok with `compact, --autocompact
+  190000, 3 compaction hooks` (required outside legacy); `compaction health` turns required (warn only for
+  24 h after the switch). `ps -o args= -p <channel pid>` shows `--autocompact 190000`. After the first
+  compaction, `<state>/hooks.log` has a PreCompact, a PostCompact and a SessionStart record, and
+  `cimcime context-report` shows it.
+- **Stages.** C1 runs at 190000 (compaction at about 150k) instead of the plan's 250k/150k pair: 250k compacts at
+  about 210k and 150k loops (phase 0 S1). Exit checks stay as in plan section 9 (C1 2 days, C2 5 days; every
+  compaction has an archive row, a stored summary and a re-injected brief; no lost promise; the owner-reply
+  gate during compactions).
+- **Rollback.** Set `mode = "legacy"` (or remove `[memory]`) and run `scripts/install_telegram_launchd.sh`
+  again. Kill rules as in plan section 9: a lost promise traced to a reset means legacy the same day.

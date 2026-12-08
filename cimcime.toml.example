@@ -26,6 +26,17 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # [models]
 # fable = false
 
+# Memory mode (docs/memory.md, memory plan section 9). legacy (default): the channel session runs as it
+# always did. compact (step 1): the channel unit gets `--autocompact <hard_tokens>` and the three
+# compaction hooks (PreCompact memory-snapshot, PostCompact memory-compact, SessionStart(compact)
+# handoff --latest). Claude compacts at about hard_tokens - 35k to 40k (spike S1), so 190000 compacts at
+# about 150k. Takes effect when the channel unit is reinstalled (scripts/install_telegram_launchd.sh,
+# run by every deploy that restarts the session); `cimcime doctor` line "installed memory mode" says
+# whether it is live. Env override: CIMCIME_MEMORY_MODE.
+# [memory]
+# mode = "compact"
+# hard_tokens = 190000
+
 # Repeated-job scripts (script audit 2026-12-08). `deploy-verify` and `verify-work --live` compare this
 # checkout (default: the repo the cimcime package runs from). `health` checks every non-vendor LaunchAgent;
 # include/exclude narrow it by label prefix.

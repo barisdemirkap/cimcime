@@ -62,10 +62,30 @@ d.setdefault("enabledPlugins", {})["telegram@claude-plugins-official"] = False
 json.dump(d, open(p, "w"), indent=2)
 PY
 
+# Memory mode (memory plan section 9, step 1): `[memory] mode` and `hard_tokens` in cimcime.toml decide
+# the --settings JSON (compaction hooks) and the extra arguments (--autocompact N). Read from the
+# repo's own venv, the cimcime the hooks will call. Legacy (no venv, no [memory] section) renders the
+# unit exactly as before memory modes. A bad config (e.g. hard_tokens under 100000) stops here, before
+# the installed unit is touched.
+SETTINGS_JSON='{"enabledPlugins":{"telegram@claude-plugins-official":true}}'
+MEMORY_ARGS=""
+CIMCIME_BIN="$REPO/.venv/bin/cimcime"
+if [[ -x "$CIMCIME_BIN" ]]; then
+  FLAGS="$(cd "$REPO" && "$CIMCIME_BIN" service memory-flags --cimcime "$CIMCIME_BIN")" || {
+    echo "error: \`cimcime service memory-flags\` failed (see above); fix [memory] in cimcime.toml" >&2
+    exit 1
+  }
+  IFS=$'\t' read -r SETTINGS_JSON MEMORY_ARGS <<< "$FLAGS"
+else
+  echo "warning: $CIMCIME_BIN not found; [memory] mode not read, installing legacy (run uv sync first)" >&2
+fi
+
 mkdir -p "$REPO/logs" ~/Library/LaunchAgents
 DEST=~/Library/LaunchAgents/com.cimcime.telegram-channel.plist
 sed -e "s#REPO_PATH#$REPO#g" -e "s#CLAUDE_BIN_PATH#$CLAUDE_BIN#g" -e "s#BUN_DIR#$BUN_DIR#g" \
-  "$REPO/scripts/com.cimcime.telegram-channel.plist" > "$DEST"
+  -e "s#SETTINGS_JSON#$SETTINGS_JSON#g" -e "s#MEMORY_ARGS#${MEMORY_ARGS:+ $MEMORY_ARGS}#g" \
+  "$REPO/scripts/com.cimcime.telegram-channel.plist" > "$DEST.new"
+mv "$DEST.new" "$DEST"
 launchctl unload "$DEST" 2>/dev/null || true
 launchctl load "$DEST"
 echo "Installed $DEST (claude binary: $CLAUDE_BIN, bun dir: $BUN_DIR)"

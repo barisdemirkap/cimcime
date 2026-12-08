@@ -659,9 +659,25 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import service
 
         sp = argparse.ArgumentParser(prog="cimcime service")
-        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill"])
+        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill", "memory-flags"])
         sp.add_argument("--dir", default=None, help="drill: scratch directory for the non-live drill unit (spike S6)")
+        sp.add_argument("--cimcime", default=None,
+                        help="memory-flags: absolute cimcime path the compaction hooks call (default: this executable)")
         a = sp.parse_args(argv[1:])
+        if a.action == "memory-flags":
+            # One line, tab-separated: settings JSON, extra claude arguments ("" in legacy). Read by
+            # scripts/install_telegram_launchd.sh; config is looked up from the working directory like the service.
+            import shutil
+            from pathlib import Path
+
+            cim = a.cimcime or shutil.which("cimcime") or str(Path(sys.argv[0]).resolve())
+            try:
+                settings, extra = service.channel_memory_flags(cim)
+            except service.ServiceError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print(f"{settings}\t{extra}")
+            return 0
         if a.action == "drill":
             from pathlib import Path
 

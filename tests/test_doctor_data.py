@@ -46,3 +46,21 @@ def test_backup_checks(tmp_path):
     assert {x.name: x for x in backup_checks(tmp_path)}["restore drill"].ok
     import time
     assert not backup_checks(tmp_path, now=time.time() + 20 * 86400)[0].ok  # stale
+
+
+def test_backup_checks_sees_nightly_job_dirs(tmp_path, monkeypatch):
+    import time
+
+    from cimcime.doctor import backup_checks
+
+    monkeypatch.delenv("CIMCIME_BACKUP_DIR", raising=False)
+    d = tmp_path / "Backups" / "nightly" / "20261208-0904"
+    d.mkdir(parents=True)
+    (d / "alfred.db").write_text("x")
+    c = backup_checks(tmp_path)[0]
+    # found (the real job's output dir), but plain copies are still reported as not encrypted
+    assert "20261208-0904" in c.detail and "NOT encrypted" in c.detail and not c.ok
+    (d / "alfred.db").unlink()
+    (d / "alfred.db.age").write_text("x")
+    assert backup_checks(tmp_path)[0].ok
+    assert not backup_checks(tmp_path, now=time.time() + 20 * 86400)[0].ok

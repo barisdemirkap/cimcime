@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -354,11 +355,18 @@ def backup_checks(home: Path | None = None, now: float | None = None) -> list[Ch
     home, now = home or Path.home(), now or time.time()
     root = home / ".local" / "state" / "cimcime" / "backups"
     files = [p for p in root.glob("*") if p.is_file() and p.name != "restore-drill"] if root.is_dir() else []
+    # scripts/backup-dbs.sh writes dated directories of plain copies to ~/Backups/nightly (or $CIMCIME_BACKUP_DIR)
+    nightly = Path(os.environ.get("CIMCIME_BACKUP_DIR") or home / "Backups" / "nightly")
+    files += [p for p in nightly.glob("*") if p.is_dir()] if nightly.is_dir() else []
     if not files:
-        return [Check("backup", False, f"no backup in {root}: create an encrypted backup (age/gpg) of the message and decision logs", required=False)]
+        return [Check("backup", False, f"no backup in {root} or {nightly}: create an encrypted backup (age/gpg) of the message and decision logs", required=False)]
     newest = max(files, key=lambda p: p.stat().st_mtime)
     age = (now - newest.stat().st_mtime) / 86400
-    enc = newest.suffix in ENCRYPTED_SUFFIXES
+    if newest.is_dir():
+        inner = [q for q in newest.iterdir() if q.is_file()]
+        enc = bool(inner) and all(q.suffix in ENCRYPTED_SUFFIXES for q in inner)
+    else:
+        enc = newest.suffix in ENCRYPTED_SUFFIXES
     out = [Check("backup", enc and age <= BACKUP_MAX_AGE_DAYS,
                  f"{newest.name}, {age:.0f} d old" + ("" if enc else ", NOT encrypted (expected .age/.gpg/.enc/.asc)")
                  + ("" if age <= BACKUP_MAX_AGE_DAYS else f", older than {BACKUP_MAX_AGE_DAYS} d"), required=False)]

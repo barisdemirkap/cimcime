@@ -1,4 +1,5 @@
-"""`cimcime session-start [chat_id]`: the whole startup protocol in one call (token audit 2026-12-07, item 6).
+"""`cimcime session-start [chat_id] [--full]`: the whole startup protocol in one call (token audit 2026-12-07,
+item 6; script audit 2026-12-08, item 6).
 
 Runs, in this order, what a fresh session used to run as four commands:
 
@@ -8,6 +9,11 @@ Runs, in this order, what a fresh session used to run as four commands:
 4. queue next: it CLAIMS the item exactly like `queue next` (marks it active, writes the ledger row).
    The output says so. Nothing else is written.
 
+`--full` adds the two reads the owner rule requires before answering anything, in compact form:
+
+5. recent-messages (last 30; each text cut at 300 chars, `recent-messages` has the full text),
+6. recent-decisions (last 30; id, date, status, project and the first 100 chars).
+
 A section that fails prints its error and the others still run; the exit code is then 1.
 """
 from __future__ import annotations
@@ -15,6 +21,16 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+
+FULL_MESSAGES = 30
+FULL_DECISIONS = 30
+MESSAGE_CHARS = 300
+DECISION_CHARS = 100
+
+
+def _cut(text: str | None, n: int) -> str:
+    text = (text or "").replace("\n", " ")
+    return text if len(text) <= n else text[:n] + "..."
 
 
 def _unanswered(chat_id: str | None, limit: int) -> dict:
@@ -52,19 +68,41 @@ def _next() -> dict:
     return {"claimed": item is not None, "item": item, "paused": q.paused()}
 
 
-def gather(chat_id: str | None, limit: int = 50) -> tuple[dict, bool]:
+def _recent_messages(chat_id: str | None, limit: int = FULL_MESSAGES) -> dict:
+    from cimcime.message_log import MessageLog, default_path
+
+    if not chat_id:
+        return {"error": "no chat id given and no allowlisted Telegram chat found"}
+    return {"chat_id": chat_id, "messages": [
+        {"dir": "in" if m.direction.value == "inbound" else "out", "message_id": m.message_id,
+         "sent_at": (m.sent_at or "")[:16], "text": _cut(m.text, MESSAGE_CHARS)}
+        for m in MessageLog(default_path()).recent(chat_id, limit)]}
+
+
+def _recent_decisions(limit: int = FULL_DECISIONS) -> dict:
+    from cimcime.decision_log import DecisionLog
+
+    return {"decisions": [{"id": d.id, "date": (d.decided_at or "")[:10], "status": d.status, "project": d.project,
+                           "decision": _cut(d.decision, DECISION_CHARS)} for d in DecisionLog().recent(None, limit)]}
+
+
+def gather(chat_id: str | None, limit: int = 50, full: bool = False) -> tuple[dict, bool]:
     """(sections, ok). Each section is its value or {"error": ...}."""
     ok = True
     out: dict = {}
-    for name, fn in (("unanswered", lambda: _unanswered(chat_id, limit)), ("handoff", _brief),
-                     ("open_decisions", _decisions), ("queue_next", _next)):
+    sections = [("unanswered", lambda: _unanswered(chat_id, limit)), ("handoff", _brief),
+                ("open_decisions", _decisions), ("queue_next", _next)]
+    if full:
+        sections += [("recent_messages", lambda: _recent_messages(chat_id)), ("recent_decisions", _recent_decisions)]
+    for name, fn in sections:
         try:
             out[name] = fn()
         except Exception as exc:  # noqa: BLE001 - one broken store must not hide the other sections
             out[name] = {"error": f"{type(exc).__name__}: {exc}"}
             ok = False
-    if isinstance(out["unanswered"], dict) and out["unanswered"].get("error"):
-        ok = False
+    for name in ("unanswered", "recent_messages"):
+        if isinstance(out.get(name), dict) and out[name].get("error"):
+            ok = False
     return out, ok
 
 
@@ -97,6 +135,20 @@ def render(out: dict) -> str:
         lines.append(json.dumps(n["item"], ensure_ascii=False))
     else:
         lines.append("== queue next: nothing claimed (" + ("queue paused" if n["paused"] else "no item due") + ")")
+    if "recent_messages" in out:
+        r = out["recent_messages"]
+        if r.get("error"):
+            lines.append(f"== recent messages: unavailable ({r['error']})")
+        else:
+            lines.append(f"== recent messages: last {len(r['messages'])}, oldest first (cut at {MESSAGE_CHARS} chars)")
+            lines += [f"{m['dir']} m{m['message_id']} [{m['sent_at']}] {m['text']}" for m in r["messages"]]
+    if "recent_decisions" in out:
+        r = out["recent_decisions"]
+        if r.get("error"):
+            lines.append(f"== recent decisions: unavailable ({r['error']})")
+        else:
+            lines.append(f"== recent decisions: last {len(r['decisions'])}, oldest first")
+            lines += [f"#{x['id']} {x['date']} [{x['project']}] ({x['status']}) {x['decision']}" for x in r["decisions"]]
     return "\n".join(lines)
 
 
@@ -106,6 +158,8 @@ def run(argv: list[str]) -> int:
                                             "queue next (claims the item) in one call")
     p.add_argument("chat_id", nargs="?", default=None, help="Telegram chat (default: the first allowlisted chat)")
     p.add_argument("--limit", type=int, default=50, help="unanswered messages to read")
+    p.add_argument("--full", action="store_true",
+                   help=f"also recent-messages (last {FULL_MESSAGES}) and recent-decisions (last {FULL_DECISIONS}), compact")
     p.add_argument("--json", action="store_true", dest="as_json")
     a = p.parse_args(argv)
     chat_id = a.chat_id
@@ -113,7 +167,7 @@ def run(argv: list[str]) -> int:
         from cimcime import watchdog
 
         chat_id = watchdog.owner_chat_id()
-    out, ok = gather(chat_id, a.limit)
+    out, ok = gather(chat_id, a.limit, full=a.full)
     print(json.dumps(out, ensure_ascii=False) if a.as_json else render(out))
     if not ok:
         print("session-start: a section failed; run that command on its own", file=sys.stderr)

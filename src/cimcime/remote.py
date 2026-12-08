@@ -10,11 +10,15 @@ hosts stay in ~/.ssh/config where the owner already manages them:
     description = "site gateway"
     routes = ["farm-pi", "farm-pi-vpn"]    # ssh destinations, tried in order (LAN first, then VPN)
     services = ["local-server"]            # systemd units `doctor` expects to be active
+    git_dirs = ["/opt/local-server"]       # `doctor --profile service`: deployed commit of each checkout
+    journal_since = "-1h"                  # `doctor --profile service`: journal window (default -1h)
     [remote.farm-pi.actions]
     restart-server = "sudo -n systemctl restart local-server"
 
 * `doctor` is read-only and runs one probe script per call. A check it could not run is reported
-  as `unknown`, never as ok.
+  as `unknown`, never as ok. `doctor --profile service` (script audit 2026-12-08, item 5) adds a second
+  read-only probe for a server: warning-or-worse journal lines per service since `journal_since` (count
+  and the last lines), the deployed commit of each `git_dirs` checkout, and available memory.
 * `run` executes only the actions named in the config. `exec` runs an ad-hoc command.
 * Every `run`, `exec` and `wifi-add` (also a failed attempt) appends one line to
   `remote-audit.jsonl` in the state dir. A Wi-Fi password travels on stdin only: it is never
@@ -41,6 +45,10 @@ from cimcime.config import ConfigError, load_config
 SSH = Callable[..., tuple[int, str]]
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:-]*$")
+_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
+_SINCE = re.compile(r"^-\d+(s|min|h|d)$")
+MEM_WARN_PCT = 10  # available memory below this is a warning
+JOURNAL_LAST = 3
 CONNECT_TIMEOUT_S = 8
 COMMAND_TIMEOUT_S = 120
 BOOT_LOOP_PER_DAY = 3
@@ -58,6 +66,8 @@ class Device:
     services: tuple[str, ...] = ()
     actions: dict[str, str] = field(default_factory=dict)
     description: str = ""
+    git_dirs: tuple[str, ...] = ()
+    journal_since: str = "-1h"
 
 
 @dataclass(frozen=True)
@@ -94,8 +104,14 @@ def load_devices(config: dict | None = None) -> dict[str, Device]:
             _NAME.match(k) and isinstance(v, str) and v.strip() for k, v in actions.items()
         ):
             raise ConfigError(f"[remote.{name}.actions] must map plain names to commands")
+        git_dirs = raw.get("git_dirs") or []
+        if not isinstance(git_dirs, list) or not all(isinstance(d, str) and _PATH.match(d) for d in git_dirs):
+            raise ConfigError(f"[remote.{name}] git_dirs must be a list of absolute paths")
+        since = str(raw.get("journal_since") or "-1h")
+        if not _SINCE.match(since):
+            raise ConfigError(f"[remote.{name}] journal_since: {since!r} is not like -30min, -1h, -2d")
         devices[name] = Device(name, routes, _names(raw.get("services") or [], "services", name),
-                               dict(actions), str(raw.get("description") or ""))
+                               dict(actions), str(raw.get("description") or ""), tuple(git_dirs), since)
     return devices
 
 
@@ -222,7 +238,56 @@ def findings(sections: dict[str, str], device: Device) -> list[Finding]:
     return out
 
 
-def doctor(device: Device, ssh: SSH) -> tuple[str | None, list[Finding]]:
+# The service profile: $1 = journal window, then service names, then "--", then checkout paths. Read-only.
+SERVICE_PROBE = r"""
+since=$1; shift
+echo @@mem_avail_pct; awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{if (t) printf "%d\n", a*100/t}' /proc/meminfo 2>/dev/null
+mode=unit
+for x in "$@"; do
+  if [ "$x" = "--" ]; then mode=dir; continue; fi
+  if [ "$mode" = unit ]; then
+    echo "@@journal $x"
+    if command -v journalctl >/dev/null 2>&1; then
+      j=$(journalctl -u "$x" --since "$since" -p warning -q --no-pager -o short-iso 2>/dev/null)
+      if [ -n "$j" ]; then printf '%s\n' "$j" | grep -c .; printf '%s\n' "$j" | tail -n 3; else echo 0; fi
+    fi
+  else
+    echo "@@git $x"
+    git -c safe.directory="$x" -C "$x" log -1 --format='%h %cs %s' 2>/dev/null
+  fi
+done
+true
+"""
+
+
+def service_probe_command(device: Device) -> str:
+    args = [device.journal_since, *device.services, "--", *device.git_dirs]
+    return " ".join(["sh", "-c", shlex.quote(SERVICE_PROBE), "sh", *(shlex.quote(a) for a in args)])
+
+
+def service_findings(sections: dict[str, str], device: Device) -> list[Finding]:
+    out: list[Finding] = []
+    mem = _int(sections.get("mem_avail_pct"))
+    out.append(Finding("unknown", "memory", "could not be checked on this device") if mem is None else
+               Finding("warn" if mem < MEM_WARN_PCT else "ok", "memory", f"{mem}% available"))
+    for s in device.services:
+        lines = (sections.get(f"journal {s}") or "").splitlines()
+        count = _int(lines[0]) if lines else None
+        if count is None:
+            out.append(Finding("unknown", f"journal {s}", "could not be checked on this device"))
+        elif count == 0:
+            out.append(Finding("ok", f"journal {s}", f"no warning or error lines since {device.journal_since}"))
+        else:
+            last = " || ".join(ln.strip()[:160] for ln in lines[1:][-JOURNAL_LAST:])
+            out.append(Finding("warn", f"journal {s}", f"{count} warning+ lines since {device.journal_since}; last: {last}"))
+    for d in device.git_dirs:
+        head = sections.get(f"git {d}")
+        out.append(Finding("ok", f"deployed {d}", head) if head else
+                   Finding("unknown", f"deployed {d}", "no git checkout readable there"))
+    return out
+
+
+def doctor(device: Device, ssh: SSH, profile: str = "device") -> tuple[str | None, list[Finding]]:
     route, failed = pick_route(device, ssh)
     if route is None:
         return None, [Finding("fail", "route", _unreachable(failed))]
@@ -231,7 +296,14 @@ def doctor(device: Device, ssh: SSH) -> tuple[str | None, list[Finding]]:
     rc, text = ssh(route, probe_command(device.services))
     if rc != 0 and "@@" not in text:
         return route, [first, Finding("fail", "probe", (text.strip().splitlines() or [f"exit {rc}"])[-1][:200])]
-    return route, [first, *findings(parse_probe(text), device)]
+    found = [first, *findings(parse_probe(text), device)]
+    if profile == "service":
+        rc, text = ssh(route, service_probe_command(device))
+        if rc != 0 and "@@" not in text:
+            found.append(Finding("fail", "service probe", (text.strip().splitlines() or [f"exit {rc}"])[-1][:200]))
+        else:
+            found += service_findings(parse_probe(text), device)
+    return route, found
 
 
 def audit(log: Path, device: str, route: str | None, kind: str, what: str, rc: int | None, now: float | None = None) -> None:
@@ -305,6 +377,8 @@ def run(argv: list[str]) -> int:
     d = sub.add_parser("doctor", help="read-only diagnosis; exit 1 if any check fails")
     d.add_argument("device")
     d.add_argument("--json", action="store_true")
+    d.add_argument("--profile", choices=["device", "service"], default="device",
+                   help="service: also journal warnings per service, deployed commit per git_dirs, memory")
     r = sub.add_parser("run", help="run an action named in the device's config")
     r.add_argument("device")
     r.add_argument("name")
@@ -330,7 +404,7 @@ def run(argv: list[str]) -> int:
             return 2
         dev = devices[args.device]
         if args.action == "doctor":
-            route, found = doctor(dev, ssh_run)
+            route, found = doctor(dev, ssh_run, args.profile)
             if args.json:
                 print(json.dumps({"device": dev.name, "route": route, "findings": [f.__dict__ for f in found]}))
             else:

@@ -11,14 +11,13 @@ or a CLI session (ADR-0005); you are the only agent that reports to him.
 
 ## Session start (one list; the startup prompt points here)
 
-1. `cimcime session-start <chat_id>` (chat defaults to the owner's). One call prints: unanswered
+1. `cimcime session-start --full` (chat defaults to the owner's). One call prints: unanswered
    messages (`unanswered-messages`), then the handoff brief (`handoff --latest`, ADR-0022: quoted data,
    check its age and confirm a line live before acting on it), then open decisions
    (`open-decisions --compact`), then `queue next`, which CLAIMS the item (it is now active). The claim
    comes before the messages are handled: if they will take long, `queue defer <id> --until <soon> -q
    --note "<state>"` so the claim does not go stale.
-   Then run `recent-messages <chat_id> --limit 30` and `recent-decisions` and read them (owner rule,
-   unchanged by the compact output) before you answer anything.
+   `--full` adds `recent-messages` (30) and `recent-decisions`: read both (owner rule) before you answer anything.
 2. Handle every unanswered message, oldest first, as if it had just arrived (usage-limit recovery,
    ADR-0012), and complete every action promised in the last outbound messages.
 3. Repair every decision flagged `inconsistent`: `decision close <id> --evidence` if the work was done,
@@ -115,6 +114,10 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - An investigation that needs 3+ git/gh/ssh/sqlite3 calls goes to a `worker`
   (`model-select edit`, sonnet at normal usage). Its report must carry the evidence (command, output
   line, hash, run status); quote that. A single verification check stays inline.
+- One script instead of a chain of checks (read-only, quote its JSON): `pr-wait <repo> <pr>` (blocks
+  until CI ends; never poll), `deploy-verify --pr <n>` (run + live HEAD), `verify-work <path> [--tests]
+  [--live]`, `health`, `remote doctor <name> --profile service`. Queue: `queue show <id>`,
+  `--append-note`, `--until +2h` / `+30m` / `21:30 TR`.
 
 ## Rules (never skip)
 

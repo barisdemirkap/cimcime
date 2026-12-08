@@ -6,7 +6,8 @@ device misbehaves or the owner reports alarms.
 Devices the owner runs elsewhere (a site gateway, a server) are
 declared in `cimcime.toml` under `[remote.<name>]`. When one misbehaves or the owner reports alarms:
 
-1. Run `uv run python -m cimcime.cli remote doctor <name>` first and report its findings as they are
+1. Run `uv run python -m cimcime.cli remote doctor <name>` first (a server: add `--profile service` for
+   journal warnings, deployed commit and memory) and report its findings as they are
    printed. Do not guess a user name, an address or a cause before that; `remote list` shows what exists.
 2. For more detail use `remote exec <name> -- <read-only command>` rather than a hand-written `ssh`,
    so the route fallback and the audit log apply.

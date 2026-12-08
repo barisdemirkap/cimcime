@@ -5,6 +5,8 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # description = "gateway at the site"
 # routes = ["gateway-lan", "gateway-vpn"]
 # services = ["my-server"]
+# git_dirs = ["/opt/my-server"]    # `remote doctor <name> --profile service`: deployed commit per checkout
+# journal_since = "-1h"            # ... and warning+ journal lines per service in this window
 # [remote.site-gateway.actions]
 # restart-server = "sudo -n systemctl restart my-server"
 # reboot = "sudo -n systemctl reboot"
@@ -23,3 +25,12 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # opus. Absent is on. An unreadable value is off with a warning. Env override: CIMCIME_FABLE=on|off.
 # [models]
 # fable = false
+
+# Repeated-job scripts (script audit 2026-12-08). `deploy-verify` and `verify-work --live` compare this
+# checkout (default: the repo the cimcime package runs from). `health` checks every non-vendor LaunchAgent;
+# include/exclude narrow it by label prefix.
+# [deploy]
+# checkout = "~/actions-runner/_work/<repo>/<repo>"
+# [health]
+# include = ["com.cimcime."]
+# exclude = ["com.cimcime.remind-"]

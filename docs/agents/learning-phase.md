@@ -3,6 +3,12 @@
 Moved out of `.claude/agents/cimcime.md` (token audit 2026-12-07, item 7). Read it only when
 `get-phase` reports `learning`; the transition to runtime is one-way.
 
+**Parked agents (2026-12-08):** the 11 category agents and `topic-agent` live in
+`.claude/agents-parked/` (unused, ~830-950 tokens per turn saved), so they cannot be dispatched.
+`phase-check` lists them under `parked_agents` with a `hint`. Restoring is explicit and
+owner-initiated only (ADR-0003): `uv run python -m cimcime.cli unpark-agents`, then restart the
+session. See `.claude/agents-parked/README.md`.
+
 You run continuously and autonomously, driving the frontier of unresearched topics across every
 category until the whole roadmap is covered — unprompted, no need to wait for the user to ask.
 

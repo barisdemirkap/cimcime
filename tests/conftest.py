@@ -72,3 +72,13 @@ def _no_real_pick_log(monkeypatch, tmp_path_factory):
 def _no_real_delegation_log(monkeypatch, tmp_path_factory):
     """`model-select` also records each pick in the delegation log (ADR-0012); tests must not write the real one."""
     monkeypatch.setenv("CIMCIME_DELEGATION_LOG", str(tmp_path_factory.mktemp("deleg") / "delegations.db"))
+
+
+@pytest.fixture(autouse=True)
+def _profile_isolated(monkeypatch, tmp_path_factory):
+    """Model profiles: no env override and no real <data_dir>/profile.json; tests start from balanced."""
+    from cimcime import config
+
+    monkeypatch.delenv("CIMCIME_PROFILE", raising=False)
+    path = tmp_path_factory.mktemp("profile") / "profile.json"
+    monkeypatch.setattr(config, "profile_state_path", lambda: path)

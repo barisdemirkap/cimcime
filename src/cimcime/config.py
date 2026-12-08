@@ -4,6 +4,7 @@ Lookup order for the config file: $CIMCIME_CONFIG, ./cimcime.toml, <user config 
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tomllib
@@ -92,6 +93,48 @@ def memory_mode(config: dict | None = None) -> tuple[str, str | None]:
     if text in MEMORY_MODES:
         return text, None
     return "legacy", f"{source} = {raw!r} is not one of {', '.join(MEMORY_MODES)}: memory mode legacy"
+
+
+PROFILE_ENV_VAR = "CIMCIME_PROFILE"
+
+
+def profile_state_path() -> Path:
+    """Written by `cimcime profile set`."""
+    return data_dir() / "profile.json"
+
+
+def active_profile(config: dict | None = None) -> tuple[str, str, str | None]:
+    """(name, source, warning). Highest first: env CIMCIME_PROFILE ("env"), <data_dir>/profile.json ("state"),
+    `[profile] default` in cimcime.toml ("toml"), else balanced ("default"). An unknown name or an unreadable
+    file or config is balanced with a warning, never max."""
+    from cimcime.model_selector import DEFAULT_PROFILE, PROFILES
+
+    raw: object = os.environ.get(PROFILE_ENV_VAR) or None
+    source, label = "env", PROFILE_ENV_VAR
+    if raw is None:
+        path = profile_state_path()
+        source, label = "state", str(path)
+        if path.exists():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                raw = data.get("name") if isinstance(data, dict) else None
+            except (OSError, ValueError) as exc:
+                return DEFAULT_PROFILE, source, f"{label} unreadable ({type(exc).__name__}): profile {DEFAULT_PROFILE}"
+            if raw is None:
+                return DEFAULT_PROFILE, source, f"{label} has no profile name: profile {DEFAULT_PROFILE}"
+    if raw is None:
+        source, label = "toml", "[profile] default"
+        try:
+            section = (config if config is not None else load_config()).get("profile") or {}
+        except (OSError, ValueError) as exc:
+            return DEFAULT_PROFILE, source, f"config unreadable ({type(exc).__name__}): profile {DEFAULT_PROFILE}"
+        raw = section.get("default") if isinstance(section, dict) else None
+        if raw is None:
+            return DEFAULT_PROFILE, "default", None
+    text = str(raw).strip().lower()
+    if text in PROFILES:
+        return text, source, None
+    return DEFAULT_PROFILE, source, f"{label} = {raw!r} is not one of {', '.join(PROFILES)}: profile {DEFAULT_PROFILE}"
 
 
 def _repo_from_git_remote() -> str | None:

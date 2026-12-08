@@ -78,3 +78,28 @@ Kind `decision` (and the other Fable kinds) bypasses the table: usage normal -> 
 with a warning) makes `model-select` never return fable: what would be fable is opus, and with usage normal a
 review of opus-built work (`self_review`) stays on opus instead of being refused. Cheaper tiers are unchanged.
 The output JSON carries `"fable": true|false`.
+
+## Profiles (owner, 2026-12-08)
+Three built-in profiles: `economy`, `balanced` (default, exactly the rules above) and `max`. A profile only
+changes the base tier, the bump and opus pins before the usage verdict and the worker cap run, so every
+refusal is the same in every profile and `max` never lifts one.
+
+| Knob | economy | balanced | max |
+|---|---|---|---|
+| Kind map | planning -> sonnet (risk high bumps it back to opus) | as above | lookup/formatting -> sonnet |
+| Bump (rule 7) | risk high only | complexity high/very_high or risk high | same as balanced |
+| `pinned:opus` | sonnet, except `board` and `board-cto` | as pinned | as pinned |
+| Board mode (`council start`) | `single` unless `--owner-asked` | 3 councils/day | 5 councils/day |
+
+Never changed by a profile: security, review and the Fable kinds stay at least opus as a base; a review
+never gets the builder's model; Fable stays on `[models] fable` / `CIMCIME_FABLE` only (the owner's switch).
+Pins change in one place, `model_selector.resolve_pin`, reached by the model hook (agent = the Agent call's
+`subagent_type`) and by `council start` (agent = the persona); the agent frontmatter is not edited.
+
+Active profile, highest first: env `CIMCIME_PROFILE`, `<data_dir>/profile.json`, `[profile] default` in
+cimcime.toml, `balanced`. An unknown name or unreadable file is `balanced` with a warning, never `max`.
+`cimcime profile show` prints the name, its source and the effective knobs; `cimcime profile set <name>
+--reason "<why>" [--owner-approved "<msg ref>"]` writes profile.json and logs `profile -> <name>` in the
+decision log (project cimcime). Switching to `max` without `--owner-approved` is refused (exit 1). When
+`CIMCIME_PROFILE` is set, `set` warns that the env var still overrides the file. `cimcime status` shows a
+`profile:` line, and `model-select` output carries `"profile"`.

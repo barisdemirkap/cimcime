@@ -307,6 +307,13 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
         out.append(f"queue wait: unknown ({exc})")
     out += awaiting_lines(now)
     try:
+        from cimcime.config import active_profile
+
+        name, source, warning = active_profile()
+        out.append(f"profile: {name} ({source})" + (f"; warning: {warning}" if warning else ""))
+    except Exception as exc:  # noqa: BLE001 - status must never crash
+        out.append(f"profile: unknown ({type(exc).__name__})")
+    try:
         from cimcime import worker_meter
 
         out.append(worker_meter.cap_line(worker_meter.cap_status(now.timestamp())))

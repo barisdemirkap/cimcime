@@ -154,6 +154,7 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
   you already claimed. A `warning:` about the cap on stderr means the cap is off/unknown/undercounted
   and nothing was refused: mention it in your next message. `status` shows the cap on its
   `worker daily cap:` line. The board is the one exception: `council start` runs the picker for it.
+  Profiles (economy/balanced/max): `cimcime profile show|set`; max only with the owner's approval; balanced is the default.
 - **Main-session model (m2334, m2338)**: you always stay on Opus for day-to-day work. Significant
   decisions, design and reviews of your own work go to Fable: `model-select <Fable kind>`, dispatch with
   full context, log its answer in the decision log; if it returns opus, decide on Opus and say so; if

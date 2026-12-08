@@ -1,0 +1,63 @@
+<!doctype html>
+<!--
+  Template: settings (mobile)
+  Use for: infrequent preferences and account controls.
+  Regions: nav (back, title) → grouped sections on a grouped background, each with a heading and an
+  optional explanation underneath → toggle rows (apply instantly), value rows (current value + chevron,
+  push a picker), action rows → Danger zone (Sign out, Delete account) last.
+  Evidence: Calm settings (toggles), Revolut / Booking grouped account cards, Linear / Notion / Stripe /
+  ChatGPT settings rows "label + helper | control" (_batch-c §B.2); HIG Settings; App Store 5.1.1(v).
+  Rules: few settings, good defaults; toggles act immediately (no Save button; confirm with a toast only
+  when the effect is not visible); a row label says what is ON, the explanation says the consequence;
+  a master toggle disables its children; Delete account is red text, asks for confirmation in an alert
+  (destructive button not default) and explains what is deleted. No accent button on this screen.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen grouped">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <h1 class="title">Settings</h1>
+    <span style="inline-size: var(--hit)"></span>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-8))">
+    <h2 class="list-label" style="margin-top: var(--s-4)">Notifications</h2>
+    <ul class="list list-group">
+      <li><label class="row"><span class="body"><p class="title">Push notifications</p></span><input class="switch" type="checkbox" role="switch" checked aria-checked="true"></label></li>
+      <li><label class="row"><span class="body"><p class="title">Email updates</p><p class="sub">[Product news, at most once a month]</p></span><input class="switch" type="checkbox" role="switch"  aria-checked="false"></label></li>
+    </ul>
+    <p class="list-foot">[Order and security alerts are always sent.]</p>
+
+    <h2 class="list-label">Preferences</h2>
+    <ul class="list list-group">
+      <li><a class="row" href="#"><span class="body"><p class="title">Appearance</p></span><span class="trail">System<svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="body"><p class="title">Language</p></span><span class="trail">English<svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg></span></a></li>
+      <li><label class="row"><span class="body"><p class="title">[Autoplay previews]</p></span><input class="switch" type="checkbox" role="switch" checked aria-checked="true"></label></li>
+    </ul>
+
+    <h2 class="list-label">Privacy</h2>
+    <ul class="list list-group">
+      <li><label class="row"><span class="body"><p class="title">Personalized recommendations</p><p class="sub">[Uses your activity in App to suggest items]</p></span><input class="switch" type="checkbox" role="switch" checked aria-checked="true"></label></li>
+      <li><a class="row" href="#"><span class="body"><p class="title">Download your data</p></span><span class="trail"><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg></span></a></li>
+    </ul>
+
+    <h2 class="list-label">Danger zone</h2>
+    <ul class="list list-group">
+      <li><button class="row"><span class="body"><p class="title">Sign out</p></span></button></li>
+      <li><button class="row destructive"><span class="body"><p class="title">Delete account</p><p class="sub">Permanently deletes your account and data. This can't be undone.</p></span></button></li>
+    </ul>
+  </main>
+</div>
+</body>
+</html>

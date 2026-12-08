@@ -1,0 +1,82 @@
+<!doctype html>
+<!--
+  Template: detail-hero (mobile)
+  Use for: one item people decide on — product, stay, restaurant, course, event, playlist.
+  Regions: full-bleed hero media under the status bar with floating Back / Share / Save and an image
+  counter → title + rating + meta → facts strip → About (clamped, Read more) → Highlights → Details
+  key-values → related shelf → sticky CTA bar (price + unit + reassurance on the left, one primary).
+  Evidence: Booking property, Nike PDP, Uber Eats store, Spotify playlist, Pinterest closeup, Strava
+  activity (_batch-a §2.4, _batch-b §2.5).
+  Rules: price with its unit and any fees disclosed before checkout; reassurance next to commitment
+  ("Free cancellation", "You won't be charged yet"); floating controls are 44pt white circles so they
+  stay legible over any photo; one accent in the CTA bar. Variants: gallery with thumbnails (PDP),
+  map hero (activity), variant pickers above the CTA (size, colour) opening configurator-sheet.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detail</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen flush-top has-cta">
+  <main>
+    <div class="hero">
+      <div class="ph" style="--ratio: 4 / 3.4" role="img" aria-label="[Main photo of item], 1 of 12">[Hero media 4:3]</div>
+      <div class="hero-controls">
+        <button class="icon-btn floating" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+        <button class="icon-btn floating" aria-label="Share"><svg class="icon"><use href="#i-share"/></svg></button>
+        <button class="icon-btn floating" aria-label="Save" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button>
+      </div>
+      <span class="counter" aria-hidden="true">1 / 12</span>
+    </div>
+
+    <section class="stack" style="--gap: var(--s-2); padding-top: var(--s-5)">
+      <p class="t-footnote muted">[Category · Brand or area]</p>
+      <h1 class="t-title1">[Item name]</h1>
+      <span class="rating"><span class="score">[9.1]</span><span><strong style="color:var(--ink)">[Superb]</strong> · <a class="link" href="#">[2,315 reviews]</a></span></span>
+    </section>
+
+    <div class="facts" style="margin-top: var(--s-5)">
+      <span><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg>[Fact one]</span>
+      <span><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg>[Fact two]</span>
+      <span><svg class="icon" aria-hidden="true"><use href="#i-check_circle"/></svg>[Fact three]</span>
+    </div>
+
+    <section class="section">
+      <h2 class="t-title3" style="margin-bottom: var(--s-3)">About</h2>
+      <p class="t-body muted" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">[Two to three sentences that describe the item in plain words: what it is, who it suits and the one thing that sets it apart from similar items.]</p>
+      <button class="btn text" style="padding:0;min-block-size:var(--hit)">Read more</button>
+    </section>
+
+    <section class="section">
+      <h2 class="t-title3" style="margin-bottom: var(--s-3)">Details</h2>
+      <ul class="list list-group outlined">
+        <li><div class="kv-row"><span class="k">[Attribute]</span><span class="v">[Value]</span></div></li>
+        <li><div class="kv-row"><span class="k">[Attribute]</span><span class="v">[Value]</span></div></li>
+        <li><div class="kv-row"><span class="k">[Attribute]</span><span class="v">[Value]</span></div></li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <div class="shelf-head"><h2 class="t-title3">[Similar items]</h2><a href="#">See all</a></div>
+      <div class="carousel small">
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">$[Price]</p></a>
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">$[Price]</p></a>
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">$[Price]</p></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="cta-bar inline">
+    <div class="price-block"><strong>$[284] <span>total</span></strong><span>[Includes taxes and fees]</span></div>
+    <button class="btn primary block">[Reserve now]</button>
+  </footer>
+</div>
+</body>
+</html>

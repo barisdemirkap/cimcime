@@ -1,0 +1,156 @@
+<!doctype html>
+<!--
+  Template: product-detail (web, commerce)
+  Use for: deciding to buy one item — product, stay, course, ticket, listing.
+  Regions: store bar → breadcrumb → two columns: media (thumbnails + main image, 60%) | sticky buy column
+           (title, seller, rating summary link, price, variant pickers, quantity, Add to cart, Save, delivery +
+           returns rows) → below: description + specs (key-value) → reviews (average, distribution, top reviews)
+           → related carousel/grid.
+  Evidence: Nike PDP web (media left 60–65%, sticky buy column right), Booking property (split layout, highlights),
+            Uber Eats item sheet (option groups); Baymard PDP (thumbnails for every image, rating distribution,
+            shipping cost on the PDP — 64% look for it), Batch B template 5.
+  Rules: one primary — "Add to cart"; unavailable variants stay visible, struck through and aria-disabled with the
+         reason; price includes currency and any unit; delivery estimate and return policy sit next to the CTA;
+         rating link jumps to reviews; gallery thumbnails are buttons with aria-current. Below 900px the buy column
+         follows the gallery (thumbnails become a row).
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Product name] — [Store]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#buy">Skip to purchase options</a>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark" aria-hidden="true"></span><span class="hide-phone">[Store]</span></a>
+    <form class="search" role="search"><svg class="icon sm"><use href="#i-search"/></svg><label for="q" class="sr-only">Search [store]</label><input id="q" type="search" placeholder="Search [products]"></form>
+    <div class="end">
+      <button class="icon-btn hide-phone" aria-label="Saved items"><svg class="icon sm"><use href="#i-heart"/></svg></button>
+      <button class="icon-btn hide-phone" aria-label="Account"><svg class="icon sm"><use href="#i-user"/></svg></button>
+      <button class="icon-btn cart-btn" aria-label="Cart, 2 items"><svg class="icon sm"><use href="#i-cart"/></svg><span class="n" aria-hidden="true">2</span></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-bottom:var(--s-11)">
+  <nav aria-label="Breadcrumb" class="t-subhead" style="padding-block:var(--s-5)">
+    <ol class="row-flex wrap-flex" style="list-style:none;margin:0;padding:0;--gap:var(--s-2);color:var(--ink-2)">
+      <li><a href="#" class="link" style="color:inherit">[Department]</a></li><li aria-hidden="true">/</li>
+      <li><a href="#" class="link" style="color:inherit">[Category]</a></li><li aria-hidden="true">/</li>
+      <li aria-current="page" style="color:var(--ink)">[Product name]</li>
+    </ol>
+  </nav>
+
+  <div class="pdp">
+    <section class="gallery" aria-label="Product images">
+      <div class="thumbs">
+        <button aria-current="true" aria-label="Image 1 of 5"><div class="ph"></div></button>
+        <button aria-label="Image 2 of 5"><div class="ph"></div></button>
+        <button aria-label="Image 3 of 5"><div class="ph"></div></button>
+        <button aria-label="Image 4 of 5"><div class="ph"></div></button>
+        <button aria-label="Video, 0:32"><div class="ph"><svg class="icon sm"><use href="#i-play"/></svg></div></button>
+      </div>
+      <div class="ph main-img" role="img" aria-label="[Product name], front view">[Main image]</div>
+    </section>
+
+    <section class="buy-col" id="buy" aria-labelledby="p-title">
+      <div class="stack" style="--gap:var(--s-2)">
+        <p class="eyebrow">[Brand or seller]</p>
+        <h1 id="p-title" class="t-title1">[Product name that may wrap to two lines]</h1>
+        <a href="#reviews" class="rating" style="text-decoration:none"><svg class="icon"><use href="#i-star"/></svg><span style="color:var(--ink);font-weight:600">4.8</span><span class="link" style="color:var(--ink-2)">[212] reviews</span></a>
+      </div>
+      <p class="row-flex" style="margin:0;align-items:baseline"><span style="font:700 28px/1 var(--font-display)" class="num">[$48.00]</span><span class="muted t-subhead">[Tax included]</span></p>
+
+      <fieldset style="border:0;margin:0;padding:0" class="stack">
+        <legend class="t-headline" style="margin-bottom:var(--s-3)">[Colour]: <span style="font-weight:400">[Selected colour]</span></legend>
+        <div class="row-flex" role="radiogroup" aria-label="[Colour]" style="--gap:var(--s-2)">
+          <button class="opt" role="radio" aria-checked="true" aria-label="[Colour one]" style="inline-size:48px;padding:3px"><span class="ph" style="display:block;block-size:32px;border-radius:5px"></span></button>
+          <button class="opt" role="radio" aria-checked="false" aria-label="[Colour two]" style="inline-size:48px;padding:3px"><span class="ph" style="display:block;block-size:32px;border-radius:5px;background:var(--ink-3)"></span></button>
+          <button class="opt" role="radio" aria-checked="false" aria-label="[Colour three]" style="inline-size:48px;padding:3px"><span class="ph" style="display:block;block-size:32px;border-radius:5px;background:var(--ink)"></span></button>
+        </div>
+      </fieldset>
+
+      <fieldset style="border:0;margin:0;padding:0" class="stack">
+        <legend class="row-flex t-headline" style="inline-size:100%;margin-bottom:var(--s-3)">[Size]<span class="spacer"></span><a href="#" class="link t-subhead" style="font-weight:400">Size guide</a></legend>
+        <div class="option-grid" role="radiogroup" aria-label="[Size]">
+          <button class="opt" role="radio" aria-checked="false">[XS]</button>
+          <button class="opt" role="radio" aria-checked="true">[S]</button>
+          <button class="opt" role="radio" aria-checked="false">[M]</button>
+          <button class="opt" role="radio" aria-checked="false">[L]</button>
+          <button class="opt" role="radio" aria-checked="false" aria-disabled="true" aria-label="[XL], sold out">[XL]</button>
+        </div>
+      </fieldset>
+
+      <div class="row-flex" style="--gap:var(--s-3)">
+        <div class="stepper" role="group" aria-label="Quantity">
+          <button aria-label="Decrease quantity"><svg class="icon xs"><use href="#i-minus"/></svg></button>
+          <output aria-live="polite" aria-label="Quantity">1</output>
+          <button aria-label="Increase quantity"><svg class="icon xs"><use href="#i-plus"/></svg></button>
+        </div>
+        <button class="btn primary lg" style="flex:1">Add to cart</button>
+        <button class="icon-btn" style="inline-size:48px;block-size:48px;border:1px solid var(--line-strong)" aria-label="Save [Product name]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button>
+      </div>
+
+      <div class="info-rows">
+        <div><svg class="icon sm"><use href="#i-truck"/></svg><p><strong>Free delivery by [Fri, Dec 12]</strong><br><span class="muted t-subhead">Order within [4h 20m]. [Express available at checkout.]</span></p></div>
+        <div><svg class="icon sm"><use href="#i-return"/></svg><p><strong>Free returns for [30] days</strong><br><span class="muted t-subhead"><a href="#" class="link" style="color:inherit">Read the return policy</a></span></p></div>
+        <div><svg class="icon sm"><use href="#i-shield"/></svg><p><strong>[2-year warranty]</strong><br><span class="muted t-subhead">[Covered by the manufacturer]</span></p></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="split" style="margin-top:var(--s-11)">
+    <section class="primary-col stack" style="--gap:var(--s-5)" aria-labelledby="d-h">
+      <h2 id="d-h" class="t-title2">About this [product]</h2>
+      <p style="max-inline-size:68ch;margin:0">[Two or three sentences in the brand voice: what it is, who it is for, and the one detail that makes it worth buying.]</p>
+      <ul class="bullets" style="max-inline-size:68ch">
+        <li><svg class="icon"><use href="#i-check"/></svg>[Key benefit with a concrete number]</li>
+        <li><svg class="icon"><use href="#i-check"/></svg>[Material, origin or build detail]</li>
+        <li><svg class="icon"><use href="#i-check"/></svg>[Care or compatibility detail]</li>
+      </ul>
+    </section>
+    <section class="rail" aria-labelledby="s-h">
+      <h2 id="s-h" class="t-title3" style="margin-bottom:var(--s-4)">Specifications</h2>
+      <dl class="kv"><dt>[Material]</dt><dd>[Value]</dd><dt>[Dimensions]</dt><dd>[Value]</dd><dt>[Weight]</dt><dd>[Value]</dd><dt>[Origin]</dt><dd>[Value]</dd></dl>
+    </section>
+  </div>
+
+  <section id="reviews" aria-labelledby="r-h" style="margin-top:var(--s-11);border-top:1px solid var(--line);padding-top:var(--s-9)">
+    <div class="split">
+      <div class="rail stack" style="--gap:var(--s-4)">
+        <h2 id="r-h" class="t-title2">Reviews</h2>
+        <p class="row-flex" style="margin:0;align-items:baseline"><span style="font:700 40px/1 var(--font-display)">4.8</span><span class="muted">out of 5 · [212] reviews</span></p>
+        <div class="dist" aria-label="Rating distribution">
+          <div><span>5 stars</span><div class="progress" role="img" aria-label="5 stars: 78%"><span style="width:78%"></span></div><span class="num muted">78%</span></div>
+          <div><span>4 stars</span><div class="progress" role="img" aria-label="4 stars: 14%"><span style="width:14%"></span></div><span class="num muted">14%</span></div>
+          <div><span>3 stars</span><div class="progress" role="img" aria-label="3 stars: 5%"><span style="width:5%"></span></div><span class="num muted">5%</span></div>
+          <div><span>2 stars</span><div class="progress" role="img" aria-label="2 stars: 2%"><span style="width:2%"></span></div><span class="num muted">2%</span></div>
+          <div><span>1 star</span><div class="progress" role="img" aria-label="1 star: 1%"><span style="width:1%"></span></div><span class="num muted">1%</span></div>
+        </div>
+        <button class="btn secondary" style="align-self:flex-start">Write a review</button>
+      </div>
+      <div class="primary-col stack" style="--gap:var(--s-7)">
+        <article class="stack" style="--gap:var(--s-2)">
+          <div class="row-flex"><span class="rating"><svg class="icon"><use href="#i-star"/></svg><span style="color:var(--ink);font-weight:600">5</span></span><strong>[Review headline]</strong></div>
+          <p style="margin:0;max-inline-size:68ch">[What the reviewer liked, in their words. Two or three lines at most before "Read more".]</p>
+          <p class="t-footnote muted" style="margin:0">[Name] · [Verified purchase] · [Nov 28, 2026]</p>
+        </article>
+        <article class="stack" style="--gap:var(--s-2)">
+          <div class="row-flex"><span class="rating"><svg class="icon"><use href="#i-star"/></svg><span style="color:var(--ink);font-weight:600">3</span></span><strong>[Mixed review headline]</strong></div>
+          <p style="margin:0;max-inline-size:68ch">[A critical review is shown too — it builds trust and answers objections.]</p>
+          <p class="t-footnote muted" style="margin:0">[Name] · [Verified purchase] · [Nov 20, 2026]</p>
+        </article>
+        <a href="#" class="link">Read all [212] reviews</a>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

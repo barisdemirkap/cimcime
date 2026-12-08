@@ -1,0 +1,124 @@
+<!doctype html>
+<!--
+  Template: list-table (web app)
+  Use for: an index of records the user finds, filters and acts on in bulk (issues, orders, customers, invoices).
+  Regions: sidebar shell → page head (title + count, secondary Import, primary New) → view tabs with counts
+           → toolbar (search, active filter chips with remove, Add filter, Clear all | Display, Export)
+           → bulk bar (only while rows are selected) → data table → pagination + result count.
+  Evidence: Linear (view tabs, filter tokens, Display menu, floating bulk bar), Stripe (status-count tabs,
+            ⊕ filter chips, Export, status badges, pagination), Notion databases; Polaris Index (primary
+            action top-right, pagination); NN/g data tables; Carbon (batch bar on select, ≤5 toolbar actions).
+  Rules: first column is a human-readable name and stays frozen when the table scrolls; status = badge text
+         (dot is decoration only); bulk actions appear only when rows are selected; active filters are removable
+         chips + "Clear all" + result count; empty / loading / error states live in state-pages.html.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Product] — [Items]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+  <nav class="sidebar" aria-label="Main">
+    <a href="#" class="strip-menu" aria-label="Menu, all destinations"><svg class="icon"><use href="#i-menu"/></svg>Menu</a>
+    <button class="ws" aria-label="Switch workspace, current: [Workspace]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Workspace]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search<span class="kbd hide-strip">⌘K</span></a>
+    <a href="#"><svg class="icon"><use href="#i-inbox"/></svg>Inbox<span class="count">4</span></a>
+    <div class="group-label">[Workspace]</div>
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Overview</a>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-list"/></svg>[Items]</a>
+    <a href="#"><svg class="icon"><use href="#i-users"/></svg>[Customers]</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>Reports</a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-help"/></svg>Help and support</a>
+      <a href="#"><svg class="icon"><use href="#i-settings"/></svg>Settings</a>
+    </div>
+  </nav>
+
+  <main class="main" id="content">
+    <header class="page-head">
+      <h1 class="t-title1">[Items]</h1>
+      <span class="count-pill" aria-label="312 total">[312]</span>
+      <div class="actions">
+        <button class="btn secondary"><svg class="icon sm"><use href="#i-download"/></svg>Import [items]</button>
+        <button class="btn primary"><svg class="icon sm"><use href="#i-plus"/></svg>New [item]</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <nav class="tabs" aria-label="Views">
+        <a href="#" aria-current="page">All <span class="count-pill">312</span></a>
+        <a href="#">[Active] <span class="count-pill">128</span></a>
+        <a href="#">[Needs review] <span class="count-pill">14</span></a>
+        <a href="#">[Completed] <span class="count-pill">164</span></a>
+        <a href="#">[Archived] <span class="count-pill">6</span></a>
+      </nav>
+
+      <div class="toolbar" role="toolbar" aria-label="Filter and display">
+        <label class="search"><svg class="icon sm"><use href="#i-search"/></svg><span class="sr-only">Search [items]</span><input type="search" placeholder="Search [items]"></label>
+        <span class="chip"><span class="k">Status is</span> [In progress]<button class="x" aria-label="Remove filter: Status is In progress"><svg class="icon xs"><use href="#i-close"/></svg></button></span>
+        <span class="chip"><span class="k">[Owner] is</span> Me<button class="x" aria-label="Remove filter: Owner is me"><svg class="icon xs"><use href="#i-close"/></svg></button></span>
+        <button class="chip dashed"><svg class="icon xs"><use href="#i-plus"/></svg>Add filter</button>
+        <button class="btn text sm">Clear all</button>
+        <div class="end">
+          <button class="btn secondary sm"><svg class="icon xs"><use href="#i-sliders"/></svg>Display</button>
+          <button class="btn secondary sm"><svg class="icon xs"><use href="#i-download"/></svg>Export</button>
+        </div>
+      </div>
+
+      <div class="bulk-bar" role="region" aria-label="Bulk actions">
+        <strong>2 selected</strong>
+        <button class="btn sm">Change status</button>
+        <button class="btn sm">Assign [owner]</button>
+        <button class="btn sm"><svg class="icon xs"><use href="#i-archive"/></svg>Archive</button>
+        <button class="btn text sm end" style="color:inherit">Clear selection</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data">
+          <caption class="sr-only">[Items], filtered by status In progress and owner Me, sorted by updated, newest first</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select all [items] on this page"><button class="sort">[Name]</button></span></th>
+              <th scope="col">Status</th>
+              <th scope="col">[Owner]</th>
+              <th scope="col">[Category]</th>
+              <th scope="col" aria-sort="descending"><button class="sort">Updated <svg class="icon xs"><use href="#i-down"/></svg></button></th>
+              <th scope="col" class="n">[Amount]</th>
+              <th scope="col"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr aria-selected="true"><td class="lead-col"><span class="cell-flex"><input type="checkbox" checked aria-label="Select [Item name one]"><a class="primary-text" href="#">[Item name one]</a></span></td><td><span class="badge info dot">In progress</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Today, 10:24]</td><td class="n">[$1,240.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name one]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr aria-selected="true"><td class="lead-col"><span class="cell-flex"><input type="checkbox" checked aria-label="Select [Item name two]"><a class="primary-text" href="#">[Item name two]</a></span></td><td><span class="badge info dot">In progress</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Today, 09:02]</td><td class="n">[$320.50]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name two]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name three]"><a class="primary-text" href="#">[Item name three]</a></span></td><td><span class="badge warning dot">Needs review</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Yesterday]</td><td class="n">[$88.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name three]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name four]"><a class="primary-text" href="#">[Item name four]</a></span></td><td><span class="badge negative dot">Blocked</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Mon, 14:10]</td><td class="n">[$2,010.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name four]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name five]"><a class="primary-text" href="#">[Item name five]</a></span></td><td><span class="badge positive dot">Completed</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Mon, 08:45]</td><td class="n">[$640.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name five]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name six]"><a class="primary-text" href="#">[Item name six]</a></span></td><td><span class="badge neutral dot">Draft</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Sun, 17:30]</td><td class="n">[$0.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name six]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name seven]"><a class="primary-text" href="#">[Item name seven]</a></span></td><td><span class="badge positive dot">Completed</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Sat, 11:05]</td><td class="n">[$75.20]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name seven]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+            <tr><td class="lead-col"><span class="cell-flex"><input type="checkbox" aria-label="Select [Item name eight]"><a class="primary-text" href="#">[Item name eight]</a></span></td><td><span class="badge info dot">In progress</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Category]</td><td class="muted">[Fri, 16:40]</td><td class="n">[$1,980.00]</td><td class="actions-col"><button class="icon-btn sm" aria-label="More actions for [Item name eight]"><svg class="icon xs"><use href="#i-more"/></svg></button></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <nav class="pagination" aria-label="Pagination">
+        <span>Showing <span class="num">1–25</span> of <span class="num">[128]</span> filtered [items]</span>
+        <div class="end">
+          <label for="per" class="sr-only">Rows per page</label>
+          <select id="per" class="input sm" style="inline-size:auto"><option>25 per page</option><option>50 per page</option><option>100 per page</option></select>
+          <button class="btn secondary sm" aria-disabled="true"><svg class="icon xs"><use href="#i-back"/></svg>Previous</button>
+          <button class="btn secondary sm">Next<svg class="icon xs"><use href="#i-chevron"/></svg></button>
+        </div>
+      </nav>
+    </div>
+  </main>
+</div>
+</body>
+</html>

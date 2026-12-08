@@ -1,0 +1,69 @@
+<!doctype html>
+<!--
+  Template: home-dashboard (mobile, top-level)
+  Use for: status-led home — finance, fitness, utilities, B2B companion apps.
+  Regions: utility bar (account, search, notifications) → context label → big number + change line →
+  primary pill (the one accent) → quick-action row (4 round buttons, labelled) → recent list card +
+  See all → tab bar.
+  Evidence: Revolut home (balance, Add money, quick actions, recent transactions), Strava stats,
+  Stripe dashboard, Duolingo stats strip (_batch-a §2.3).
+  Rules: one number is the hero, everything else smaller; show cents/decimals at half size; change
+  line uses text + sign, not colour alone; quick actions are verbs; max 4 + "More"; recent list shows
+  3-5 rows and links to the full list. States: loading = skeleton number; error = region-scoped state
+  in the recent card (see state-error).
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-tabbar">
+  <header class="navbar" style="padding-inline: var(--s-3)">
+    <button class="icon-btn" aria-label="Account"><span class="avatar" style="--size:36px">[A]</span></button>
+    <span class="spacer"></span>
+    <button class="icon-btn" aria-label="Search"><svg class="icon"><use href="#i-search"/></svg></button>
+    <button class="icon-btn" aria-label="Notifications"><svg class="icon"><use href="#i-bell"/></svg></button>
+  </header>
+
+  <main>
+    <section class="stack" style="--gap: var(--s-2); padding-top: var(--s-5)" aria-label="[Balance]">
+      <p class="t-subhead muted">[Main account · USD]</p>
+      <p class="bignum">$[2,480]<small>.56</small></p>
+      <p class="t-subhead muted"><span class="num">+$[120.40]</span> [this month]</p>
+    </section>
+
+    <button class="btn primary" style="margin-top: var(--s-5)"><svg class="icon"><use href="#i-plus"/></svg>[Add money]</button>
+
+    <nav class="quick-actions section" aria-label="Quick actions" style="margin-top: var(--s-7)">
+      <a href="#"><span class="disc"><svg class="icon"><use href="#i-send"/></svg></span>[Send]</a>
+      <a href="#"><span class="disc"><svg class="icon"><use href="#i-download"/></svg></span>[Request]</a>
+      <a href="#"><span class="disc"><svg class="icon"><use href="#i-swap"/></svg></span>[Move]</a>
+      <a href="#"><span class="disc"><svg class="icon"><use href="#i-more"/></svg></span>More</a>
+    </nav>
+
+    <section class="section">
+      <div class="shelf-head"><h2 class="t-title3">Recent</h2><a href="#">See all</a></div>
+      <ul class="list list-group outlined">
+        <li><a class="row" href="#"><span class="lead round"><svg class="icon"><use href="#i-bag"/></svg></span><span class="body"><p class="title">[Counterparty]</p><p class="sub">[Today, 09:41]</p></span><span class="trail value num">−$[24.90]</span></a></li>
+        <li><a class="row" href="#"><span class="lead round"><svg class="icon"><use href="#i-arrow_up_right"/></svg></span><span class="body"><p class="title">[Counterparty]</p><p class="sub">[Yesterday]</p></span><span class="trail value num">+$[300.00]</span></a></li>
+        <li><a class="row" href="#"><span class="lead round"><svg class="icon"><use href="#i-card"/></svg></span><span class="body"><p class="title">[Counterparty]</p><p class="sub">[Mon, 4 Dec]</p></span><span class="trail value num">−$[8.50]</span></a></li>
+      </ul>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>[Insights]</a>
+    <a href="#"><svg class="icon"><use href="#i-card"/></svg>[Cards]</a>
+    <a href="#"><svg class="icon"><use href="#i-user"/></svg>Profile</a>
+  </nav>
+</div>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  Template: marketplace-browse (web, commerce)
+  Use for: browsing a catalogue — products, stays, restaurants, listings, templates.
+  Regions: store bar (logo, location/mode, search, account, cart with count) → category row (icon + label, scrolls)
+           → left filter rail (fieldsets: category, price range, rating, delivery) | results: title + count,
+           active filter chips + Clear all, sort → card grid (image, save, badge, title, meta, rating, price) → Load more.
+  Evidence: Uber Eats web (store bar with search + cart, category icon row, left rail, results count + Reset,
+            4-col grid), Nike PLP web (left filters, product tiles on grey), Booking results (filter rail, sort, count);
+            Baymard (facets on the left, filter without leaving the page).
+  Rules: the count updates with filters; active filters are removable chips; the save (heart) button is labelled
+         "Save [item name]" and toggles aria-pressed; price shows the final unit price; no primary button on a
+         browse page — the card is the action. Below 900px the rail becomes the "Filters" button (opens as a sheet).
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Category] — [Store]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#results">Skip to results</a>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark" aria-hidden="true"></span><span class="hide-phone">[Store]</span></a>
+    <button class="btn text sm hide-compact" style="text-decoration:none"><svg class="icon xs"><use href="#i-pin"/></svg>[Deliver to: City]<svg class="icon xs"><use href="#i-down"/></svg></button>
+    <form class="search" role="search"><svg class="icon sm"><use href="#i-search"/></svg><label for="q" class="sr-only">Search [store]</label><input id="q" type="search" placeholder="Search [products]"></form>
+    <div class="end">
+      <button class="icon-btn hide-phone" aria-label="Saved items"><svg class="icon sm"><use href="#i-heart"/></svg></button>
+      <button class="icon-btn hide-phone" aria-label="Account"><svg class="icon sm"><use href="#i-user"/></svg></button>
+      <button class="icon-btn cart-btn" aria-label="Cart, 2 items"><svg class="icon sm"><use href="#i-cart"/></svg><span class="n" aria-hidden="true">2</span></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-bottom:var(--s-11)">
+  <nav class="cat-row" aria-label="Categories">
+    <a class="cat" href="#" aria-current="true"><span class="disc"><svg class="icon"><use href="#i-grid"/></svg></span>All</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-star"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-bolt"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-heart"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-bag"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-calendar"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-globe"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-truck"/></svg></span>[Category]</a>
+    <a class="cat" href="#"><span class="disc"><svg class="icon"><use href="#i-more"/></svg></span>More</a>
+  </nav>
+
+  <div class="browse-layout" style="padding-top:var(--s-5)">
+    <aside class="filter-rail" aria-label="Filters">
+      <fieldset>
+        <legend>[Category]</legend>
+        <label class="check-label"><input type="checkbox" checked>[Option one]<span class="n">124</span></label>
+        <label class="check-label"><input type="checkbox">[Option two]<span class="n">86</span></label>
+        <label class="check-label"><input type="checkbox">[Option three]<span class="n">41</span></label>
+        <label class="check-label"><input type="checkbox">[Option four]<span class="n">17</span></label>
+        <button class="btn text sm" style="align-self:flex-start;padding:0">Show 6 more</button>
+      </fieldset>
+      <fieldset>
+        <legend>Price</legend>
+        <div class="range">
+          <div class="field" style="flex:1"><label for="pmin" class="t-footnote">Min</label><input id="pmin" class="input sm" inputmode="numeric" value="[$0]"></div>
+          <span aria-hidden="true" style="padding-top:20px">–</span>
+          <div class="field" style="flex:1"><label for="pmax" class="t-footnote">Max</label><input id="pmax" class="input sm" inputmode="numeric" value="[$200]"></div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Rating</legend>
+        <label class="check-label"><input type="radio" name="r" checked>4.5 and up</label>
+        <label class="check-label"><input type="radio" name="r">4.0 and up</label>
+        <label class="check-label"><input type="radio" name="r">Any rating</label>
+      </fieldset>
+      <fieldset>
+        <legend>Delivery</legend>
+        <label class="check-label"><input type="checkbox">Free delivery</label>
+        <label class="check-label"><input type="checkbox">Arrives by [Friday]</label>
+      </fieldset>
+    </aside>
+
+    <section class="results" id="results" aria-labelledby="res-h">
+      <div class="results-head">
+        <h1 id="res-h" class="t-title2">[Category name]</h1>
+        <span class="muted" role="status">[124] results</span>
+        <div class="end">
+          <button class="btn secondary sm show-compact"><svg class="icon xs"><use href="#i-filter"/></svg>Filters (2)</button>
+          <label for="sort" class="sr-only">Sort by</label>
+          <select id="sort" class="input sm" style="inline-size:auto"><option>Sort: Recommended</option><option>Price: low to high</option><option>Price: high to low</option><option>Rating</option><option>Newest</option></select>
+        </div>
+        <div class="row-flex wrap-flex" style="flex-basis:100%;--gap:var(--s-2)">
+          <span class="chip">[Option one]<button class="x" aria-label="Remove filter: [Option one]"><svg class="icon xs"><use href="#i-close"/></svg></button></span>
+          <span class="chip">4.5 and up<button class="x" aria-label="Remove filter: rating 4.5 and up"><svg class="icon xs"><use href="#i-close"/></svg></button></span>
+          <button class="btn text sm">Clear all</button>
+        </div>
+      </div>
+
+      <ul class="card-grid" style="list-style:none;margin:0;padding:0">
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<span class="badge">[New]</span><button class="icon-btn fav" aria-label="Save [Product name one]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name one]</a></h2><p class="meta">[Brand or seller] · [Variant count] colours</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.8 ([212])</span><p class="price-line">[$48.00]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name two]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name two]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.6 ([1,024])</span><p class="price-line">[$32.00] <s>[$40.00]</s></p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<span class="badge warning">Only [3] left</span><button class="icon-btn fav" aria-label="Save [Product name three]" aria-pressed="true"><svg class="icon sm" style="fill:currentColor"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name three]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.9 ([88])</span><p class="price-line">[$120.00]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name four]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name four]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.5 ([45])</span><p class="price-line">[$18.50]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name five]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name five]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.7 ([330])</span><p class="price-line">[$64.00]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name six]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name six]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.6 ([57])</span><p class="price-line">[$22.00]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name seven]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name seven]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.8 ([19])</span><p class="price-line">[$95.00]</p></li>
+        <li class="media-card"><div class="img ph" style="--ratio:1/1">[Image]<button class="icon-btn fav" aria-label="Save [Product name eight]" aria-pressed="false"><svg class="icon sm"><use href="#i-heart"/></svg></button></div><div><h2 class="title"><a class="stretch" href="#">[Product name eight]</a></h2><p class="meta">[Brand or seller]</p></div><span class="rating"><svg class="icon"><use href="#i-star"/></svg>4.5 ([402])</span><p class="price-line">[$12.00]</p></li>
+      </ul>
+
+      <div class="stack" style="align-items:center;margin-top:var(--s-9);--gap:var(--s-3)">
+        <p class="t-subhead muted">Showing 8 of [124]</p>
+        <div class="progress" style="flex:none;inline-size:200px;block-size:4px" aria-hidden="true"><span style="width:7%"></span></div>
+        <button class="btn secondary">Load more [products]</button>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

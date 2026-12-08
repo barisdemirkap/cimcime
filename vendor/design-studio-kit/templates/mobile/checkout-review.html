@@ -1,0 +1,67 @@
+<!doctype html>
+<!--
+  Template: checkout-review (mobile)
+  Use for: the last screen before an irreversible purchase or booking — review, then pay.
+  Regions: nav (back, title) → Deliver to / contact / time rows (each with Change) → payment method
+  row → order summary (collapsed row, expands to line items with Edit) → promo code row → price breakdown with the full total incl.
+  fees → sticky CTA bar: reassurance line + "Place order · $total".
+  Evidence: Uber Eats checkout (address rows, summary, breakdown, Place order), Revolut Complete order,
+  Booking final step, Nike bag (_batch-a §2.7, _batch-b §2.6); Baymard: show full total incl. fees.
+  Rules: no surprise costs — every fee is a named line; the total in the CTA equals the Total line;
+  guest checkout stays possible; express pay (Apple Pay / Google Pay) may replace the CTA when chosen
+  as the payment method; no upsell cards in this flow; errors (payment failed) appear inline on the
+  payment row and as an alert, never by clearing the form.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-cta" style="--cta-h: 52px">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <h1 class="title">Checkout</h1>
+    <span style="inline-size: var(--hit)"></span>
+  </header>
+
+  <main style="padding-bottom: calc(var(--cta-h) + var(--safe-bottom) + 72px)">
+    <h2 class="list-label" style="margin-top: var(--s-4)">Delivery</h2>
+    <ul class="list list-group outlined">
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-pin"/></svg></span><span class="body"><p class="title">[Street address, unit]</p><p class="sub">[City, postcode]</p></span><span class="trail">Change</span></a></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-clock"/></svg></span><span class="body"><p class="title">[Standard · 25–35 min]</p><p class="sub">[Arrives by 19:40]</p></span><span class="trail">Change</span></a></li>
+    </ul>
+
+    <h2 class="list-label">Payment</h2>
+    <ul class="list list-group outlined">
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-card"/></svg></span><span class="body"><p class="title">[Visa •••• 4242]</p><p class="sub">[Expires 08/28]</p></span><span class="trail">Change</span></a></li>
+    </ul>
+
+    <h2 class="list-label">Order summary</h2>
+    <ul class="list list-group outlined">
+      <li><button class="row" aria-expanded="false"><span class="lead"><svg class="icon"><use href="#i-bag"/></svg></span><span class="body"><p class="title">[3 items] from [Store]</p><p class="sub">[Item name, Item name, +1]</p></span><span class="trail">Show<svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></span></button></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-receipt"/></svg></span><span class="body"><p class="title">Add promo code</p></span><span class="trail"><svg class="icon chev" aria-hidden="true"><use href="#i-chevron"/></svg></span></a></li>
+    </ul>
+
+    <dl class="breakdown" style="margin-top: var(--s-5)">
+      <dt>Subtotal</dt><dd>$[23.30]</dd>
+      <dt>Delivery fee</dt><dd>$[2.99]</dd>
+      <dt>Service fee</dt><dd>$[1.40]</dd>
+      <dt>[Promo]</dt><dd class="saving">−$[3.00]</dd>
+      <dt class="total">Total</dt><dd class="total">$[24.69]</dd>
+    </dl>
+  </main>
+
+  <footer class="cta-bar">
+    <p class="reassure">[You can cancel within 2 minutes]</p>
+    <button class="btn primary block">Place order · $[24.69]</button>
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<!--
+  Template: state-pages (web — reference sheet of system states)
+  Use for: copying the right state into any page: page not found, empty collection (first use and no results),
+           loading, and error / warning / success banners. Each block is one self-contained example.
+  Regions: A. page not found (full page)  B. empty table, first use  C. empty table, no results for filters
+           D. loading skeleton  E. banners: error with retry, warning, success, info.
+  Evidence: GOV.UK 404 ("Page not found", no "404"/"oops", no red), Carbon + NN/g empty states (status, what the area is
+            for, one action), Polaris Index (empty state replaces the table until the first item exists),
+            Carbon tables (skeleton, not spinner), NN/g error messages (colour + icon + text, plain fix, never toast-only).
+  Rules: one action per state, labelled verb + object; never show "No [items]" while loading; error banners name what
+         failed and how to fix it, keep the user's input, and offer Retry; reference codes go in small mono text;
+         status is never colour alone — every banner has an icon and a heading.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>States — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body style="background:var(--surface-2)">
+<main class="wrap stack" style="--gap:var(--s-9);padding-block:var(--s-8) var(--s-11);max-inline-size:1080px">
+
+  <!-- A. Page not found -->
+  <section aria-labelledby="a-label">
+    <p class="demo-label" id="a-label">A · Page not found</p>
+    <div class="demo-frame">
+      <header class="site-nav" style="position:static"><div class="wrap"><a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Product]</a></div></header>
+      <div class="state" style="padding-block:var(--s-11)">
+        <div class="art"><svg class="icon"><use href="#i-search"/></svg></div>
+        <h1 class="t-title1">Page not found</h1>
+        <p class="muted" style="margin:0;max-inline-size:52ch">If you typed the web address, check it is correct. If you pasted it, make sure you copied the whole address.</p>
+        <form role="search" class="search" style="inline-size:min(360px,100%);margin-top:var(--s-4)"><svg class="icon sm"><use href="#i-search"/></svg><label for="s404" class="sr-only">Search [Product]</label><input id="s404" type="search" placeholder="Search [Product]"></form>
+        <a href="#" class="btn primary">Go to the home page</a>
+        <p class="t-footnote muted" style="margin:0">Still stuck? <a href="#" class="link" style="color:inherit">Contact support</a></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- B. Empty, first use -->
+  <section aria-labelledby="b-label">
+    <p class="demo-label" id="b-label">B · Empty collection — first use (replaces the table)</p>
+    <div class="demo-frame">
+      <header class="page-head"><h1 class="t-title2">[Items]</h1></header>
+      <div class="content">
+        <div class="state" style="border:1px dashed var(--line-strong);border-radius:var(--r-card)">
+          <div class="art"><svg class="icon"><use href="#i-inbox"/></svg></div>
+          <h2 class="t-title3">No [items] yet</h2>
+          <p class="muted" style="margin:0;max-inline-size:48ch">[Items] are where you [track the work for a customer]. Create one, or import from a spreadsheet.</p>
+          <div class="row-flex wrap-flex" style="justify-content:center;margin-top:var(--s-4)">
+            <button class="btn primary" style="margin:0"><svg class="icon sm"><use href="#i-plus"/></svg>Create [item]</button>
+            <button class="btn secondary" style="margin:0">Import from CSV</button>
+          </div>
+          <a href="#" class="link t-footnote">Learn how [items] work</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- C. Empty, no results -->
+  <section aria-labelledby="c-label">
+    <p class="demo-label" id="c-label">C · Empty collection — no results for the current filters</p>
+    <div class="demo-frame">
+      <div class="content" style="padding-top:var(--s-3)">
+        <div class="toolbar">
+          <label class="search"><svg class="icon sm"><use href="#i-search"/></svg><span class="sr-only">Search [items]</span><input type="search" value="[search term]"></label>
+          <span class="chip"><span class="k">Status is</span> [Archived]<button class="x" aria-label="Remove filter: Status is Archived"><svg class="icon xs"><use href="#i-close"/></svg></button></span>
+          <span class="muted t-subhead" role="status">0 results</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data"><thead><tr><th>[Name]</th><th>Status</th><th>[Owner]</th><th class="n">[Amount]</th></tr></thead></table>
+          <div class="state">
+            <div class="art"><svg class="icon"><use href="#i-filter"/></svg></div>
+            <h2 class="t-title3">No [items] match these filters</h2>
+            <p class="muted" style="margin:0">Try a different search term or remove a filter.</p>
+            <button class="btn secondary">Clear all filters</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- D. Loading -->
+  <section aria-labelledby="d-label">
+    <p class="demo-label" id="d-label">D · Loading — skeleton of the real layout (under 1s: show nothing)</p>
+    <div class="demo-frame" aria-busy="true">
+      <div class="content" style="padding-top:var(--s-5)">
+        <p class="sr-only" role="status">Loading [items]…</p>
+        <div class="table-wrap" aria-hidden="true">
+          <table class="data"><thead><tr><th>[Name]</th><th>Status</th><th>[Owner]</th><th class="n">[Amount]</th></tr></thead>
+            <tbody>
+              <tr><td><span class="skel" style="inline-size:180px"></span></td><td><span class="skel" style="inline-size:80px"></span></td><td><span class="skel" style="inline-size:120px"></span></td><td class="n"><span class="skel" style="inline-size:64px;margin-left:auto"></span></td></tr>
+              <tr><td><span class="skel" style="inline-size:140px"></span></td><td><span class="skel" style="inline-size:72px"></span></td><td><span class="skel" style="inline-size:100px"></span></td><td class="n"><span class="skel" style="inline-size:56px;margin-left:auto"></span></td></tr>
+              <tr><td><span class="skel" style="inline-size:200px"></span></td><td><span class="skel" style="inline-size:88px"></span></td><td><span class="skel" style="inline-size:110px"></span></td><td class="n"><span class="skel" style="inline-size:72px;margin-left:auto"></span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- E. Banners -->
+  <section aria-labelledby="e-label" class="stack" style="--gap:var(--s-4)">
+    <p class="demo-label" id="e-label" style="margin:0">E · Banners — scoped to the region they describe</p>
+    <div class="banner error" role="alert">
+      <svg class="icon"><use href="#i-alert"/></svg>
+      <div class="body"><p class="t-headline">[Items] could not be loaded</p><p>The connection to the server timed out. Your filters are kept. <span class="t-caption" style="font-family:var(--font-mono)">Ref [E-5021]</span></p></div>
+      <div class="actions"><button class="btn secondary sm"><svg class="icon xs"><use href="#i-refresh"/></svg>Try again</button></div>
+    </div>
+    <div class="banner warning" role="status">
+      <svg class="icon"><use href="#i-clock"/></svg>
+      <div class="body"><p class="t-headline">Your trial ends in [3] days</p><p>Add a payment method to keep [Team] features. Your data stays either way.</p></div>
+      <div class="actions"><button class="btn secondary sm">Add payment method</button></div>
+    </div>
+    <div class="banner success" role="status">
+      <svg class="icon"><use href="#i-check_circle"/></svg>
+      <div class="body"><p class="t-headline">[24] [items] imported</p><p>[2] rows were skipped because they had no name. <a href="#" class="link">Download skipped rows</a></p></div>
+      <div class="actions"><button class="icon-btn sm" aria-label="Dismiss"><svg class="icon xs"><use href="#i-close"/></svg></button></div>
+    </div>
+    <div class="banner info" role="status">
+      <svg class="icon"><use href="#i-wifi_off"/></svg>
+      <div class="body"><p class="t-headline">You are offline</p><p>Changes are saved on this device and will sync when you reconnect.</p></div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  Template: state-empty (mobile)
+  Use for: a list or collection with no items yet (first use). Same layout covers:
+  - no results: title "No results for '[query]'", body suggests a fix, action "Clear filters";
+  - all caught up (inbox): title + body, NO action.
+  Regions: the screen's normal nav (title stays) → state block centred in the content region: icon
+  disc → title → one sentence (why empty + what to do) → one action.
+  Evidence: Carbon / NN/g empty states (research/04 §2.5), Linear and Notion empty views, Spotify
+  empty library, Booking no-results (_batch-c).
+  Rules: never show while loading (show skeleton); say why it is empty and the next step; one primary
+  action that creates or finds the first item; neutral icon, no playful art for errors; keep the
+  screen's navigation and tab bar so the user is not stranded.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Empty</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <h1 class="title">[Saved]</h1>
+    <span style="inline-size: var(--hit)"></span>
+  </header>
+
+  <main style="display:flex;flex-direction:column;justify-content:center;padding-bottom: calc(var(--safe-bottom) + var(--s-11))">
+    <section class="state" aria-labelledby="empty-title">
+      <span class="art" aria-hidden="true"><svg class="icon"><use href="#i-heart"/></svg></span>
+      <h2 class="t-title3" id="empty-title">No [saved items] yet</h2>
+      <p class="t-body muted" style="max-inline-size: 300px">[Tap the heart on any item to keep it here for later.]</p>
+      <button class="btn primary">Browse [items]</button>
+    </section>
+  </main>
+</div>
+</body>
+</html>

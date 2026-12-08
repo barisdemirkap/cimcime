@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  Template: pricing (marketing web)
+  Use for: the public plans page of a SaaS or subscription product.
+  Regions: site nav → heading + one-line promise + billing toggle (Monthly / Annual with saving) → 3 tier cards
+           (one featured: "Most popular", 2px accent border, the only primary CTA) → "Need more? Contact sales" line
+           → feature comparison table grouped by subheadings → FAQ (details/summary) → final CTA band → footer.
+  Evidence: Notion plans (cards + comparison), ChatGPT plans (segmented billing, comparison table), Spotify/Duolingo
+            plan cards (corner tag); Baymard SaaS 2025 (grouped features, sticky headers, no "view more" hiding),
+            NN/g comparison tables + show price (real numbers or "from"; mark what a plan lacks in readable text).
+  Rules: prices are real numbers with currency + period + billing note; the annual toggle shows the saving as text;
+         every cell says "Included" / "Not included" to screen readers (icon + text, not colour or a faint dash);
+         feature names link to feature pages; table scrolls inside .table-wrap on phones with the first column frozen.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#plans">Skip to plans</a>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Product]</a>
+    <nav class="links" aria-label="Main"><a href="#">Product</a><a href="#">Solutions</a><a href="#">Customers</a><a href="#" aria-current="page">Pricing</a><a href="#">Docs</a></nav>
+    <div class="end">
+      <a href="#" class="btn text sm hide-phone" style="text-decoration:none">Log in</a>
+      <a href="#" class="btn secondary sm">Sign up</a>
+      <button class="icon-btn show-compact" aria-label="Open menu"><svg class="icon sm"><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="band" style="padding-bottom:var(--s-9)">
+    <div class="wrap stack" style="align-items:center;text-align:center;--gap:var(--s-5)">
+      <h1 class="display">[Pricing that grows with your team]</h1>
+      <p class="lede">[Start free. Upgrade when you need more seats, storage or control.]</p>
+      <div class="segmented inline" role="group" aria-label="Billing period" style="margin-top:var(--s-3)">
+        <button aria-pressed="false">Monthly</button>
+        <button aria-pressed="true">Annual <span class="badge positive" style="margin-left:var(--s-2)">Save [20]%</span></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="plans" aria-label="Plans">
+    <div class="tiers">
+      <article class="tier" aria-labelledby="t1">
+        <div class="stack" style="--gap:var(--s-2)"><h2 id="t1" class="t-title3">[Free]</h2><p class="muted" style="margin:0">[For individuals trying it out]</p></div>
+        <div><p class="price" style="margin:0"><span class="amt">[$0]</span><span class="per">per user / month</span></p><p class="t-footnote muted" style="margin:var(--s-2) 0 0">Free forever</p></div>
+        <a href="#" class="btn secondary lg">Start for free</a>
+        <ul class="bullets">
+          <li><svg class="icon"><use href="#i-check"/></svg>[Up to 3 projects]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Basic integrations]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[7-day history]</li>
+        </ul>
+      </article>
+      <article class="tier featured" aria-labelledby="t2">
+        <span class="badge accent tag">Most popular</span>
+        <div class="stack" style="--gap:var(--s-2)"><h2 id="t2" class="t-title3">[Team]</h2><p class="muted" style="margin:0">[For teams that ship together]</p></div>
+        <div><p class="price" style="margin:0"><span class="amt">[$12]</span><span class="per">per user / month</span></p><p class="t-footnote muted" style="margin:var(--s-2) 0 0">Billed annually as [$144] per user. [$15] billed monthly.</p></div>
+        <a href="#" class="btn primary lg">Start [14]-day trial</a>
+        <ul class="bullets">
+          <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Everything in [Free], plus</strong></span></li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Unlimited projects]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Advanced integrations]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Unlimited history]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Guest access]</li>
+        </ul>
+      </article>
+      <article class="tier" aria-labelledby="t3">
+        <div class="stack" style="--gap:var(--s-2)"><h2 id="t3" class="t-title3">[Business]</h2><p class="muted" style="margin:0">[For organisations that need control]</p></div>
+        <div><p class="price" style="margin:0"><span class="amt">[$24]</span><span class="per">per user / month</span></p><p class="t-footnote muted" style="margin:var(--s-2) 0 0">Billed annually as [$288] per user.</p></div>
+        <a href="#" class="btn secondary lg">Start [14]-day trial</a>
+        <ul class="bullets">
+          <li><svg class="icon"><use href="#i-check"/></svg><span><strong>Everything in [Team], plus</strong></span></li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[SAML SSO]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Audit log]</li>
+          <li><svg class="icon"><use href="#i-check"/></svg>[Priority support]</li>
+        </ul>
+      </article>
+    </div>
+    <p class="muted" style="text-align:center;margin:var(--s-7) 0 0">Need custom contracts, invoicing or more than [500] seats? <a href="#" class="link">Contact sales</a></p>
+  </section>
+
+  <section class="band" aria-labelledby="cmp-h">
+    <div class="wrap stack" style="--gap:var(--s-6)">
+      <h2 id="cmp-h" class="h-section">Compare plans</h2>
+      <div class="table-wrap">
+        <table class="data compare">
+          <caption class="sr-only">Features included in each plan</caption>
+          <thead><tr><th scope="col" class="lead-col">Feature</th><th scope="col">[Free]</th><th scope="col">[Team]</th><th scope="col">[Business]</th></tr></thead>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="4">[Core]</th></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[Projects]</a></th><td>3</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[Storage]</a></th><td>[5 GB]</td><td>[100 GB] per user</td><td>Unlimited</td></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[History]</a></th><td>[7 days]</td><td>Unlimited</td><td>Unlimited</td></tr>
+            <tr class="group"><th scope="rowgroup" colspan="4">[Collaboration]</th></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[Guest access]</a></th><td><span class="no"><svg class="icon xs"><use href="#i-minus"/></svg>Not included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[Comments and mentions]</a></th><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td></tr>
+            <tr class="group"><th scope="rowgroup" colspan="4">[Security and admin]</th></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[SAML SSO]</a></th><td><span class="no"><svg class="icon xs"><use href="#i-minus"/></svg>Not included</span></td><td><span class="no"><svg class="icon xs"><use href="#i-minus"/></svg>Not included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td></tr>
+            <tr><th scope="row" class="lead-col"><a href="#" class="link">[Audit log]</a></th><td><span class="no"><svg class="icon xs"><use href="#i-minus"/></svg>Not included</span></td><td><span class="no"><svg class="icon xs"><use href="#i-minus"/></svg>Not included</span></td><td><span class="yes"><svg class="icon xs"><use href="#i-check"/></svg>Included</span></td></tr>
+            <tr><th scope="row" class="lead-col">Support</th><td>Community</td><td>Email</td><td>Priority, [4h] response</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="faq-h">
+    <div class="wrap" style="max-inline-size:820px">
+      <h2 id="faq-h" class="h-section" style="margin-bottom:var(--s-7)">Questions</h2>
+      <div class="faq">
+        <details open><summary>[Can I change plans later?]<svg class="icon sm"><use href="#i-down"/></svg></summary><p>[Yes. Upgrades apply immediately and are prorated; downgrades apply at the end of the billing period.]</p></details>
+        <details><summary>[What counts as a user?]<svg class="icon sm"><use href="#i-down"/></svg></summary><p>[Anyone with edit access. Viewers and guests are free.]</p></details>
+        <details><summary>[Do you offer discounts for non-profits or education?]<svg class="icon sm"><use href="#i-down"/></svg></summary><p>[Answer.]</p></details>
+        <details><summary>[Which payment methods do you accept?]<svg class="icon sm"><use href="#i-down"/></svg></summary><p>[Answer.]</p></details>
+        <details><summary>[How do I cancel?]<svg class="icon sm"><use href="#i-down"/></svg></summary><p>[From Settings → Billing, at any time. You keep access until the period ends.]</p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="cols">
+      <div class="stack" style="--gap:var(--s-3)"><a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Product]</a><p class="muted" style="margin:0;max-inline-size:32ch">[One-line description of the product.]</p></div>
+      <nav aria-labelledby="f1"><h2 id="f1">Product</h2><ul><li><a href="#">Features</a></li><li><a href="#">Integrations</a></li><li><a href="#">Pricing</a></li><li><a href="#">Changelog</a></li></ul></nav>
+      <nav aria-labelledby="f2"><h2 id="f2">Solutions</h2><ul><li><a href="#">[Segment one]</a></li><li><a href="#">[Segment two]</a></li><li><a href="#">[Industry]</a></li></ul></nav>
+      <nav aria-labelledby="f3"><h2 id="f3">Resources</h2><ul><li><a href="#">Docs</a></li><li><a href="#">Blog</a></li><li><a href="#">Help centre</a></li><li><a href="#">Status</a></li></ul></nav>
+      <nav aria-labelledby="f4"><h2 id="f4">Company</h2><ul><li><a href="#">About</a></li><li><a href="#">Careers</a></li><li><a href="#">Contact</a></li></ul></nav>
+    </div>
+    <div class="legal"><span>© 2026 [Company]</span><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Cookie settings</a></div>
+  </div>
+</footer>
+</body>
+</html>

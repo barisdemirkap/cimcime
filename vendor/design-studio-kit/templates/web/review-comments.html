@@ -1,0 +1,168 @@
+<!doctype html>
+<!--
+  Template: review-comments (web app)
+  Use for: reviewing a design, document, page or frame with anchored comments — and our own feedback panel.
+  Regions: editor top bar (back, file name, Select/Comment mode with shortcut, zoom, collaborators, share)
+           → canvas with artboard and numbered comment pins (comment-mode pill on top)
+           | right comment panel: title + count, filter (All / Open / Resolved with counts), people + unread filter,
+             thread list (pin number, author, time, text, replies, Resolve, copy link, more), active thread with
+             reply box, resolved threads collapsed to one line with Reopen.
+  Evidence: Figma comments (C to comment, Esc exits, sidebar list), Frame.io (pin ↔ card highlight, unread, mark
+            complete, copy link), Linear (resolve collapses thread, ⌘↵ reply), GitHub (open/resolved conversations).
+            Research/02 §7 rules FB-1..FB-8; WCAG 2.5.7 (non-drag move) and 2.5.8 (24px targets).
+  Rules: pins are buttons (≥28px) labelled "Comment 1, open, by [Name]"; selecting a pin opens its thread and the
+         thread highlights its pin (aria-pressed); moving a pin is a "Move pin" menu command, then a click — never
+         drag only; resolved = check icon + "Resolved" text + muted pin, reachable via the Resolved filter, undoable
+         with Reopen; ⌘↵ replies; the panel is the keyboard/list equivalent of the pins; the reply button is the
+         single primary. Panel stacks under the canvas below 900px.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[File name] — Review</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#comments">Skip to comments</a>
+<div style="display:flex;flex-direction:column;min-height:100vh;background:var(--surface)">
+  <header class="topbar" style="padding-inline:var(--s-4);flex-wrap:nowrap">
+    <button class="icon-btn" aria-label="Back to [files]"><svg class="icon sm"><use href="#i-back"/></svg></button>
+    <div style="min-width:0;flex:0 1 auto">
+      <h1 class="t-headline truncate">[File name]</h1>
+      <p class="t-caption muted truncate">[Project] · Edited [2h ago]</p>
+    </div>
+    <div class="segmented inline" role="group" aria-label="Mode" style="margin-inline:var(--s-4)">
+      <button aria-pressed="false" aria-label="Select, shortcut V"><svg class="icon xs"><use href="#i-cursor"/></svg></button>
+      <button aria-pressed="true" aria-label="Comment, shortcut C"><svg class="icon xs"><use href="#i-chat"/></svg></button>
+    </div>
+    <span class="spacer"></span>
+    <span class="row-flex hide-compact" style="--gap:0" aria-label="3 people viewing">
+      <span class="avatar ph" style="--size:26px;border:2px solid var(--surface)" aria-hidden="true"></span>
+      <span class="avatar ph" style="--size:26px;border:2px solid var(--surface);margin-left:-8px" aria-hidden="true"></span>
+      <span class="avatar" style="--size:26px;border:2px solid var(--surface);margin-left:-8px;font-size:11px" aria-hidden="true">+1</span>
+    </span>
+    <button class="btn secondary sm hide-compact" aria-label="Zoom: 100%. Change">100%<svg class="icon xs"><use href="#i-down"/></svg></button>
+    <button class="btn secondary sm"><svg class="icon xs"><use href="#i-share"/></svg>Share</button>
+  </header>
+
+  <div class="review-layout">
+    <section class="canvas" aria-label="Canvas">
+      <div class="mode-pill" role="status"><span><svg class="icon xs"><use href="#i-chat"/></svg>Comment mode<span class="hide-phone"> — click to place a comment</span> <span class="kbd">Esc</span> to exit</span></div>
+      <div class="artboard" aria-label="[Frame name]">
+        <div class="row-flex" style="justify-content:space-between"><div class="ph" style="inline-size:96px;block-size:20px;border-radius:4px"></div><div class="row-flex"><div class="ph-line" style="inline-size:48px"></div><div class="ph-line" style="inline-size:48px"></div><div class="ph-line" style="inline-size:48px"></div></div></div>
+        <div class="ph" style="aspect-ratio:16/7;border-radius:8px">[Hero image]</div>
+        <div class="ph-line" style="inline-size:62%;block-size:22px;background:var(--line-strong)"></div>
+        <div class="ph-line" style="inline-size:90%"></div>
+        <div class="ph-line" style="inline-size:84%"></div>
+        <div class="ph-line" style="inline-size:40%"></div>
+        <div class="row-flex"><div class="ph" style="inline-size:120px;block-size:36px;border-radius:8px;background:var(--ink)"></div><div class="ph" style="inline-size:100px;block-size:36px;border-radius:8px"></div></div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4)">
+          <div class="ph" style="aspect-ratio:4/3;border-radius:8px"></div><div class="ph" style="aspect-ratio:4/3;border-radius:8px"></div><div class="ph" style="aspect-ratio:4/3;border-radius:8px"></div>
+        </div>
+
+        <button class="pin" style="left:22%;top:14%" aria-pressed="true" aria-label="Comment 1, open, by [Name]">1</button>
+        <button class="pin" style="left:58%;top:44%" aria-pressed="false" aria-label="Comment 2, open, unread, by [Name]">2</button>
+        <button class="pin" style="left:20%;top:62%" aria-pressed="false" aria-label="Comment 3, open, by [Name]">3</button>
+        <button class="pin resolved" style="left:80%;top:78%" aria-pressed="false" aria-label="Comment 4, resolved"><svg class="icon xs"><use href="#i-check"/></svg></button>
+      </div>
+    </section>
+
+    <aside class="comment-panel" id="comments" aria-labelledby="cp-title">
+      <header>
+        <div class="row-flex"><h2 id="cp-title" class="t-headline">Comments</h2><span class="count-pill">5</span><span class="spacer"></span>
+          <button class="icon-btn sm" aria-label="Comment settings"><svg class="icon xs"><use href="#i-sliders"/></svg></button></div>
+        <div class="segmented" role="group" aria-label="Filter by status">
+          <button aria-pressed="true">All 5</button><button aria-pressed="false">Open 3</button><button aria-pressed="false">Resolved 2</button>
+        </div>
+        <div class="row-flex wrap-flex" style="--gap:var(--s-2)">
+          <button class="chip"><svg class="icon xs"><use href="#i-users"/></svg>All people<svg class="icon xs"><use href="#i-down"/></svg></button>
+          <button class="chip" aria-pressed="false"><span class="unread-dot" aria-hidden="true"></span>Unread 1</button>
+          <span class="spacer"></span>
+          <button class="btn text sm" style="text-decoration:none">Newest<svg class="icon xs"><use href="#i-down"/></svg></button>
+        </div>
+      </header>
+
+      <ol class="thread-list" aria-label="Threads">
+        <li class="thread-card active" aria-current="true">
+          <div class="head">
+            <span class="pin-tag" aria-hidden="true">1</span>
+            <span class="avatar ph" style="--size:22px" aria-hidden="true"></span>
+            <span class="who">[Name]</span><time datetime="2026-12-08T10:00">[2h]</time>
+            <div class="end">
+              <button class="icon-btn sm" aria-label="Resolve thread 1"><svg class="icon xs"><use href="#i-check_circle"/></svg></button>
+              <button class="icon-btn sm" aria-label="Copy link to thread 1"><svg class="icon xs"><use href="#i-link"/></svg></button>
+              <button class="icon-btn sm" aria-label="More for thread 1: edit, move pin, delete"><svg class="icon xs"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+          <p style="margin-left:28px">[The first comment names the problem and the element it is about, in one or two sentences.]</p>
+          <div class="replies">
+            <div>
+              <div class="head" style="display:flex;gap:var(--s-2);align-items:center"><span class="avatar ph" style="--size:20px" aria-hidden="true"></span><span class="who t-subhead" style="font-weight:600">[Name]</span><time class="t-footnote muted" datetime="2026-12-08T11:00">[1h]</time></div>
+              <p class="t-subhead" style="margin:var(--s-1) 0 0 28px">[A reply that agrees, asks a question or proposes a fix.]</p>
+            </div>
+            <form class="comment-box" aria-label="Reply to thread 1">
+              <label for="reply1" class="sr-only">Reply</label>
+              <textarea id="reply1" rows="2" placeholder="Reply… ⌘↵ to send, @ to mention" style="min-block-size:48px"></textarea>
+              <div class="bar">
+                <button type="button" class="icon-btn sm" aria-label="Attach"><svg class="icon xs"><use href="#i-paperclip"/></svg></button>
+                <div class="end"><button type="button" class="btn secondary sm">Reply and resolve</button><button type="submit" class="btn primary sm">Reply</button></div>
+              </div>
+            </form>
+          </div>
+        </li>
+
+        <li class="thread-card">
+          <div class="head">
+            <span class="pin-tag" aria-hidden="true">2</span>
+            <span class="avatar ph" style="--size:22px" aria-hidden="true"></span>
+            <span class="who">[Name]</span><time datetime="2026-12-08T09:00">[3h]</time>
+            <span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Unread</span>
+            <div class="end">
+              <button class="icon-btn sm" aria-label="Resolve thread 2"><svg class="icon xs"><use href="#i-check_circle"/></svg></button>
+              <button class="icon-btn sm" aria-label="More for thread 2"><svg class="icon xs"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+          <p style="margin-left:28px">[A second comment about a different element on the canvas.]</p>
+          <p class="meta-line"><a class="link" href="#">2 replies</a><span>Last reply [1h]</span></p>
+        </li>
+
+        <li class="thread-card">
+          <div class="head">
+            <span class="pin-tag" aria-hidden="true">3</span>
+            <span class="avatar ph" style="--size:22px" aria-hidden="true"></span>
+            <span class="who">[Name]</span><time datetime="2026-12-07">[Yesterday]</time>
+            <div class="end">
+              <button class="icon-btn sm" aria-label="Resolve thread 3"><svg class="icon xs"><use href="#i-check_circle"/></svg></button>
+              <button class="icon-btn sm" aria-label="More for thread 3"><svg class="icon xs"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+          <p style="margin-left:28px">[A third comment, kept short.]</p>
+        </li>
+
+        <li class="thread-card is-resolved">
+          <div class="head">
+            <span class="pin-tag resolved" aria-hidden="true"><svg class="icon xs" style="inline-size:12px;block-size:12px"><use href="#i-check"/></svg></span>
+            <span class="who t-subhead">[Name]</span><span class="badge neutral">Resolved</span>
+            <div class="end"><button class="btn text sm">Reopen</button></div>
+          </div>
+          <p class="t-subhead truncate" style="margin-left:28px">[Resolved comment shown as one line…]</p>
+        </li>
+        <li class="thread-card is-resolved">
+          <div class="head">
+            <span class="pin-tag resolved" aria-hidden="true"><svg class="icon xs" style="inline-size:12px;block-size:12px"><use href="#i-check"/></svg></span>
+            <span class="who t-subhead">[Name]</span><span class="badge neutral">Resolved</span>
+            <div class="end"><button class="btn text sm">Reopen</button></div>
+          </div>
+          <p class="t-subhead truncate" style="margin-left:28px">[Another resolved comment…]</p>
+        </li>
+      </ol>
+    </aside>
+  </div>
+</div>
+</body>
+</html>

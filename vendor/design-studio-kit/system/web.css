@@ -1,0 +1,511 @@
+/*
+  Design Studio — web additions.
+  Components that only exist in logged-in web apps and marketing sites.
+  Link AFTER components.css. Reads semantic tokens only; no raw colours except
+  the switch knob (same as components.css). Each block names the apps or the
+  research rule it came from (data/apps/*.md, research/02, research/04).
+*/
+
+/* ---------- utilities ---------- */
+.sr-only { position: absolute !important; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.skip-link { position: absolute; left: var(--s-3); top: -60px; z-index: 100; padding: var(--s-3) var(--s-4); background: var(--surface); color: var(--ink); border-radius: var(--r-control); box-shadow: var(--shadow-2); }
+.skip-link:focus { top: var(--s-3); }
+.icon.xs { inline-size: 16px; block-size: 16px; }
+.icon.solid { fill: currentColor; stroke: none; }
+.wrap-flex { flex-wrap: wrap; }
+.divider { border: 0; border-top: 1px solid var(--line); margin: 0; }
+a.link, .link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 900px) { .hide-compact { display: none !important; } }
+@media (min-width: 901px) { .show-compact { display: none !important; } }
+@media (max-width: 600px) { .hide-phone { display: none !important; } }
+
+/* ---------- web control sizes & hover ---------- */
+/* Linear, Stripe, Notion: 28-32px controls in dense product UI. */
+[data-platform="web"] .btn:hover { filter: brightness(.96); }
+[data-platform="web"] .btn.primary:hover { filter: brightness(1.15); }
+[data-platform="web"] .btn.secondary:hover, [data-platform="web"] .btn.danger:hover { background: var(--surface-2); filter: none; }
+.btn.sm { min-block-size: 28px; padding: 0 var(--s-4); font: var(--t-subhead) var(--font-body); font-weight: 600; gap: var(--s-2); }
+.btn.lg { min-block-size: 48px; padding: 0 var(--s-7); font-size: 16px; }
+.btn.danger.solid { background: var(--negative); color: #fff; border-color: var(--negative); }
+[data-platform="web"] .icon-btn { border-radius: var(--r-control); color: var(--ink-2); }
+[data-platform="web"] .icon-btn:hover { background: var(--surface-2); color: var(--ink); }
+.icon-btn.sm { inline-size: 28px; block-size: 28px; }
+textarea.input { block-size: auto; min-block-size: 88px; padding: var(--s-3) var(--s-4); resize: vertical; line-height: 20px; }
+select.input { appearance: none; padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, var(--ink-2) 50%), linear-gradient(135deg, var(--ink-2) 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.input.sm { block-size: 28px; font: var(--t-subhead) var(--font-body); }
+[data-platform="web"] input[type="checkbox"]:not(.switch), [data-platform="web"] input[type="radio"] { accent-color: var(--control-on); inline-size: 16px; block-size: 16px; margin: 0; flex: none; }
+.check-label { display: inline-flex; align-items: center; gap: var(--s-3); min-block-size: 28px; cursor: pointer; }
+.form-grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: var(--s-5) var(--s-4); }
+.form-grid .span-all { grid-column: 1 / -1; }
+@media (max-width: 600px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
+.field .optional { font-weight: 400; color: var(--ink-2); }
+.or-divider { display: flex; align-items: center; gap: var(--s-4); color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.or-divider::before, .or-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+/* Web switch — 36x20, accent when on (Linear, Notion, Stripe settings). */
+[data-platform="web"] .switch { inline-size: 36px; block-size: 20px; margin: 0; flex: none; background: var(--line-strong); }
+[data-platform="web"] .switch::after { top: 2px; left: 2px; inline-size: 16px; block-size: 16px; }
+[data-platform="web"] .switch:checked { background: var(--control-on); }
+[data-platform="web"] .switch:checked::after { transform: translateX(16px); }
+
+/* Web chips — 28px filter tokens with remove button (Linear filters, Stripe ⊕ chips, Notion search chips). */
+[data-platform="web"] .chip { block-size: 28px; padding: 0 var(--s-3); font: var(--t-footnote) var(--font-body); font-weight: 500; gap: var(--s-2); }
+.chip.dashed { border-style: dashed; color: var(--ink-2); }
+.chip .k { color: var(--ink-2); }
+.chip .x { display: inline-grid; place-items: center; inline-size: 18px; block-size: 18px; margin-right: -4px; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer; padding: 0; }
+.chip .x:hover { background: var(--surface-3); }
+.segmented.inline { display: inline-flex; }
+.segmented.inline > button { flex: none; padding: var(--s-2) var(--s-4); }
+.segmented > button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
+
+/* Keyboard key — Linear, Notion, ChatGPT command menus and tooltips. */
+.kbd { display: inline-grid; place-items: center; min-inline-size: 20px; block-size: 20px; padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--surface); color: var(--ink-2); font: 500 11px/1 var(--font-body); }
+
+/* Extra badge tones; always paired with a text label (status never by colour alone). */
+.badge.warning { background: color-mix(in srgb, var(--warning) 14%, var(--surface)); color: var(--warning); }
+.badge.info { background: color-mix(in srgb, var(--info) 12%, var(--surface)); color: var(--info); }
+.badge.outline { background: transparent; color: var(--ink-2); border: 1px solid var(--line-strong); }
+.badge.dot::before { content: ""; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; }
+.count-pill { display: inline-grid; place-items: center; min-inline-size: 20px; block-size: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--ink-2); font: 600 11px/1 var(--font-body); }
+
+/* ---------- app shell refinements ---------- */
+/* Sidebar collapses to a top strip at tablet width (components.css only does it at 700px,
+   which leaves a stranded vertical sidebar between 700 and ~830px). */
+.sidebar .icon { inline-size: 18px; block-size: 18px; color: var(--ink-2); flex: none; }
+.sidebar a:hover { background: var(--surface-3); }
+.sidebar a .kbd { margin-left: auto; }
+.sidebar .ws { border: 0; background: transparent; border-radius: 6px; cursor: pointer; text-align: left; inline-size: 100%; font: inherit; font-weight: 600; color: var(--ink); }
+.sidebar .ws .logo { inline-size: 24px; block-size: 24px; border-radius: 6px; background: var(--ink); color: var(--bg); display: grid; place-items: center; font: 700 12px/1 var(--font-body); flex: none; }
+.sidebar .ws .down { margin-left: auto; }
+.sidebar .truncate, .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+@media (max-width: 900px) {
+  .app { flex-direction: column; flex-wrap: nowrap; }
+  .app > .sidebar { flex: none; max-inline-size: none; flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .sidebar > * { flex: none; }
+  .sidebar .ws { inline-size: auto; }
+  .sidebar .group-label, .sidebar .foot, .sidebar .hide-strip, .sidebar .kbd { display: none; }
+  .app > .main { margin: 0; border-radius: 0; border: 0; flex: 1; }
+  /* The strip scrolls sideways; a fade on the trailing edge says so (T4, T5 round 1: strip read as clipped).
+     Put the current page and the 3-4 main destinations first; mark the rest .hide-strip. */
+  .app > .sidebar { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); padding-inline-end: 48px; scroll-snap-type: x proximity; }
+  .sidebar a { scroll-snap-align: start; white-space: nowrap; }
+  /* Fixed leading Menu button: opens every destination (projects, Settings) as a sheet; the strip alone hid them
+     (T4 round 2). Draw the opened sheet as its own screen if the design needs it. */
+  .app > .sidebar .strip-menu { display: inline-flex; position: sticky; left: 0; z-index: 1; background: var(--surface-2); box-shadow: 8px 0 8px -4px var(--surface-2); }
+}
+.sidebar .strip-menu { display: none; }
+.topbar .crumbs { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-2); min-width: 0; font: var(--t-body) var(--font-body); }
+.topbar .crumbs a { color: var(--ink-2); text-decoration: none; }
+.topbar .crumbs [aria-current="page"] { color: var(--ink); font-weight: 600; }
+.topbar .search { flex: 0 1 280px; }
+.page-head .sub { flex-basis: 100%; margin: calc(var(--s-3) * -1) 0 0; color: var(--ink-2); }
+@media (max-width: 600px) {
+  .topbar, .page-head { padding-inline: var(--s-5); }
+  .content { padding-inline: var(--s-5); }
+  .page-head .actions { margin-left: 0; }
+}
+
+/* Split rail: stack full width when the split itself is narrow (container query, not viewport). */
+.split { container-type: inline-size; }
+@container (max-width: 780px) { .split > .rail { max-inline-size: none; flex-basis: 100%; } }
+
+/* KPI row: two-up on phones instead of one tall column. */
+@media (max-width: 600px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+  .kpi { padding: var(--s-4); }
+  .kpi .value { font-size: 22px; }
+}
+
+/* Panel — outlined section with head + body (Stripe dashboard cards, Linear inset sheets). */
+.panel { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.panel-head { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.panel-head h2, .panel-head h3 { font: var(--t-headline) var(--font-body); margin: 0; }
+.panel-head .actions { margin-left: auto; display: flex; gap: var(--s-2); align-items: center; }
+.panel-body { padding: var(--s-5); }
+.panel .list .row { min-block-size: 48px; padding: var(--s-3) var(--s-5); }
+.panel .list .row + .row { border-top: 1px solid var(--line); }
+
+/* Chart placeholder — gridlines only; the real chart replaces it (NN/g: position and length). */
+.ph.chart { min-block-size: 240px; border-radius: var(--r-control); background:
+  repeating-linear-gradient(to bottom, transparent 0 47px, var(--line) 47px 48px), var(--surface); border: 1px dashed var(--line-strong); }
+.legend { display: flex; gap: var(--s-5); flex-wrap: wrap; font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: var(--s-2); }
+.legend i { inline-size: 12px; block-size: 3px; border-radius: 2px; background: var(--ink); }
+.legend i.dashed { background: repeating-linear-gradient(90deg, var(--ink-3) 0 4px, transparent 4px 6px); }
+
+/* ---------- table extras ---------- */
+/* Toolbar, bulk bar, pagination, frozen lead column — Linear, Stripe, Notion databases;
+   rules from NN/g data tables and Carbon (research/02 §5). */
+.toolbar { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding-block: var(--s-4); }
+.toolbar .search { flex: 0 1 240px; min-inline-size: 160px; }
+.toolbar .end { margin-left: auto; display: flex; gap: var(--s-2); }
+.bulk-bar { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3) var(--s-4); margin-bottom: var(--s-3); border-radius: var(--r-control); background: var(--ink); color: var(--bg); font: var(--t-subhead) var(--font-body); }
+.bulk-bar .btn { color: var(--bg); border-color: color-mix(in srgb, var(--bg) 35%, transparent); background: transparent; }
+.bulk-bar .btn:hover { background: color-mix(in srgb, var(--bg) 12%, transparent); }
+.bulk-bar .btn.text { border-color: transparent; }
+.bulk-bar .end { margin-left: auto; }
+@media (max-width: 600px) { .toolbar .search { flex: 1 1 100%; } }
+table.data td.lead-col, table.data th.lead-col { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+table.data th.lead-col { z-index: 2; }
+table.data tbody tr:hover td.lead-col { background: var(--surface-2); }
+table.data tbody tr[aria-selected="true"] td { background: var(--surface-3); }
+table.data .cell-flex { display: flex; align-items: center; gap: var(--s-3); }
+table.data .primary-text { font-weight: 500; color: var(--ink); text-decoration: none; }
+table.data a.primary-text:hover { text-decoration: underline; }
+table.data .sort { display: inline-flex; align-items: center; gap: var(--s-1); border: 0; background: transparent; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+table.data td.actions-col { inline-size: 1%; padding-block: 0; }
+table.data .avatar { --size: 24px; font-size: 11px; }
+table.compare th[scope="row"] { position: static; font: var(--t-body) var(--font-body); color: var(--ink); white-space: normal; background: transparent; }
+table.data tbody tr:last-child th { border-bottom: 0; }
+table.data tr.group th { background: var(--surface-2); color: var(--ink); position: static; }
+.pagination { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding-top: var(--s-4); font: var(--t-subhead) var(--font-body); color: var(--ink-2); }
+.pagination .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* Skeleton rows — loading state for tables (Carbon: skeletons, not spinners). */
+.skel { display: block; block-size: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2), var(--surface-3), var(--surface-2)); background-size: 200% 100%; animation: skel 1.4s linear infinite; }
+@keyframes skel { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+
+/* Banner — inline region message, colour + icon + text (NN/g error guidelines; Polaris banner). */
+.banner { display: flex; align-items: flex-start; gap: var(--s-4); padding: var(--s-4) var(--s-5); border-radius: var(--r-control); border: 1px solid var(--line-strong); background: var(--surface); }
+.banner > .icon { flex: none; margin-top: -2px; }
+.banner .body { flex: 1; min-width: 0; }
+.banner .body p { margin: 2px 0 0; color: var(--ink-2); }
+.banner .actions { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; }
+.banner.error { border-color: color-mix(in srgb, var(--negative) 45%, var(--surface)); background: color-mix(in srgb, var(--negative) 6%, var(--surface)); }
+.banner.error > .icon { color: var(--negative); }
+.banner.warning { border-color: color-mix(in srgb, var(--warning) 45%, var(--surface)); background: color-mix(in srgb, var(--warning) 7%, var(--surface)); }
+.banner.warning > .icon { color: var(--warning); }
+.banner.info > .icon { color: var(--info); }
+.banner.success > .icon { color: var(--positive); }
+@media (max-width: 600px) { .banner { flex-wrap: wrap; } .banner .actions { flex-basis: 100%; padding-left: 40px; } }
+
+/* ---------- detail: activity + comments ---------- */
+/* Linear issue activity, Stripe payment timeline: small avatar/icon + sentence + time. */
+.activity { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-4); }
+.activity > li { display: flex; gap: var(--s-3); align-items: flex-start; }
+.activity .marker { inline-size: 24px; block-size: 24px; flex: none; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; color: var(--ink-2); font: 600 11px/1 var(--font-body); }
+.activity .event { margin: 0; padding-top: 2px; color: var(--ink-2); }
+.activity .event b { color: var(--ink); font-weight: 600; }
+.activity time { color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.comment { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-control); padding: var(--s-3) var(--s-4); background: var(--surface); }
+.comment .head { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-2); flex-wrap: wrap; }
+.comment p { margin: 0; }
+.comment-box { border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface); }
+.comment-box:focus-within { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+.comment-box textarea { display: block; inline-size: 100%; border: 0; background: transparent; resize: vertical; min-block-size: 64px; padding: var(--s-3) var(--s-4); outline: none; }
+.comment-box .bar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); }
+.comment-box .bar .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-3); }
+.prop-list { display: flex; flex-direction: column; gap: var(--s-2); }
+.prop { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--s-3); min-block-size: 32px; }
+.prop dt { color: var(--ink-2); font: var(--t-subhead) var(--font-body); }
+.prop dd { margin: 0; min-width: 0; }
+.prop-btn { display: inline-flex; align-items: center; gap: var(--s-2); min-block-size: 28px; max-inline-size: 100%; padding: 0 var(--s-3); margin-left: calc(var(--s-3) * -1); border: 0; border-radius: 6px; background: transparent; cursor: pointer; text-align: left; }
+.prop-btn:hover { background: var(--surface-2); }
+
+/* ---------- settings ---------- */
+/* Two-pane settings: Linear (page), Stripe (page), Notion + ChatGPT (modal). Rows = label + helper | control. */
+.settings-layout { display: flex; gap: var(--s-8); align-items: flex-start; flex-wrap: wrap; }
+.settings-layout > .subnav { flex: 0 0 200px; position: sticky; top: var(--s-5); }
+.settings-layout > .settings-body { flex: 1 1 480px; min-width: 0; max-inline-size: 760px; display: flex; flex-direction: column; gap: var(--s-9); }
+.subnav { display: flex; flex-direction: column; gap: var(--s-1); }
+.subnav .group-label { font: var(--t-footnote) var(--font-body); color: var(--ink-2); padding: var(--s-4) var(--s-3) var(--s-2); }
+.subnav a { display: flex; align-items: center; block-size: 32px; padding: 0 var(--s-3); border-radius: 6px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.subnav a:hover { background: var(--surface-2); }
+.subnav a[aria-current="page"] { background: var(--surface-3); font-weight: 600; }
+@media (max-width: 900px) {
+  .settings-layout > .subnav { flex-basis: 100%; position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); padding-bottom: var(--s-2); }
+  .subnav .group-label { display: none; }
+}
+.settings-section > header { margin-bottom: var(--s-4); }
+.settings-section > header p { margin: var(--s-1) 0 0; color: var(--ink-2); }
+.setting-group { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); }
+.setting-row { display: flex; align-items: center; gap: var(--s-4) var(--s-6); padding: var(--s-4) var(--s-5); flex-wrap: wrap; }
+.setting-row + .setting-row { border-top: 1px solid var(--line); }
+.setting-row .text { flex: 1 1 260px; min-width: 0; }
+.setting-row .text label, .setting-row .text .label { display: block; font: var(--t-body) var(--font-body); font-weight: 500; }
+.setting-row .text p { margin: 2px 0 0; color: var(--ink-2); font: var(--t-subhead) var(--font-body); }
+.setting-row .control { flex: 0 1 280px; display: flex; justify-content: flex-end; gap: var(--s-3); }
+.setting-row .control.wide { flex-basis: 320px; }
+.setting-row .control .input { max-inline-size: 320px; }
+.setting-row:has(.switch) { flex-wrap: nowrap; }
+@media (max-width: 600px) {
+  .setting-row .control.wide, .setting-row .control:has(.btn) { flex-basis: 100%; justify-content: flex-start; flex-wrap: wrap; }
+  .setting-row .control .input { max-inline-size: none; }
+}
+.setting-group.danger { border-color: color-mix(in srgb, var(--negative) 40%, var(--surface)); }
+.save-status { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+/* Contextual save bar (Polaris Settings / Details, Stripe). Sticky at the bottom of the scroll area. */
+.save-bar { position: sticky; bottom: var(--s-5); z-index: 20; display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-5); border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3); }
+.save-bar .msg { display: inline-flex; align-items: center; gap: var(--s-2); font-weight: 600; }
+.save-bar .end { margin-left: auto; display: flex; gap: var(--s-2); }
+
+/* ---------- overlay: modal + command palette ---------- */
+/* Centered modal over dimmed app — Linear, Notion, Stripe, ChatGPT (Batch C B9). */
+.modal { position: fixed; z-index: 41; left: 50%; top: 12vh; transform: translateX(-50%); inline-size: min(640px, calc(100vw - 32px)); background: var(--surface); border-radius: calc(var(--r-card) + 2px); box-shadow: var(--shadow-3); border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; max-block-size: 76vh; }
+/* Command palette — Linear ⌘K, Notion search, ChatGPT search (Batch C template 7). */
+.palette-input { display: flex; align-items: center; gap: var(--s-3); padding: 0 var(--s-5); border-bottom: 1px solid var(--line); min-block-size: 52px; color: var(--ink-2); }
+.palette-input input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 16px; color: var(--ink); outline: none; }
+.palette-scope { display: flex; gap: var(--s-2); padding: var(--s-3) var(--s-5); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.palette-list { overflow-y: auto; padding: var(--s-2) var(--s-3) var(--s-3); list-style: none; margin: 0; }
+.palette-list .group-label { font: var(--t-footnote) var(--font-body); color: var(--ink-2); padding: var(--s-4) var(--s-3) var(--s-2); }
+.palette-item { display: flex; align-items: center; gap: var(--s-3); min-block-size: 40px; padding: 0 var(--s-3); border-radius: var(--r-control); cursor: pointer; }
+.palette-item .icon { color: var(--ink-2); }
+.palette-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-item .meta { color: var(--ink-2); font: var(--t-footnote) var(--font-body); white-space: nowrap; }
+.palette-item .keys { display: flex; gap: 3px; }
+.palette-item[aria-selected="true"] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.palette-item mark { background: transparent; color: var(--ink); font-weight: 700; }
+.palette-foot { display: flex; align-items: center; gap: var(--s-5); flex-wrap: wrap; padding: var(--s-3) var(--s-5); border-top: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.palette-foot span { display: inline-flex; align-items: center; gap: var(--s-2); }
+.palette-foot .end { margin-left: auto; }
+@media (max-width: 600px) { .modal { top: var(--s-5); max-block-size: calc(100vh - 40px); } .palette-foot .hide-phone { display: none; } }
+
+/* ---------- AI chat ---------- */
+/* ChatGPT home + thread, Linear Ask, Notion AI (Batch C template 6). */
+.chat-main { position: relative; }
+.chat-col { inline-size: 100%; max-inline-size: 720px; margin-inline: auto; padding-inline: var(--s-5); }
+.chat-empty { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: var(--s-7); padding-block: var(--s-10); }
+.chat-empty h1 { text-align: center; }
+.suggest-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+@media (max-width: 600px) { .suggest-grid { grid-template-columns: minmax(0, 1fr); } .suggest .s, .suggest .icon { display: none; } }
+.suggest { display: flex; flex-direction: column; gap: var(--s-1); text-align: left; padding: var(--s-4); border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); cursor: pointer; }
+.suggest:hover { background: var(--surface-2); }
+.suggest .icon { color: var(--ink-2); margin-bottom: var(--s-2); }
+.suggest .t { font-weight: 600; }
+.suggest .s { color: var(--ink-2); font: var(--t-subhead) var(--font-body); }
+[data-platform="web"] .composer { flex-direction: column; align-items: stretch; gap: var(--s-2); border-radius: 20px; padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4); }
+[data-platform="web"] .composer textarea { min-block-size: 44px; font-size: 15px; }
+.composer .bar { display: flex; align-items: center; gap: var(--s-2); }
+.composer .bar .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+[data-platform="web"] .composer .send { inline-size: 32px; block-size: 32px; cursor: pointer; }
+.app.fixed-height { block-size: 100vh; min-height: 0; }
+.app.fixed-height > .main { min-block-size: 0; overflow: hidden; }
+.chat-scroll { flex: 1; min-block-size: 0; overflow-y: auto; }
+.composer-dock { padding: var(--s-3) 0 var(--s-4); background: var(--surface); }
+.composer-note { text-align: center; color: var(--ink-2); font: var(--t-caption) var(--font-body); margin: var(--s-3) 0 0; }
+.chat-thread { padding-block: var(--s-8); }
+[data-platform="web"] .bubble { font-size: 15px; line-height: 22px; border-radius: 18px; }
+[data-platform="web"] .assistant-msg { font-size: 15px; line-height: 24px; }
+.assistant-msg p { margin: 0 0 var(--s-4); }
+.assistant-msg ul { margin: 0 0 var(--s-4); padding-left: var(--s-6); }
+.msg-actions { display: flex; gap: var(--s-1); color: var(--ink-2); }
+.followups { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.convo-list a { block-size: 34px; }
+
+/* ---------- review / comments ---------- */
+/* Figma comments, Frame.io panel, Linear resolve, GitHub conversations (research/02 §7, FB-1..8). */
+.review-layout { display: flex; flex-wrap: wrap; flex: 1; min-block-size: 0; }
+.review-layout > .canvas { flex: 999 1 520px; min-width: 0; }
+.review-layout > .comment-panel { flex: 1 1 340px; max-inline-size: 380px; border-left: 1px solid var(--line); }
+@media (max-width: 900px) { .review-layout > .comment-panel { max-inline-size: none; border-left: 0; border-top: 1px solid var(--line); } }
+.canvas { position: relative; background-color: var(--surface-2); background-image: radial-gradient(var(--line-strong) 1px, transparent 1px); background-size: 20px 20px; padding: var(--s-9) var(--s-6); overflow: auto; }
+.canvas .mode-pill { position: sticky; top: 0; z-index: 3; display: flex; justify-content: center; margin: calc(var(--s-7) * -1) 0 var(--s-5); }
+.canvas .mode-pill span { display: inline-flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4); border-radius: var(--r-pill); background: var(--ink); color: var(--bg); font: var(--t-footnote) var(--font-body); box-shadow: var(--shadow-2); }
+.canvas .mode-pill .kbd { background: transparent; color: inherit; border-color: color-mix(in srgb, var(--bg) 40%, transparent); }
+.artboard { position: relative; max-inline-size: 760px; margin: 0 auto; background: var(--surface); border-radius: 4px; box-shadow: var(--shadow-2); padding: var(--s-9); display: flex; flex-direction: column; gap: var(--s-5); }
+@media (max-width: 600px) { .canvas { padding: var(--s-8) var(--s-4); } .artboard { padding: var(--s-6); gap: var(--s-4); } }
+.ph-line { block-size: 10px; border-radius: 5px; background: var(--surface-3); }
+.pin { position: absolute; z-index: 2; transform: translate(-4px, -100%); inline-size: 28px; block-size: 28px; padding: 0; border: 2px solid var(--surface); border-radius: 50% 50% 50% 4px; background: var(--accent); color: var(--on-accent); font: 700 12px/1 var(--font-body); display: grid; place-items: center; cursor: pointer; box-shadow: var(--shadow-2); }
+.pin[aria-pressed="true"] { inline-size: 32px; block-size: 32px; box-shadow: 0 0 0 3px var(--ink), var(--shadow-2); }
+.pin.resolved { background: var(--surface); color: var(--ink-2); border-color: var(--line-strong); }
+.pin.draft { background: var(--surface); color: var(--ink); border: 2px dashed var(--ink); }
+.pin-tag { display: inline-grid; place-items: center; inline-size: 20px; block-size: 20px; border-radius: 50% 50% 50% 3px; background: var(--accent); color: var(--on-accent); font: 700 10px/1 var(--font-body); flex: none; }
+.pin-tag.resolved { background: var(--surface-3); color: var(--ink-2); }
+.comment-panel { background: var(--surface); display: flex; flex-direction: column; }
+.comment-panel > header { padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-3); }
+.thread-list { list-style: none; margin: 0; padding: 0; }
+.thread-card { padding: var(--s-4) var(--s-5); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-2); }
+.thread-card.active { background: var(--surface-2); }
+.thread-card .head { display: flex; align-items: center; gap: var(--s-2); }
+.thread-card .head .who { font-weight: 600; }
+.thread-card .head time { color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.thread-card .head .end { margin-left: auto; display: flex; gap: var(--s-1); }
+.thread-card p { margin: 0; }
+.thread-card .replies { margin-left: 28px; display: flex; flex-direction: column; gap: var(--s-3); padding-top: var(--s-2); }
+.thread-card .meta-line { margin-left: 28px; color: var(--ink-2); font: var(--t-footnote) var(--font-body); display: flex; gap: var(--s-3); align-items: center; }
+.thread-card.is-resolved .who, .thread-card.is-resolved p { color: var(--ink-2); }
+.unread-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--info); flex: none; }
+
+/* ---------- marketing + commerce shell ---------- */
+/* Top nav with visible links + Log in + CTA (research/04 T0c); Uber Eats web, Nike web, Booking web store bars. */
+.wrap { inline-size: 100%; max-inline-size: 1200px; margin-inline: auto; padding-inline: var(--s-6); }
+@media (max-width: 600px) { .wrap { padding-inline: var(--s-5); } }
+.site-nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.site-nav .wrap { display: flex; align-items: center; gap: var(--s-6); min-block-size: 64px; }
+.site-nav .links { display: flex; gap: var(--s-6); }
+.site-nav .links a { color: var(--ink-2); text-decoration: none; font-weight: 500; }
+.site-nav .links a:hover, .site-nav .links a[aria-current="page"] { color: var(--ink); }
+.site-nav .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-3); }
+.site-nav .search { flex: 1 1 auto; max-inline-size: 560px; }
+.brand { display: inline-flex; align-items: center; gap: var(--s-3); font: 700 16px/1 var(--font-display); color: var(--ink); text-decoration: none; white-space: nowrap; }
+.brand .mark { inline-size: 28px; block-size: 28px; border-radius: 8px; background: var(--ink); color: var(--bg); display: grid; place-items: center; font: 700 13px/1 var(--font-body); }
+@media (max-width: 900px) { .site-nav .links { display: none; } }
+@media (max-width: 600px) { .site-nav .wrap { gap: var(--s-3); } }
+.cart-btn { position: relative; }
+.cart-btn .n { position: absolute; top: -2px; right: -4px; min-inline-size: 18px; block-size: 18px; padding: 0 4px; border-radius: 9px; background: var(--ink); color: var(--bg); font: 700 10px/18px var(--font-body); text-align: center; }
+.display { font: 700 clamp(34px, 5.2vw, 60px)/1.05 var(--font-display); letter-spacing: -0.025em; margin: 0; text-wrap: balance; }
+.h-section { font: 700 clamp(26px, 3.2vw, 36px)/1.15 var(--font-display); letter-spacing: -0.015em; margin: 0; text-wrap: balance; }
+.lede { font: 18px/28px var(--font-body); color: var(--ink-2); margin: 0; text-wrap: pretty; max-inline-size: 60ch; }
+.eyebrow { font: 600 13px/18px var(--font-body); color: var(--ink-2); margin: 0; }
+.band { padding-block: clamp(48px, 8vw, 96px); }
+.band.tint { background: var(--surface-2); }
+.band.invert { background: var(--ink); color: var(--bg); }
+.band.invert .lede { color: color-mix(in srgb, var(--bg) 75%, var(--ink)); }
+.band.invert .btn.primary { background: var(--bg); color: var(--ink); }
+.band.invert .btn.secondary { color: var(--bg); border-color: color-mix(in srgb, var(--bg) 40%, transparent); }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-9); text-align: center; justify-items: center; }
+.hero .cta-row { display: flex; gap: var(--s-3); flex-wrap: wrap; justify-content: center; }
+.ui-frame { inline-size: 100%; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-3); overflow: hidden; }
+.ui-frame .chrome { display: flex; gap: 6px; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.ui-frame .chrome i { inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--line-strong); }
+.logo-row { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-4) var(--s-9); }
+.logo-row .ph { inline-size: 112px; block-size: 32px; border-radius: 6px; }
+.feature-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-9); align-items: center; }
+.feature-row + .feature-row { margin-top: clamp(48px, 7vw, 88px); }
+.feature-row.flip > :first-child { order: 2; }
+.feature-row .ph { aspect-ratio: 4 / 3; border-radius: var(--r-card); }
+.bullets { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.bullets li { display: flex; gap: var(--s-3); align-items: flex-start; }
+.bullets .icon { flex: none; inline-size: 18px; block-size: 18px; margin-top: 1px; }
+@media (max-width: 800px) { .feature-row { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); } .feature-row.flip > :first-child { order: 0; } }
+.quote { max-inline-size: 820px; margin: 0 auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--s-6); }
+.quote blockquote { margin: 0; font: 500 clamp(20px, 2.6vw, 28px)/1.4 var(--font-display); letter-spacing: -0.01em; text-wrap: balance; }
+.quote figcaption { display: flex; align-items: center; gap: var(--s-3); text-align: left; }
+.site-footer { border-top: 1px solid var(--line); padding-block: var(--s-10) var(--s-8); font: var(--t-subhead) var(--font-body); }
+.site-footer .cols { display: grid; grid-template-columns: 1.4fr repeat(4, minmax(0, 1fr)); gap: var(--s-8); }
+.site-footer h2 { font: var(--t-headline) var(--font-body); margin: 0 0 var(--s-4); }
+.site-footer ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.site-footer a { color: var(--ink-2); text-decoration: none; }
+.site-footer a:hover { color: var(--ink); text-decoration: underline; }
+.site-footer .legal { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-6); margin-top: var(--s-9); padding-top: var(--s-6); border-top: 1px solid var(--line); color: var(--ink-2); }
+@media (max-width: 800px) { .site-footer .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } .site-footer .cols > :first-child { grid-column: 1 / -1; } }
+
+/* Pricing — Notion / ChatGPT plan pages; Baymard SaaS 2025 + NN/g comparison tables (research/02 §6). */
+.tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--s-5); align-items: stretch; }
+.tier { position: relative; display: flex; flex-direction: column; gap: var(--s-5); padding: var(--s-7); border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface); }
+.tier.featured { border: 2px solid var(--accent); padding: calc(var(--s-7) - 1px); box-shadow: var(--shadow-2); }
+.tier .tag { position: absolute; top: -11px; left: var(--s-7); }
+.tier .price { display: flex; align-items: baseline; gap: var(--s-2); }
+.tier .price .amt { font: 700 40px/1 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.tier .price .per { color: var(--ink-2); font: var(--t-subhead) var(--font-body); }
+.tier .bullets { padding-top: var(--s-5); border-top: 1px solid var(--line); }
+.tier .btn { inline-size: 100%; }
+.yes, .no { display: inline-flex; align-items: center; gap: var(--s-2); }
+.no { color: var(--ink-2); }
+table.compare td, table.compare th { white-space: normal; }
+table.compare td:not(:first-child), table.compare thead th:not(:first-child) { text-align: center; inline-size: 18%; }
+table.compare thead th { font: var(--t-headline) var(--font-body); color: var(--ink); }
+.faq { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); padding: var(--s-5) 0; cursor: pointer; font: 600 16px/24px var(--font-body); list-style: none; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary .icon { flex: none; transition: transform var(--dur-2) var(--ease); }
+.faq details[open] summary .icon { transform: rotate(180deg); }
+.faq details p { margin: 0 0 var(--s-5); color: var(--ink-2); max-inline-size: 70ch; }
+
+/* Marketplace browse — Uber Eats web, Nike PLP web, Booking results (Batch A #15, Batch B #4). */
+.cat-row { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; padding-block: var(--s-4); }
+.cat { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--s-2); inline-size: 84px; padding: var(--s-2); border: 0; border-radius: var(--r-control); background: transparent; color: var(--ink); font: var(--t-footnote) var(--font-body); font-weight: 500; cursor: pointer; text-decoration: none; }
+.cat .disc { inline-size: 48px; block-size: 48px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
+.cat:hover .disc { background: var(--surface-3); }
+.cat[aria-current="true"] .disc { background: var(--ink); color: var(--bg); }
+.cat[aria-current="true"] { font-weight: 700; }
+.browse-layout { display: flex; gap: var(--s-8); align-items: flex-start; }
+.filter-rail { flex: 0 0 240px; position: sticky; top: 80px; display: flex; flex-direction: column; gap: var(--s-6); }
+.filter-rail fieldset { border: 0; margin: 0; padding: 0 0 var(--s-5); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--s-2); }
+.filter-rail legend { font: var(--t-headline) var(--font-body); padding: 0; margin-bottom: var(--s-3); }
+.filter-rail .check-label .n { margin-left: auto; color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.filter-rail .check-label { inline-size: 100%; }
+.range { display: flex; gap: var(--s-2); align-items: center; }
+.browse-layout > .results { flex: 1; min-width: 0; }
+@media (max-width: 900px) { .browse-layout > .filter-rail { display: none; } }
+.results-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-5); }
+.results-head .end { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--s-7) var(--s-5); }
+@media (max-width: 600px) { .card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5) var(--s-3); } }
+.media-card:has(.stretch) { position: relative; }
+.media-card .stretch { color: inherit; text-decoration: none; }
+.media-card .stretch::after { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--r-card); }
+.media-card .stretch:focus-visible { outline: none; }
+.media-card .stretch:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 4px; }
+.media-card:hover .title { text-decoration: underline; }
+.media-card .img .fav { z-index: 2; position: absolute; top: var(--s-2); right: var(--s-2); background: var(--surface); box-shadow: var(--shadow-1); color: var(--ink); }
+.media-card .img.ph { display: grid; }
+.media-card .price-line { display: flex; align-items: baseline; gap: var(--s-2); margin: 0; font-weight: 600; }
+.media-card .price-line s { color: var(--ink-2); font-weight: 400; font-size: 13px; }
+.rating { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.rating .icon { inline-size: 14px; block-size: 14px; fill: currentColor; color: var(--ink); }
+
+/* Product detail — Nike PDP web, Booking property (Batch B #5); Baymard PDP + shipping. */
+.pdp { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr); gap: var(--s-9); align-items: start; }
+.gallery { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--s-3); }
+.gallery .thumbs { display: flex; flex-direction: column; gap: var(--s-3); }
+.gallery .thumbs button { padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: none; cursor: pointer; overflow: hidden; }
+.gallery .thumbs button[aria-current="true"] { border: 2px solid var(--ink); }
+.gallery .thumbs .ph { aspect-ratio: 1; }
+.gallery .main-img { aspect-ratio: 4 / 5; border-radius: var(--r-card); }
+.buy-col { position: sticky; top: 88px; display: flex; flex-direction: column; gap: var(--s-6); }
+.option-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--s-2); }
+.opt { min-block-size: 40px; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface); cursor: pointer; font-weight: 500; }
+.opt[aria-checked="true"] { border: 2px solid var(--ink); font-weight: 700; }
+.opt[aria-disabled="true"] { color: var(--ink-2); background: var(--surface-2); text-decoration: line-through; cursor: not-allowed; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: var(--r-control); }
+.stepper button { inline-size: 36px; block-size: 38px; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; color: var(--ink); }
+.stepper output { min-inline-size: 32px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.info-rows { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-card); }
+.info-rows > div { display: flex; gap: var(--s-3); padding: var(--s-4); align-items: flex-start; }
+.info-rows > div + div { border-top: 1px solid var(--line); }
+.info-rows .icon { flex: none; }
+.info-rows p { margin: 0; }
+.dist { display: flex; flex-direction: column; gap: var(--s-2); }
+.dist > div { display: grid; grid-template-columns: 52px minmax(0, 1fr) 40px; align-items: center; gap: var(--s-3); font: var(--t-subhead) var(--font-body); }
+.dist .progress { block-size: 8px; }
+.dist .progress > span { background: var(--ink); }
+@media (max-width: 900px) {
+  .pdp { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
+  .buy-col { position: static; }
+  .gallery { grid-template-columns: minmax(0, 1fr); }
+  .gallery .thumbs { flex-direction: row; order: 2; overflow-x: auto; }
+  .gallery .thumbs button { flex: 0 0 60px; }
+}
+
+/* Checkout — Booking flow, Nike bag, Uber Eats web; Baymard checkout (guest first, total incl. fees). */
+.steps { display: flex; gap: var(--s-3); list-style: none; margin: 0; padding: 0; flex-wrap: wrap; font: var(--t-subhead) var(--font-body); counter-reset: step; }
+.steps li { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-2); counter-increment: step; }
+.steps li::before { content: counter(step); inline-size: 22px; block-size: 22px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center; font: 600 11px/1 var(--font-body); }
+.steps li.done::before { content: "✓"; background: var(--surface-3); border-color: var(--surface-3); color: var(--ink); }
+.steps li[aria-current="step"] { color: var(--ink); font-weight: 600; }
+.steps li[aria-current="step"]::before { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.steps li + li::after { order: -1; content: ""; inline-size: 24px; border-top: 1px solid var(--line-strong); }
+@media (max-width: 600px) { .steps { gap: var(--s-2) var(--s-4); } .steps li + li::after { display: none; } }
+.checkout-layout { display: flex; gap: var(--s-9); align-items: flex-start; flex-wrap: wrap; }
+.checkout-layout > .form-col { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: var(--s-8); }
+.checkout-layout > .summary-col { flex: 1 1 320px; max-inline-size: 420px; position: sticky; top: var(--s-6); }
+@media (max-width: 900px) { .checkout-layout > .summary-col { max-inline-size: none; position: static; } }
+.form-section { display: flex; flex-direction: column; gap: var(--s-5); }
+.form-section > h2 { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.express { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+.line-item { display: flex; gap: var(--s-4); align-items: center; }
+.line-item .ph { inline-size: 56px; block-size: 56px; border-radius: var(--r-control); flex: none; position: relative; }
+.line-item .qty { position: absolute; top: -6px; right: -6px; min-inline-size: 20px; block-size: 20px; border-radius: 10px; background: var(--ink-2); color: var(--bg); font: 700 11px/20px var(--font-body); text-align: center; }
+.line-item .body { flex: 1; min-width: 0; }
+.totals { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; }
+.totals > div { display: flex; justify-content: space-between; gap: var(--s-3); }
+.totals dt { color: var(--ink-2); }
+.totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.totals .grand { padding-top: var(--s-4); border-top: 1px solid var(--line); font: 700 18px/24px var(--font-body); }
+.totals .grand dt { color: var(--ink); }
+[data-platform="web"] .option { padding: var(--s-4); gap: var(--s-4); }
+[data-platform="web"] .option[aria-checked="true"], [data-platform="web"] .option.selected { padding: calc(var(--s-4) - 1px); }
+.option .grow { flex: 1; min-width: 0; }
+
+/* Auth — Linear, Notion, Stripe, ChatGPT sign-in: centered narrow card, SSO first (research/04 T3). */
+.auth-page { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-6); padding: var(--s-8) var(--s-5); background: var(--surface-2); }
+.auth-card { inline-size: 100%; max-inline-size: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: calc(var(--r-card) + 4px); padding: var(--s-8); box-shadow: var(--shadow-1); display: flex; flex-direction: column; gap: var(--s-6); }
+@media (max-width: 480px) { .auth-card { padding: var(--s-6) var(--s-5); } }
+.provider-logo { inline-size: 18px; block-size: 18px; border-radius: 4px; flex: none; }
+
+/* Demo frames for pages that show several states side by side (state-pages). */
+.demo-label { font: 600 12px/16px var(--font-mono); color: var(--ink-2); margin: 0 0 var(--s-3); }
+.demo-frame { border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); overflow: hidden; }

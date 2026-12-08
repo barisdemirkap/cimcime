@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  Template: home-feed (mobile, top-level)
+  Use for: content-led home — media, food, shopping, wellness, social discovery.
+  Regions: large title + utility icons → filter chips → featured card (the one primary action) →
+  N shelves (header + See all + peeking carousel) → tab bar (4-5 labelled items).
+  Evidence: Spotify Home, Uber Eats Home, Nike Home, Calm Home, Strava Home, Booking modules
+  (shelf in 11 of 14 apps; _batch-a §2.2, _batch-b §2.1).
+  Rules: chrome stays neutral, imagery carries colour; carousel card width 40-80% so the next card
+  peeks; max one promo module above the fold and never inside a task flow; tab bar = navigation only
+  (no centre "+" action); a persistent "now" element (mini player, cart) docks above the tab bar.
+  States: loading = skeleton shelves; first-use empty = state block in place of shelves.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-tabbar">
+  <header class="title-row">
+    <h1 class="t-large-title">[Home]</h1>
+    <button class="icon-btn" aria-label="Notifications"><svg class="icon"><use href="#i-bell"/></svg></button>
+    <button class="icon-btn" aria-label="Account"><span class="avatar" style="--size:32px">[A]</span></button>
+  </header>
+
+  <main>
+    <div class="chip-row" role="group" aria-label="Filter">
+      <button class="chip" aria-pressed="true">All</button>
+      <button class="chip" aria-pressed="false">[Category]</button>
+      <button class="chip" aria-pressed="false">[Category]</button>
+      <button class="chip" aria-pressed="false">[Category]</button>
+      <button class="chip" aria-pressed="false">[Category]</button>
+    </div>
+
+    <section class="section" style="margin-top: var(--s-5)" aria-label="Featured">
+      <article class="card outlined stack" style="--gap: var(--s-4); padding: var(--s-4)">
+        <div class="row-flex" style="--gap: var(--s-4)">
+          <div class="ph" style="inline-size:72px;block-size:72px;border-radius:12px;flex:none" role="img" aria-label="[Artwork]">1:1</div>
+          <div style="min-width:0">
+            <p class="t-footnote muted">[Pick up where you left off]</p>
+            <h2 class="t-headline">[Item title]</h2>
+            <p class="t-footnote muted">[Meta · 12 min left]</p>
+          </div>
+        </div>
+        <div class="progress" role="progressbar" aria-label="[Item] progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" style="flex:none;block-size:4px"><span style="width:60%"></span></div>
+        <button class="btn primary">Continue [item]</button>
+      </article>
+    </section>
+
+    <section class="section">
+      <div class="shelf-head"><h2 class="t-title3">[Shelf title]</h2><a href="#">See all</a></div>
+      <div class="carousel small">
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">[Meta]</p></a>
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">[Meta]</p></a>
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">[Meta]</p></a>
+        <a class="media-card" href="#"><div class="img ph" style="--ratio:1/1">1:1</div><p class="title">[Title]</p><p class="meta">[Meta]</p></a>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="shelf-head"><h2 class="t-title3">[Shelf title]</h2><a href="#">See all</a></div>
+      <div class="carousel">
+        <a class="media-card" href="#"><div class="img ph">16:10<span class="badge neutral">[Tag]</span></div><p class="title">[Title]</p><p class="meta">[Meta · Meta]</p></a>
+        <a class="media-card" href="#"><div class="img ph">16:10</div><p class="title">[Title]</p><p class="meta">[Meta · Meta]</p></a>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search</a>
+    <a href="#"><svg class="icon"><use href="#i-bookmark"/></svg>[Saved]</a>
+    <a href="#"><svg class="icon"><use href="#i-user"/></svg>Profile</a>
+  </nav>
+</div>
+</body>
+</html>

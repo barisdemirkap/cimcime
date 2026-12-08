@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  Template: form-edit (mobile)
+  Use for: creating or editing an object — profile, address, listing, task — presented modally.
+  Regions: sheet header (iOS: Cancel leading, title, Done trailing & prominent; Android full-screen
+  dialog: Close icon leading, title, Save trailing) → photo row → grouped field cards with section
+  headings → inline error on the field (icon + text, not colour alone) → helper / counter text.
+  Evidence: Hinge edit profile (iOS edit list, Cancel/Done, section cards), Booking guest details,
+  Linear iOS create, Stripe forms (_batch-c §C.8); HIG Sheets (Cancel leading, Done trailing).
+  Rules: visible label above every field (placeholder is an example, not the label); validate on blur,
+  never while typing the first time; the error says how to fix it; Done is the one accent; Cancel with
+  unsaved changes asks "Discard changes?" (action sheet: Discard changes / Keep editing); never
+  Back + Cancel + Done together. Use autocomplete / inputmode on every field.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit profile</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen grouped">
+  <header class="navbar sheet-nav">
+    <button class="nav-action ios-only">Cancel</button>
+    <button class="icon-btn android-only" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+    <h1 class="title">Edit [profile]</h1>
+    <button class="nav-action prominent"><span class="ios-only">Done</span><span class="android-only">Save</span></button>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-8))">
+    <div class="row-flex" style="--gap: var(--s-4); padding-block: var(--s-5)">
+      <span class="avatar" style="--size:64px;font-size:22px" role="img" aria-label="Current photo">[A]</span>
+      <button class="btn secondary" style="min-block-size: var(--hit)"><svg class="icon sm" aria-hidden="true"><use href="#i-camera"/></svg>Change photo</button>
+    </div>
+
+    <h2 class="list-label" style="margin-top:0">[About you]</h2>
+    <div class="form-card">
+      <div class="field">
+        <label for="name">Name</label>
+        <input class="input" id="name" autocomplete="name" value="[Full name]">
+      </div>
+      <div class="field error">
+        <label for="user">Username</label>
+        <input class="input" id="user" autocomplete="username" value="[taken-name]" aria-invalid="true" aria-describedby="user-err">
+        <p class="error-msg" id="user-err"><svg class="icon sm" aria-hidden="true"><use href="#i-alert"/></svg>[This username is taken. Try another.]</p>
+      </div>
+      <div class="field">
+        <label for="bio">Bio</label>
+        <textarea class="input" id="bio" rows="3" maxlength="160" aria-describedby="bio-count">[Short bio]</textarea>
+        <p class="counter" id="bio-count">[11] / 160</p>
+      </div>
+    </div>
+
+    <h2 class="list-label">[Contact]</h2>
+    <div class="form-card">
+      <div class="field">
+        <label for="email">Email</label>
+        <input class="input" id="email" type="email" inputmode="email" autocomplete="email" value="[name@example.com]">
+        <p class="hint">[Only you can see this]</p>
+      </div>
+      <div class="field">
+        <label for="country">Country or region</label>
+        <div class="input-wrap">
+          <select class="input" id="country" autocomplete="country-name"><option>[Country]</option></select>
+          <span class="icon-btn" aria-hidden="true"><svg class="icon sm"><use href="#i-down"/></svg></span>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

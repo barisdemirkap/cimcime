@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  Template: chat (mobile) — human conversation thread
+  Use for: 1:1 or group messaging, support chat, buyer-seller messages.
+  Regions: nav (back, avatar + name + status, more) → bottom-anchored thread: day separator, received
+  bubbles left (neutral), sent bubbles right (ink), receipt line, typing indicator → composer docked
+  above the home indicator / keyboard (attach, field, send = the one accent).
+  Evidence: Hinge chat, ChatGPT, Linear Ask, Notion Ask AI (_batch-c §B.3, §C.13); research/04 §2.2.
+  Rules: newest at the bottom, thread scrolls under the composer; send is disabled (ink-3) until there is
+  text, then accent; failed message shows "Not sent. Tap to retry." under the bubble; time stamps on
+  day change and on long gaps, not on every bubble; keep the composer visible with the keyboard.
+  AI VARIANT (assistant): replace bubbles from the other side with unboxed .assistant-msg text blocks
+  (full width) followed by an action row (Copy, Regenerate, thumbs up/down icon buttons); empty thread
+  shows a greeting + 3 prompt-suggestion cards above the composer; while streaming, the send button
+  becomes Stop (aria-label "Stop generating"); add a model/mode picker chip above the field; show
+  "[App] can make mistakes. Check important info." as fine print under the composer.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-composer">
+  <header class="navbar" style="border-bottom: 1px solid var(--line)">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <div class="row-flex" style="flex:1;min-width:0;--gap:var(--s-3)">
+      <span class="avatar" style="--size:36px">[A]</span>
+      <div style="min-width:0"><p class="t-headline" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">[Contact name]</p><p class="t-caption muted">[Active now]</p></div>
+    </div>
+    <button class="icon-btn" aria-label="More options"><svg class="icon"><use href="#i-more"/></svg></button>
+  </header>
+
+  <main class="thread" role="log" aria-label="Conversation with [Contact name]" style="justify-content:flex-end; padding-top: var(--s-5)">
+    <p class="thread-sep">[Yesterday 18:20]</p>
+    <p class="bubble them">[Received message that runs to two lines so the wrap is visible]</p>
+    <p class="bubble me">[Sent reply]</p>
+    <p class="thread-sep">[Today 09:41]</p>
+    <p class="bubble them">[Short question?]</p>
+    <p class="bubble me">[Longer sent message that explains something in a couple of lines]</p>
+    <p class="msg-meta end">Read 09:43</p>
+    <div class="typing" role="status" aria-label="[Contact name] is typing"><span></span><span></span><span></span></div>
+  </main>
+
+  <div class="composer-dock">
+    <form class="composer" onsubmit="return false">
+      <button class="icon-btn" type="button" aria-label="Add attachment"><svg class="icon"><use href="#i-plus"/></svg></button>
+      <textarea rows="1" placeholder="Message" aria-label="Message"></textarea>
+      <button class="send" type="submit" aria-label="Send message"><svg class="icon sm"><use href="#i-send"/></svg></button>
+    </form>
+  </div>
+</div>
+</body>
+</html>

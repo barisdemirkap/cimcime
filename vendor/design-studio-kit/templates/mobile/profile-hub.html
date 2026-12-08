@@ -1,0 +1,76 @@
+<!doctype html>
+<!--
+  Template: profile-hub (mobile, top-level)
+  Use for: the "You / Account" tab — identity, shortcuts and the doorway to settings.
+  Regions: utility bar (settings) → identity header (avatar, name, handle, status tag, Edit profile) →
+  3 shortcut tiles → grouped rows (Account, Support) → sign out → version footer → tab bar.
+  Evidence: Revolut profile hub, Uber Eats account (3 tiles), Duolingo profile, Strava You, Booking
+  My account, Pinterest profile (_batch-a §2.11, _batch-b §2.9).
+  Rules: navigation screen — no accent button; Edit profile is secondary; tiles are the 2-3 most used
+  destinations; rows are grouped by mental model with short labels; Sign out is a plain row at the end
+  (not red, not primary); Delete account lives in Settings > danger zone.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Profile</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-tabbar">
+  <header class="navbar">
+    <span class="spacer"></span>
+    <button class="icon-btn" aria-label="Settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+  </header>
+
+  <main>
+    <section class="profile-head" style="padding-top: var(--s-2)">
+      <span class="avatar" style="--size:72px;font-size:24px" role="img" aria-label="[Name] profile photo">[A]</span>
+      <div class="who stack" style="--gap: 2px">
+        <h1 class="t-title2">[Full name]</h1>
+        <p class="t-subhead muted">[@handle · Member since 2024]</p>
+        <span><span class="badge neutral">[Plan or status]</span></span>
+      </div>
+    </section>
+    <button class="btn secondary" style="margin-top: var(--s-5); inline-size:100%">Edit profile</button>
+
+    <nav class="tile-grid section" style="--cols:3; margin-top: var(--s-5)" aria-label="Shortcuts">
+      <a class="tile compact" href="#"><svg class="icon"><use href="#i-receipt"/></svg>[Orders]</a>
+      <a class="tile compact" href="#"><svg class="icon"><use href="#i-heart"/></svg>[Saved]</a>
+      <a class="tile compact" href="#"><svg class="icon"><use href="#i-card"/></svg>[Wallet]</a>
+    </nav>
+
+    <h2 class="list-label">Account</h2>
+    <ul class="list list-group outlined">
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-user"/></svg></span><span class="body"><p class="title">Personal details</p></span><span class="trail"><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-card"/></svg></span><span class="body"><p class="title">Payment methods</p></span><span class="trail"><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-bell"/></svg></span><span class="body"><p class="title">Notifications</p></span><span class="trail"><span class="badge neutral">[2 new]</span><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-lock"/></svg></span><span class="body"><p class="title">Privacy and security</p></span><span class="trail"><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+    </ul>
+
+    <h2 class="list-label">Support</h2>
+    <ul class="list list-group outlined">
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-help"/></svg></span><span class="body"><p class="title">Help center</p></span><span class="trail"><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="lead"><svg class="icon"><use href="#i-doc"/></svg></span><span class="body"><p class="title">Terms and privacy</p></span><span class="trail"><svg class="icon chev"><use href="#i-chevron"/></svg></span></a></li>
+    </ul>
+
+    <ul class="list list-group outlined" style="margin-top: var(--s-5)">
+      <li><button class="row"><span class="lead"><svg class="icon"><use href="#i-logout"/></svg></span><span class="body"><p class="title">Sign out</p></span></button></li>
+    </ul>
+    <p class="t-footnote faint" style="text-align:center; margin-top: var(--s-5)">Version [1.0.0]</p>
+  </main>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search</a>
+    <a href="#"><svg class="icon"><use href="#i-bookmark"/></svg>[Saved]</a>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-user"/></svg>Profile</a>
+  </nav>
+</div>
+</body>
+</html>

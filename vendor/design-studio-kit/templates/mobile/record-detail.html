@@ -1,0 +1,75 @@
+<!doctype html>
+<!--
+  Template: record-detail (mobile) — receipt / transaction / payment / order record
+  Use for: one immutable record people check, share or dispute.
+  Regions: nav (Close, Share) → centred header: counterparty avatar with status mark, name, big signed
+  amount, date, status badge → action pills (neutral) → key-value groups (Details, Amount) with copyable
+  reference → status timeline → help row.
+  Evidence: Revolut transaction details (big signed amount, avatar + status badge, pills, grouped
+  key-value cards, timeline, help), Stripe payment detail (status badge, timeline), Uber Eats receipt
+  (_batch-a §2.8, _batch-c §B.7-8).
+  Rules: the amount is the hero, with its sign and currency; status uses text + icon, not colour only;
+  references are monospace with a 44pt Copy button; totals in the breakdown equal the header amount;
+  no accent button: pills are tonal (a record is read, not acted on) — if one action dominates (e.g.
+  "Pay now" on an unpaid invoice) it becomes the single primary in a sticky CTA bar.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transaction</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen grouped">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+    <span class="spacer"></span>
+    <button class="icon-btn" aria-label="Share"><svg class="icon"><use href="#i-share"/></svg></button>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-8))">
+    <section class="amount-head">
+      <span class="avatar" style="--size:56px;font-size:20px">[A]<span class="status-dot" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span></span>
+      <p class="t-headline">[Counterparty name]</p>
+      <p class="bignum" style="font-size:40px">−$[24]<small>.90</small></p>
+      <p class="t-subhead muted">[Today, 09:41]</p>
+      <span class="badge positive"><svg class="icon sm" style="margin-right:4px;inline-size:14px" aria-hidden="true"><use href="#i-check_circle"/></svg>Completed</span>
+    </section>
+
+    <div class="action-pills" style="margin-block: var(--s-3) var(--s-2)">
+      <button class="btn tonal" style="background:var(--surface)"><svg class="icon sm" aria-hidden="true"><use href="#i-download"/></svg>Download receipt</button>
+      <button class="btn tonal" style="background:var(--surface)"><svg class="icon sm" aria-hidden="true"><use href="#i-help"/></svg>Get help</button>
+    </div>
+
+    <h2 class="list-label">Details</h2>
+    <dl class="list list-group" style="margin:0">
+      <div class="kv-row"><dt>Status</dt><dd>Completed</dd></div>
+      <div class="kv-row"><dt>Payment method</dt><dd>[Visa •••• 4242]</dd></div>
+      <div class="kv-row"><dt>Category</dt><dd>[Shopping]</dd></div>
+      <div class="kv-row" style="padding-right: var(--s-2)"><dt>Reference</dt><dd class="row-flex" style="--gap:0"><span class="mono">[TX-8F3A-21C9]</span><button class="icon-btn" aria-label="Copy reference"><svg class="icon sm"><use href="#i-copy"/></svg></button></dd></div>
+    </dl>
+
+    <h2 class="list-label">Amount</h2>
+    <dl class="list list-group" style="margin:0">
+      <div class="kv-row"><dt>[Item or subtotal]</dt><dd>$[23.50]</dd></div>
+      <div class="kv-row"><dt>Fee</dt><dd>$[1.40]</dd></div>
+      <div class="kv-row" style="font-weight:600"><dt style="color:var(--ink)">Total</dt><dd>$[24.90]</dd></div>
+    </dl>
+
+    <h2 class="list-label">Status</h2>
+    <div class="card">
+      <ol class="timeline">
+        <li class="done"><p class="t-subhead">Payment started</p><p class="t-when">[Today, 09:41]</p></li>
+        <li class="done"><p class="t-subhead">Authorised by [bank]</p><p class="t-when">[Today, 09:41]</p></li>
+        <li class="done"><p class="t-subhead">Completed</p><p class="t-when">[Today, 09:42]</p></li>
+      </ol>
+    </div>
+  </main>
+</div>
+</body>
+</html>

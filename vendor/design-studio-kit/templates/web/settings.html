@@ -1,0 +1,150 @@
+<!doctype html>
+<!--
+  Template: settings (web app)
+  Use for: account, workspace or product preferences that change rarely.
+  Regions: sidebar shell → page head → two panes: settings nav (grouped) | sections. Each section = heading + one-line
+           explanation + a group of rows (label + helper | control). Form-type sections use a contextual save bar;
+           toggle sections save instantly and say so. Danger zone last.
+  Evidence: Linear settings (bordered row groups, page), Stripe settings (page, save bar), Notion + ChatGPT
+            (modal two-pane, hairline rows); Polaris Settings (heading + subheading, save bar, toast, modal for
+            destructive); NN/g toggle guidelines (instant, no Save); NN/g confirmation (type-to-confirm).
+  Rules: never mix instant toggles and Save in the same section; the save bar appears only when the form is dirty
+         and holds the one primary button; destructive actions use outcome labels ("Delete workspace") and a
+         confirm dialog; nav becomes a horizontal strip on narrow screens (list → detail on phones is also fine).
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+  <nav class="sidebar" aria-label="Main">
+    <a href="#" class="strip-menu" aria-label="Menu, all destinations"><svg class="icon"><use href="#i-menu"/></svg>Menu</a>
+    <button class="ws" aria-label="Switch workspace, current: [Workspace]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Workspace]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search<span class="kbd hide-strip">⌘K</span></a>
+    <a href="#"><svg class="icon"><use href="#i-inbox"/></svg>Inbox<span class="count">4</span></a>
+    <div class="group-label">[Workspace]</div>
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Overview</a>
+    <a href="#"><svg class="icon"><use href="#i-list"/></svg>[Items]</a>
+    <a href="#"><svg class="icon"><use href="#i-users"/></svg>[Customers]</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>Reports</a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-help"/></svg>Help and support</a>
+      <a href="#" aria-current="page"><svg class="icon"><use href="#i-settings"/></svg>Settings</a>
+    </div>
+  </nav>
+
+  <main class="main" id="content">
+    <header class="page-head"><h1 class="t-title1">Settings</h1></header>
+
+    <div class="content">
+      <div class="settings-layout">
+        <nav class="subnav" aria-label="Settings sections">
+          <div class="group-label">Account</div>
+          <a href="#profile" aria-current="page">Profile</a>
+          <a href="#notifications">Notifications</a>
+          <a href="#security">Security</a>
+          <div class="group-label">[Workspace]</div>
+          <a href="#general">General</a>
+          <a href="#">Members</a>
+          <a href="#">Billing</a>
+          <a href="#">Integrations</a>
+          <a href="#danger">Danger zone</a>
+        </nav>
+
+        <div class="settings-body">
+          <section class="settings-section" id="profile" aria-labelledby="profile-h">
+            <header><h2 id="profile-h" class="t-title3">Profile</h2><p>How you appear to others in [Workspace].</p></header>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="text"><span class="label">Photo</span><p>Square image, at least 256 × 256 px.</p></div>
+                <div class="control"><span class="avatar ph" style="--size:40px" aria-hidden="true"></span><button class="btn secondary sm">Upload photo</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><label for="name">Full name</label><p>Shown on comments and mentions.</p></div>
+                <div class="control wide"><input id="name" class="input" value="[Full name]" autocomplete="name"></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><label for="email">Email</label><p>Used to sign in and for notifications.</p></div>
+                <div class="control wide"><input id="email" class="input" type="email" value="[name@example.com]" autocomplete="email"></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><label for="lang">Language</label><p>Applies to the interface only.</p></div>
+                <div class="control wide"><select id="lang" class="input"><option>English (US)</option><option>[Language]</option></select></div>
+              </div>
+            </div>
+            <!-- Save bar: only while this form is dirty. Sticky to the bottom of its own section. -->
+            <div class="save-bar" style="margin-top:var(--s-4)" role="region" aria-label="Unsaved changes">
+              <span class="msg"><svg class="icon sm" style="color:var(--warning)"><use href="#i-alert"/></svg>Unsaved changes in Profile</span>
+              <div class="end"><button class="btn secondary">Discard</button><button class="btn primary">Save changes</button></div>
+            </div>
+          </section>
+
+          <section class="settings-section" id="notifications" aria-labelledby="notif-h">
+            <header class="row-flex wrap-flex" style="justify-content:space-between;align-items:flex-end">
+              <div><h2 id="notif-h" class="t-title3">Notifications</h2><p>Choose what we email you about.</p></div>
+              <span class="save-status" role="status"><svg class="icon xs"><use href="#i-check"/></svg>Changes save automatically</span>
+            </header>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="text"><label for="n1">[Item] assigned to you</label><p>Email when someone assigns you an [item].</p></div>
+                <div class="control"><input id="n1" type="checkbox" role="switch" class="switch" checked></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><label for="n2">Mentions and replies</label><p>Email when someone mentions you or replies to your comment.</p></div>
+                <div class="control"><input id="n2" type="checkbox" role="switch" class="switch" checked></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><label for="n3">Weekly summary</label><p>A Monday digest of what changed in your [projects].</p></div>
+                <div class="control"><input id="n3" type="checkbox" role="switch" class="switch"></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section" id="security" aria-labelledby="sec-h">
+            <header><h2 id="sec-h" class="t-title3">Security</h2><p>Protect your account and manage where you are signed in.</p></header>
+            <div class="setting-group">
+              <div class="setting-row">
+                <div class="text"><span class="label">Two-step verification</span><p>Ask for a code from your authenticator app when you sign in.</p></div>
+                <div class="control"><span class="badge neutral">Off</span><button class="btn secondary sm">Set up two-step verification</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><span class="label">Passkeys</span><p>Sign in with your fingerprint, face or device PIN.</p></div>
+                <div class="control"><button class="btn secondary sm">Add passkey</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><span class="label">Active sessions</span><p>[3] devices, last active [today].</p></div>
+                <div class="control"><button class="btn secondary sm">Review sessions</button></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="settings-section" id="danger" aria-labelledby="danger-h">
+            <header><h2 id="danger-h" class="t-title3">Danger zone</h2><p>These actions cannot be undone.</p></header>
+            <div class="setting-group danger">
+              <div class="setting-row">
+                <div class="text"><span class="label">Export all data</span><p>Download a copy of everything in [Workspace] before you leave.</p></div>
+                <div class="control"><button class="btn secondary sm"><svg class="icon xs"><use href="#i-download"/></svg>Export data</button></div>
+              </div>
+              <div class="setting-row">
+                <div class="text"><span class="label">Delete account</span><p>Permanently delete your account and remove you from [Workspace]. You will be asked to type your email to confirm.</p></div>
+                <div class="control"><button class="btn danger sm"><svg class="icon xs"><use href="#i-trash"/></svg>Delete account</button></div>
+              </div>
+            </div>
+          </section>
+
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

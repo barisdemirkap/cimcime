@@ -1,0 +1,85 @@
+<!doctype html>
+<!--
+  Template: command-palette (web app overlay)
+  Use for: ⌘K / Ctrl+K search-and-act over the whole product — jump to records, run commands, change settings.
+  Regions: dimmed app shell behind → modal: input (with scope chips) → grouped results (Recent, [Items], Commands)
+           with icon, title (match highlighted), meta and shortcut → keyboard legend footer.
+  Evidence: Linear ⌘K (commands with shortcuts), Notion search modal (recent, scope filters), ChatGPT search,
+            Stripe search; Batch C template 7 "Command / search modal".
+  Rules: input is a combobox with aria-activedescendant; ↑↓ move, ↵ runs, Esc closes and returns focus to the trigger;
+         first result is pre-selected; selection = filled row + outline (not colour only); zero-query shows Recent;
+         no-results shows "No results for '[query]'" plus a "Search everywhere" command. No primary button here.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="app" aria-hidden="true" inert>
+  <nav class="sidebar" aria-label="Main">
+    <a href="#" class="strip-menu" aria-label="Menu, all destinations"><svg class="icon"><use href="#i-menu"/></svg>Menu</a>
+    <button class="ws"><span class="logo"></span><span class="truncate">[Workspace]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search<span class="kbd hide-strip">⌘K</span></a>
+    <a href="#"><svg class="icon"><use href="#i-inbox"/></svg>Inbox<span class="count">4</span></a>
+    <div class="group-label">[Workspace]</div>
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Overview</a>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-list"/></svg>[Items]</a>
+    <a href="#"><svg class="icon"><use href="#i-users"/></svg>[Customers]</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>Reports</a>
+  </nav>
+  <main class="main">
+    <header class="page-head"><h1 class="t-title1">[Items]</h1><div class="actions"><button class="btn primary">New [item]</button></div></header>
+    <div class="content stack">
+      <div class="table-wrap"><table class="data"><thead><tr><th>[Name]</th><th>Status</th><th>Updated</th></tr></thead>
+      <tbody><tr><td>[Item name one]</td><td><span class="badge info">In progress</span></td><td>[Today]</td></tr>
+      <tr><td>[Item name two]</td><td><span class="badge positive">Completed</span></td><td>[Yesterday]</td></tr>
+      <tr><td>[Item name three]</td><td><span class="badge neutral">Draft</span></td><td>[Mon]</td></tr>
+      <tr><td>[Item name four]</td><td><span class="badge warning">Needs review</span></td><td>[Sun]</td></tr></tbody></table></div>
+    </div>
+  </main>
+</div>
+
+<div class="scrim"></div>
+<div class="modal" role="dialog" aria-modal="true" aria-label="Search and commands">
+  <div class="palette-input">
+    <svg class="icon sm"><use href="#i-search"/></svg>
+    <label for="q" class="sr-only">Search or type a command</label>
+    <input id="q" type="text" role="combobox" aria-expanded="true" aria-controls="results" aria-activedescendant="r1" value="[query]" placeholder="Search or type a command…" autocomplete="off">
+    <span class="kbd">Esc</span>
+  </div>
+  <div class="palette-scope" role="group" aria-label="Search in">
+    <button class="chip on" aria-pressed="true">All</button>
+    <button class="chip" aria-pressed="false">[Items]</button>
+    <button class="chip" aria-pressed="false">[Customers]</button>
+    <button class="chip" aria-pressed="false">People</button>
+    <button class="chip" aria-pressed="false">Commands</button>
+  </div>
+  <ul class="palette-list" id="results" role="listbox" aria-label="Results">
+    <li role="presentation" class="group-label">[Items]</li>
+    <li id="r1" role="option" aria-selected="true" class="palette-item"><svg class="icon sm"><use href="#i-doc"/></svg><span class="label">[Item title with <mark>query</mark> match]</span><span class="meta">[ID-128] · In progress</span><svg class="icon xs" style="color:var(--ink-2)"><use href="#i-enter"/></svg></li>
+    <li id="r2" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-doc"/></svg><span class="label">[Another <mark>query</mark> match in a title]</span><span class="meta">[ID-97] · Completed</span></li>
+    <li id="r3" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-users"/></svg><span class="label">[<mark>Query</mark> customer name]</span><span class="meta">[Customer]</span></li>
+    <li role="presentation" class="group-label">Commands</li>
+    <li id="r4" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-plus"/></svg><span class="label">Create new [item]</span><span class="keys"><span class="kbd">C</span></span></li>
+    <li id="r5" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-user"/></svg><span class="label">Assign to…</span><span class="keys"><span class="kbd">A</span></span></li>
+    <li id="r6" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-arrows_ud"/></svg><span class="label">Change status…</span><span class="keys"><span class="kbd">S</span></span></li>
+    <li id="r7" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-settings"/></svg><span class="label">Open settings</span><span class="keys"><span class="kbd">G</span><span class="kbd">S</span></span></li>
+    <li role="presentation" class="group-label">Help</li>
+    <li id="r8" role="option" aria-selected="false" class="palette-item"><svg class="icon sm"><use href="#i-search"/></svg><span class="label">Search everywhere for “[query]”</span><span class="meta">Full results</span></li>
+  </ul>
+  <div class="palette-foot" aria-hidden="true">
+    <span><span class="kbd">↑</span><span class="kbd">↓</span> to navigate</span>
+    <span><span class="kbd">↵</span> to open</span>
+    <span class="hide-phone"><span class="kbd">Tab</span> to change scope</span>
+    <span class="end"><span class="kbd">Esc</span> to close</span>
+  </div>
+</div>
+</body>
+</html>

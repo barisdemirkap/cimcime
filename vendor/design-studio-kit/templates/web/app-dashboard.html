@@ -1,0 +1,127 @@
+<!doctype html>
+<!--
+  Template: app-dashboard (web app)
+  Use for: the home of a logged-in product — at-a-glance status and the next action.
+  Regions: sidebar shell → top bar (breadcrumb, search, alerts, account) → page head (title, period, primary action)
+           → banner slot (max 1) → KPI row (4) → chart panel + "needs attention" list → recent items table.
+  Evidence: Linear (inset sheet on grey canvas, sidebar groups), Stripe (KPI tiles + chart + recent payments),
+            Notion/ChatGPT sidebars; Polaris Homepage (one banner at a time, headingless metrics row);
+            NN/g dashboards (position/length charts, no gauges or pies).
+  Rules: one primary action in the page head; KPIs show value + delta with arrow AND sign (not colour only);
+         chart is a placeholder until real data; table scrolls inside .table-wrap; first-run variant swaps
+         KPI row for a setup guide. Sidebar collapses to a top strip below 900px.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Product] — Overview</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+  <nav class="sidebar" aria-label="Main">
+    <a href="#" class="strip-menu" aria-label="Menu, all destinations"><svg class="icon"><use href="#i-menu"/></svg>Menu</a>
+    <button class="ws" aria-label="Switch workspace, current: [Workspace]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Workspace]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search<span class="kbd hide-strip">⌘K</span></a>
+    <a href="#"><svg class="icon"><use href="#i-inbox"/></svg>Inbox<span class="count">4</span></a>
+    <div class="group-label">[Workspace]</div>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-home"/></svg>Overview</a>
+    <a href="#"><svg class="icon"><use href="#i-list"/></svg>[Items]</a>
+    <a href="#"><svg class="icon"><use href="#i-users"/></svg>[Customers]</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>Reports</a>
+    <div class="group-label">[Projects]</div>
+    <a href="#"><svg class="icon"><use href="#i-folder"/></svg>[Project A]</a>
+    <a href="#"><svg class="icon"><use href="#i-folder"/></svg>[Project B]</a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-help"/></svg>Help and support</a>
+      <a href="#"><svg class="icon"><use href="#i-settings"/></svg>Settings</a>
+    </div>
+  </nav>
+
+  <main class="main" id="content">
+    <div class="topbar">
+      <nav class="crumbs" aria-label="Breadcrumb"><span aria-current="page">Overview</span></nav>
+      <span class="spacer"></span>
+      <label class="search hide-compact"><svg class="icon sm"><use href="#i-search"/></svg><span class="sr-only">Search</span><input type="search" placeholder="Search [items]"></label>
+      <button class="icon-btn" aria-label="Notifications, 2 unread"><svg class="icon sm"><use href="#i-bell"/></svg></button>
+      <button class="icon-btn" aria-label="Account menu"><span class="avatar ph" style="--size:28px" aria-hidden="true"></span></button>
+    </div>
+
+    <header class="page-head">
+      <h1 class="t-title1">[Overview]</h1>
+      <div class="actions">
+        <label class="sr-only" for="range">Date range</label>
+        <select id="range" class="input" style="inline-size:auto">
+          <option>Last 7 days</option><option selected>Last 30 days</option><option>Last 90 days</option>
+        </select>
+        <button class="btn primary"><svg class="icon sm"><use href="#i-plus"/></svg>Create [item]</button>
+      </div>
+    </header>
+
+    <div class="content stack" style="--gap: var(--s-6)">
+      <div class="banner info" role="status">
+        <svg class="icon"><use href="#i-sparkle"/></svg>
+        <div class="body"><p class="t-headline">[One timely message — max one banner at a time]</p><p>[What changed and what the user can do about it.]</p></div>
+        <div class="actions"><button class="btn secondary sm">[Review change]</button><button class="icon-btn sm" aria-label="Dismiss message"><svg class="icon xs"><use href="#i-close"/></svg></button></div>
+      </div>
+
+      <section class="kpis" aria-label="Key metrics">
+        <div class="kpi"><p class="label">[Metric one]</p><p class="value">[12,480]</p><p class="delta up">▲ +[8.2]% vs previous period</p></div>
+        <div class="kpi"><p class="label">[Metric two]</p><p class="value">[$48.2k]</p><p class="delta up">▲ +[3.1]% vs previous period</p></div>
+        <div class="kpi"><p class="label">[Metric three]</p><p class="value">[3.4%]</p><p class="delta down">▼ −[0.6] pts vs previous period</p></div>
+        <div class="kpi"><p class="label">[Metric four]</p><p class="value">[218]</p><p class="delta muted">No change</p></div>
+      </section>
+
+      <div class="split">
+        <section class="primary-col panel" aria-labelledby="chart-title">
+          <div class="panel-head">
+            <h2 id="chart-title">[Metric one] over time</h2>
+            <div class="actions">
+              <div class="segmented inline" role="group" aria-label="Interval">
+                <button aria-pressed="false">Day</button><button aria-pressed="true">Week</button><button aria-pressed="false">Month</button>
+              </div>
+            </div>
+          </div>
+          <div class="panel-body stack">
+            <div class="legend"><span><i></i>This period</span><span><i class="dashed"></i>Previous period</span></div>
+            <div class="ph chart" role="img" aria-label="Line chart placeholder: [metric one] by week">[Line chart]</div>
+          </div>
+        </section>
+
+        <section class="rail panel" aria-labelledby="attn-title">
+          <div class="panel-head"><h2 id="attn-title">Needs attention</h2><span class="count-pill">3</span></div>
+          <ul class="list">
+            <li class="row"><span class="lead" style="inline-size:32px;block-size:32px"><svg class="icon sm"><use href="#i-alert"/></svg></span><div class="body"><p class="title">[Overdue item name]</p><p class="sub">Due [2 days] ago</p></div></li>
+            <li class="row"><span class="lead" style="inline-size:32px;block-size:32px"><svg class="icon sm"><use href="#i-clock"/></svg></span><div class="body"><p class="title">[Waiting for review]</p><p class="sub">[Owner] · [3h]</p></div></li>
+            <li class="row"><span class="lead" style="inline-size:32px;block-size:32px"><svg class="icon sm"><use href="#i-card"/></svg></span><div class="body"><p class="title">[Failed payment]</p><p class="sub">[Customer] · [$120.00]</p></div></li>
+          </ul>
+          <div class="panel-body" style="padding-top:var(--s-3)"><a class="link t-subhead" href="#">View all [items] needing attention</a></div>
+        </section>
+      </div>
+
+      <section aria-labelledby="recent-title">
+        <div class="shelf-head"><h2 id="recent-title" class="t-title3">Recent [items]</h2><a href="#">View all</a></div>
+        <div class="table-wrap">
+          <table class="data">
+            <thead><tr><th scope="col" class="lead-col">[Name]</th><th scope="col">Status</th><th scope="col">[Owner]</th><th scope="col">Updated</th><th scope="col" class="n">[Amount]</th></tr></thead>
+            <tbody>
+              <tr><td class="lead-col"><a class="primary-text" href="#">[Item name one]</a></td><td><span class="badge positive dot">Completed</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[2h ago]</td><td class="n">[$1,240.00]</td></tr>
+              <tr><td class="lead-col"><a class="primary-text" href="#">[Item name two]</a></td><td><span class="badge info dot">In progress</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[5h ago]</td><td class="n">[$320.50]</td></tr>
+              <tr><td class="lead-col"><a class="primary-text" href="#">[Item name three]</a></td><td><span class="badge warning dot">Needs review</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[Yesterday]</td><td class="n">[$88.00]</td></tr>
+              <tr><td class="lead-col"><a class="primary-text" href="#">[Item name four]</a></td><td><span class="badge negative dot">Failed</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[2 days ago]</td><td class="n">[$2,010.00]</td></tr>
+              <tr><td class="lead-col"><a class="primary-text" href="#">[Item name five]</a></td><td><span class="badge neutral dot">Draft</span></td><td><span class="cell-flex"><span class="avatar ph" aria-hidden="true"></span>[Owner name]</span></td><td class="muted">[3 days ago]</td><td class="n">[$0.00]</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

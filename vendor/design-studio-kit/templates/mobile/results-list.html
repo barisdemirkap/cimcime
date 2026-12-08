@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  Template: results-list (mobile)
+  Use for: search or category results that people compare — stays, products, restaurants, jobs.
+  Regions: nav (back + tappable search summary) → Sort / Filter / Map toolbar → active filter chips
+  (removable) → result count → image-left result cards (photo, title, meta, rating, perk, price).
+  Evidence: Booking results (summary bar, Sort/Filter/Map, image-left cards), Nike PLP, Uber Eats
+  store list, Pinterest search (_batch-b §2.4).
+  Rules: the count updates with filters; active filters are visible and removable as chips; price sits
+  bottom-right with its unit ("1 night, 2 adults"); one perk badge max per card, no red scarcity copy;
+  save heart is a 44pt icon button. No accent button: picking a result is the action. States: loading
+  = skeleton cards; no results = state block with "Clear filters"; Map toggles to a map + sheet.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Results</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar" style="padding-right: var(--s-5)">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <button class="search" style="flex:1;border:0;text-align:left;cursor:pointer;min-width:0;block-size:var(--hit)" aria-label="Edit search">
+      <svg class="icon sm" aria-hidden="true"><use href="#i-search"/></svg>
+      <span style="min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><strong style="color:var(--ink)">[Query]</strong> · [12–14 Jan] · [2 guests]</span>
+    </button>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-5))">
+    <div class="seg-toolbar" style="margin-top: var(--s-3)">
+      <button><svg class="icon sm" aria-hidden="true"><use href="#i-sort"/></svg>Sort</button>
+      <button aria-label="Filter, 2 active"><svg class="icon sm" aria-hidden="true"><use href="#i-filter"/></svg>Filter<span class="count" aria-hidden="true">2</span></button>
+      <button><svg class="icon sm" aria-hidden="true"><use href="#i-map"/></svg>Map</button>
+    </div>
+
+    <div class="chip-row" role="group" aria-label="Active filters" style="margin-top: var(--s-3)">
+      <button class="chip on" aria-label="Remove filter [Filter one]">[Filter one]<svg class="icon x" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <button class="chip on" aria-label="Remove filter [Filter two]">[Filter two]<svg class="icon x" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <button class="chip">Clear all</button>
+    </div>
+
+    <p class="t-footnote muted" style="margin-top: var(--s-3)" role="status">[128] results · Sorted by [Recommended]</p>
+
+    <div>
+      <a class="result-card" href="#">
+        <div class="ph" role="img" aria-label="[Photo of item]">3:4</div>
+        <div class="body">
+          <p class="title">[Result title that may wrap to two lines]</p>
+          <p class="meta">[Location or brand · 1.2 km]</p>
+          <span class="rating"><span class="score">[8.6]</span>[Very good · 1,204 reviews]</span>
+          <span><span class="badge positive">[Free cancellation]</span></span>
+          <div class="price"><span class="t-footnote muted">[1 night, 2 adults]</span><strong>$[142]</strong></div>
+        </div>
+        <button class="icon-btn save" aria-label="Save [Result title]" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button>
+      </a>
+      <a class="result-card" href="#">
+        <div class="ph" role="img" aria-label="[Photo of item]">3:4</div>
+        <div class="body">
+          <p class="title">[Result title that may wrap to two lines]</p>
+          <p class="meta">[Location or brand · 1.2 km]</p>
+          <span class="rating"><span class="score">[8.6]</span>[Very good · 1,204 reviews]</span>
+          
+          <div class="price"><span class="t-footnote muted">[1 night, 2 adults]</span><strong>$[142]</strong></div>
+        </div>
+        <button class="icon-btn save" aria-label="Save [Result title]" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button>
+      </a>
+      <a class="result-card" href="#">
+        <div class="ph" role="img" aria-label="[Photo of item]">3:4</div>
+        <div class="body">
+          <p class="title">[Result title that may wrap to two lines]</p>
+          <p class="meta">[Location or brand · 1.2 km]</p>
+          <span class="rating"><span class="score">[8.6]</span>[Very good · 1,204 reviews]</span>
+          <span><span class="badge neutral">[Breakfast included]</span></span>
+          <div class="price"><span class="t-footnote muted">[1 night, 2 adults]</span><strong>$[142]</strong></div>
+        </div>
+        <button class="icon-btn save" aria-label="Save [Result title]" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button>
+      </a>
+    </div>
+  </main>
+</div>
+</body>
+</html>

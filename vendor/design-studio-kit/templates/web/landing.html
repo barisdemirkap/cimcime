@@ -1,0 +1,141 @@
+<!doctype html>
+<!--
+  Template: landing (marketing web)
+  Use for: the home page of a product site — convert a visitor who knows nothing yet.
+  Regions: site nav (logo, visible links, Log in, secondary Sign up) → hero (eyebrow, tagline that says what it is
+           and why it beats the alternative, one-line value, primary CTA + secondary "Book a demo", reassurance line,
+           real product UI in a browser frame) → customer logos → 3 features as alternating text/visual rows (not
+           three equal cards) → testimonial with name, role, company → final CTA band → footer sitemap.
+  Evidence: Linear, Notion, Stripe marketing sites (real UI screenshots, logo strips, alternating feature rows);
+            NN/g homepage principles (descriptive tagline above the fold, visible nav on desktop);
+            Baymard SaaS 2025 (show the real UI); research/02 §9 anti-patterns (no purple gradients, no card soup,
+            no generic headline, no "Acme"/"John Doe").
+  Rules: one primary per viewport (hero CTA; nav uses secondary); the hero visual is a real screenshot slot, never a
+         stock illustration; testimonial quotes a specific outcome; footer repeats the full sitemap.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Product] — [Tagline]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-nav">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Product]</a>
+    <nav class="links" aria-label="Main"><a href="#">Product</a><a href="#">Solutions</a><a href="#">Customers</a><a href="#">Pricing</a><a href="#">Docs</a></nav>
+    <div class="end">
+      <a href="#" class="btn text sm hide-phone" style="text-decoration:none">Log in</a>
+      <a href="#" class="btn secondary sm">Sign up</a>
+      <button class="icon-btn show-compact" aria-label="Open menu"><svg class="icon sm"><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="band" style="padding-bottom:var(--s-10)">
+    <div class="wrap hero">
+      <div class="stack" style="align-items:center;--gap:var(--s-5);max-inline-size:860px">
+        <a href="#" class="chip" style="text-decoration:none"><span class="badge accent" style="block-size:18px;font-size:11px">New</span>[Short announcement]<svg class="icon xs"><use href="#i-arrow_right"/></svg></a>
+        <h1 class="display">[Say what it is and the outcome it gets you]</h1>
+        <p class="lede">[One sentence on who it is for and why it beats how they do it today.]</p>
+        <div class="cta-row" style="margin-top:var(--s-3)">
+          <a href="#" class="btn primary lg">Start for free</a>
+          <a href="#" class="btn secondary lg">Book a demo</a>
+        </div>
+        <p class="t-footnote muted" style="margin:0">Free for up to [3] users. No card required.</p>
+      </div>
+      <div class="ui-frame" role="img" aria-label="Screenshot of [Product]: [what the screenshot shows]">
+        <div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="ph" style="aspect-ratio:16/9">[Real product screenshot]</div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-label="Customers" style="padding-block:var(--s-8) var(--s-10)">
+    <div class="wrap stack" style="align-items:center;--gap:var(--s-6)">
+      <p class="eyebrow">Used by teams at [number]+ companies</p>
+      <div class="logo-row" aria-label="Customer logos">
+        <div class="ph" role="img" aria-label="[Customer 1]">[Logo]</div><div class="ph" role="img" aria-label="[Customer 2]">[Logo]</div><div class="ph" role="img" aria-label="[Customer 3]">[Logo]</div><div class="ph" role="img" aria-label="[Customer 4]">[Logo]</div><div class="ph" role="img" aria-label="[Customer 5]">[Logo]</div><div class="ph hide-phone" role="img" aria-label="[Customer 6]">[Logo]</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band tint" aria-labelledby="feat-h">
+    <div class="wrap">
+      <div class="stack" style="--gap:var(--s-3);margin-bottom:clamp(40px,6vw,72px);max-inline-size:640px">
+        <p class="eyebrow">[Why [Product]]</p>
+        <h2 id="feat-h" class="h-section">[A section heading that names the job, not the feature]</h2>
+      </div>
+
+      <div class="feature-row">
+        <div class="stack" style="--gap:var(--s-4)">
+          <h3 class="t-title2">[Feature one: the outcome]</h3>
+          <p class="lede" style="font-size:16px;line-height:26px">[Two sentences: what it does and the concrete result.]</p>
+          <ul class="bullets"><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li></ul>
+          <a href="#" class="link" style="font-weight:600">Learn about [feature one]</a>
+        </div>
+        <div class="ph" role="img" aria-label="[Feature one] screenshot">[Feature screenshot]</div>
+      </div>
+
+      <div class="feature-row flip">
+        <div class="stack" style="--gap:var(--s-4)">
+          <h3 class="t-title2">[Feature two: the outcome]</h3>
+          <p class="lede" style="font-size:16px;line-height:26px">[Two sentences: what it does and the concrete result.]</p>
+          <ul class="bullets"><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li></ul>
+          <a href="#" class="link" style="font-weight:600">Learn about [feature two]</a>
+        </div>
+        <div class="ph" role="img" aria-label="[Feature two] screenshot">[Feature screenshot]</div>
+      </div>
+
+      <div class="feature-row">
+        <div class="stack" style="--gap:var(--s-4)">
+          <h3 class="t-title2">[Feature three: the outcome]</h3>
+          <p class="lede" style="font-size:16px;line-height:26px">[Two sentences: what it does and the concrete result.]</p>
+          <ul class="bullets"><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li><li><svg class="icon"><use href="#i-check"/></svg>[Specific capability]</li></ul>
+          <a href="#" class="link" style="font-weight:600">Learn about [feature three]</a>
+        </div>
+        <div class="ph" role="img" aria-label="[Feature three] screenshot">[Feature screenshot]</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-label="Customer story">
+    <div class="wrap">
+      <figure class="quote" style="margin:0 auto">
+        <blockquote>“[A specific result in the customer's words — a number, a time saved, a thing they stopped doing.]”</blockquote>
+        <figcaption><span class="avatar ph" style="--size:48px" aria-hidden="true"></span><span><strong style="display:block">[Customer name]</strong><span class="muted t-subhead">[Role], [Company]</span></span></figcaption>
+        <a href="#" class="link t-subhead">Read the [Company] story</a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="band invert" aria-labelledby="cta-h">
+    <div class="wrap stack" style="align-items:center;text-align:center;--gap:var(--s-5)">
+      <h2 id="cta-h" class="h-section">[Restate the promise as an invitation]</h2>
+      <p class="lede">Free for up to [3] users. Set up in [5] minutes.</p>
+      <div class="cta-row row-flex wrap-flex" style="justify-content:center"><a href="#" class="btn primary lg">Start for free</a><a href="#" class="btn secondary lg">Talk to sales</a></div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="cols">
+      <div class="stack" style="--gap:var(--s-3)"><a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Product]</a><p class="muted" style="margin:0;max-inline-size:32ch">[One-line description of the product.]</p></div>
+      <nav aria-labelledby="f1"><h2 id="f1">Product</h2><ul><li><a href="#">Features</a></li><li><a href="#">Integrations</a></li><li><a href="#">Pricing</a></li><li><a href="#">Changelog</a></li></ul></nav>
+      <nav aria-labelledby="f2"><h2 id="f2">Solutions</h2><ul><li><a href="#">[Segment one]</a></li><li><a href="#">[Segment two]</a></li><li><a href="#">[Industry]</a></li></ul></nav>
+      <nav aria-labelledby="f3"><h2 id="f3">Resources</h2><ul><li><a href="#">Docs</a></li><li><a href="#">Blog</a></li><li><a href="#">Help centre</a></li><li><a href="#">Status</a></li></ul></nav>
+      <nav aria-labelledby="f4"><h2 id="f4">Company</h2><ul><li><a href="#">About</a></li><li><a href="#">Careers</a></li><li><a href="#">Contact</a></li></ul></nav>
+    </div>
+    <div class="legal"><span>© 2026 [Company]</span><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Cookie settings</a></div>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  Template: onboarding-step (mobile)
+  Use for: one question per screen in onboarding, setup or a wizard.
+  Regions: progress header → question (large title + why line) → options → sticky CTA.
+  Evidence: Duolingo, Nike, Pinterest, Strava, Calm, Hinge onboarding.
+  Rules: one question; explain why you ask; CTA disabled until a choice, label says what is missing;
+  Skip only if the answer is optional. Selected = 2px accent border + check.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onboarding step</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-cta">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
+    <div class="progress" role="progressbar" aria-valuenow="2" aria-valuemin="0" aria-valuemax="5" aria-label="Step 2 of 5"><span style="width:40%"></span></div>
+    <button class="btn text" style="min-block-size:var(--hit)">Skip</button>
+  </header>
+
+  <main class="stack" style="--gap: var(--s-6); padding-top: var(--s-6)">
+    <div class="stack" style="--gap: var(--s-3)">
+      <h1 class="t-title1">[Question in the user's words]</h1>
+      <p class="t-body muted">[One line on why you ask and what it changes]</p>
+    </div>
+
+    <div class="stack" role="radiogroup" aria-label="[Question]">
+      <button class="option" role="radio" aria-checked="false">
+        <span class="row-flex"><span class="avatar" style="--size:40px;border-radius:10px"><svg class="icon"><use href="#i-bolt"/></svg></span>
+        <span><span class="t-headline" style="display:block">[Option A]</span><span class="t-footnote muted">[Short consequence]</span></span></span>
+        <span class="check" aria-hidden="true"></span>
+      </button>
+      <button class="option selected" role="radio" aria-checked="true">
+        <span class="row-flex"><span class="avatar" style="--size:40px;border-radius:10px"><svg class="icon"><use href="#i-calendar"/></svg></span>
+        <span><span class="t-headline" style="display:block">[Option B]</span><span class="t-footnote muted">[Short consequence]</span></span></span>
+        <span class="check" aria-hidden="true"><svg class="icon sm"><use href="#i-check"/></svg></span>
+      </button>
+      <button class="option" role="radio" aria-checked="false">
+        <span class="row-flex"><span class="avatar" style="--size:40px;border-radius:10px"><svg class="icon"><use href="#i-star"/></svg></span>
+        <span><span class="t-headline" style="display:block">[Option C]</span><span class="t-footnote muted">[Short consequence]</span></span></span>
+        <span class="check" aria-hidden="true"></span>
+      </button>
+    </div>
+  </main>
+
+  <footer class="cta-bar">
+    <button class="btn primary block">Continue</button>
+    <p class="reassure">You can change this later in Settings</p>
+  </footer>
+</div>
+</body>
+</html>

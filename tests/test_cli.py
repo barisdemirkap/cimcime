@@ -109,6 +109,32 @@ def test_phase_check_reports_per_category_breakdown_against_a_fake_roster(
     }
 
 
+def test_phase_check_reports_parked_agents_with_a_hint(store: InMemoryStore, monkeypatch):
+    monkeypatch.setattr("cimcime.cli.expected_topics", lambda path: {"ai-llm-engineering": {"rag"}})
+
+    result = json.loads(run(["phase-check"], store))
+
+    assert "ai-llm-engineering" in result["parked_agents"]
+    assert "topic-agent" in result["parked_agents"]
+    assert "unpark-agents" in result["hint"]
+
+
+def test_phase_check_has_no_hint_when_nothing_is_parked(store: InMemoryStore, monkeypatch):
+    monkeypatch.setattr("cimcime.cli.expected_topics", lambda path: {"ai-llm-engineering": {"rag"}})
+    monkeypatch.setattr("cimcime.cli.parked_agents", lambda: [])
+
+    result = json.loads(run(["phase-check"], store))
+
+    assert result["parked_agents"] == []
+    assert "hint" not in result
+
+
+def test_unpark_agents_is_a_local_command():
+    from cimcime.cli import _LOCAL_COMMANDS
+
+    assert "unpark-agents" in _LOCAL_COMMANDS
+
+
 def test_phase_check_is_incomplete_when_a_category_is_short(store: InMemoryStore, monkeypatch):
     monkeypatch.setattr(
         "cimcime.cli.expected_topics",

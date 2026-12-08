@@ -17,7 +17,7 @@ from cimcime.delegation import (
 )
 from cimcime.decision_log import DecisionLog
 from cimcime.message_log import Direction, MessageLog, default_path
-from cimcime.roadmap import DEFAULT_RESEARCH_DOC_PATH, expected_topics, topic_entries
+from cimcime.roadmap import DEFAULT_RESEARCH_DOC_PATH, expected_topics, parked_agents, topic_entries, unpark_agents
 from cimcime.state_store import (
     GitHubIssuesStore,
     Phase,
@@ -163,7 +163,15 @@ def _handle_phase_check(store: StateStore, args: argparse.Namespace) -> dict:
     the two can't drift."""
     breakdown = category_breakdown(store, expected_topics(DEFAULT_RESEARCH_DOC_PATH))
     complete = all(not category["unsettled_topic_ids"] for category in breakdown.values())
-    return {"complete": complete, "breakdown": breakdown}
+    result: dict = {"complete": complete, "breakdown": breakdown}
+    parked = parked_agents()
+    result["parked_agents"] = parked
+    if parked:
+        result["hint"] = (
+            "The Learning-phase category agents are parked (.claude/agents-parked/), so they cannot be "
+            "dispatched. Owner-initiated only: `uv run python -m cimcime.cli unpark-agents`, then restart the session."
+        )
+    return result
 
 
 def _handle_get_phase(store: StateStore, args: argparse.Namespace) -> dict:
@@ -517,6 +525,14 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import usage_report
 
         return usage_report.run(argv[1:])
+    if argv[0] == "unpark-agents":
+        try:
+            moved = unpark_agents()
+        except FileExistsError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 1
+        print(json.dumps({"ok": True, "unparked": moved, "note": "restart the session to load them"}))
+        return 0
     if argv[0] == "worker-meter":
         from cimcime import worker_meter
 
@@ -804,7 +820,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
-    "pr-wait", "deploy-verify", "verify-work", "health", "profile",
+    "pr-wait", "deploy-verify", "verify-work", "health", "profile", "unpark-agents",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

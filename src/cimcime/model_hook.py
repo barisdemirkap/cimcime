@@ -9,9 +9,9 @@ Description convention (the first thing in the Agent `description`):
 The hook runs the existing picker (`cimcime.cli.pick_model`, the same logic as `cimcime model-select`) and
 sets `model` through hookSpecificOutput.updatedInput. A refusal denies with the reason (and resets_at when
 the worker cap is the cause) so the caller queues the job. No tag and no model: deny, telling the caller to
-add the tag. No tag but an explicit model: allow unchanged. The active profile (`cimcime profile show`) applies;
-`subagent_type` is passed as the agent name, which economy reads for opus pins. Internal errors fail open (allow) and are
-logged on stderr.
+add the tag. No tag but an explicit model: allow unchanged, except an explicit Fable while `[models] fable` is
+off, which becomes opus. The active profile (`cimcime profile show`) applies; `subagent_type` is passed as the
+agent name, which economy reads for opus pins. Internal errors fail open (allow) and are logged on stderr.
 """
 from __future__ import annotations
 
@@ -68,6 +68,22 @@ def _out(decision: str, reason: str | None = None, updated: dict | None = None) 
     return {"hookSpecificOutput": spec}
 
 
+def _fable_enabled() -> bool:
+    from cimcime.config import fable_setting
+
+    return fable_setting()[0]
+
+
+def _explicit_model(tool_input: dict, given: object) -> dict | None:
+    """An explicit model with no tag passes unchanged, except Fable while `[models] fable` is off (owner m3326:
+    agents run on Opus and Sonnet only): it becomes opus, so a stray explicit model cannot spend Fable."""
+    if str(given).strip().lower().startswith("fable") and not _fable_enabled():
+        updated = dict(tool_input)
+        updated["model"] = "opus"
+        return _out("allow", "model hook: Fable is off ([models] fable = false); using opus", updated)
+    return None
+
+
 def decide(payload: dict) -> dict | None:
     """The hook output for a payload, or None to stay silent (allow unchanged)."""
     if payload.get("tool_name") != AGENT_TOOL:
@@ -82,7 +98,7 @@ def decide(payload: dict) -> dict | None:
         return _out("deny", f"model hook: bad description tag ({exc}); {TAG_HELP}")
     if tag is None:
         if given:
-            return None
+            return _explicit_model(tool_input, given)
         return _out("deny", f"model hook: no model and no description tag; {TAG_HELP}")
     kind, complexity, risk = tag
     if kind == "pinned" or kind.startswith("pinned:"):

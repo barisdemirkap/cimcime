@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  Template: auth — sign in / sign up (mobile)
+  Use for: authentication. One template, modes: sign in (shown), sign up (title "Create your account",
+  switch link "Already have an account? Sign in"), verify (one-time-code field + Resend code), reset.
+  Regions: nav (close) → title + benefit line → passkey / Apple / Google buttons → "or" divider →
+  email field → Continue with email → switch link → legal line.
+  Evidence: Spotify, Notion, ChatGPT, Linear, Duolingo sign-in; research/04 §2.1 Sign in; HIG Managing
+  accounts; App Store 4.8 (third-party login needs Sign in with Apple or equivalent).
+  Rules: passkey first and the single accent; label the method ("Sign in with passkey"); Apple and
+  Google outlined at equal weight (on Android put Google first); email last, one field per step
+  (password or code on the next screen); autocomplete="username webauthn"; never block exploration
+  behind sign-in — Close returns to the app. Use official Apple/Google marks in production.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+  </header>
+
+  <main class="stack" style="--gap: var(--s-6); padding-top: var(--s-3); padding-bottom: calc(var(--safe-bottom) + var(--s-5))">
+    <div class="stack" style="--gap: var(--s-3)">
+      <h1 class="t-title1">Sign in to [App]</h1>
+      <p class="t-body muted">[What signing in unlocks, e.g. sync across devices]</p>
+    </div>
+
+    <div class="stack" style="--gap: var(--s-3)">
+      <button class="btn primary block"><svg class="icon"><use href="#i-key"/></svg>Sign in with passkey</button>
+      <button class="btn secondary block"><svg class="icon solid"><use href="#i-apple"/></svg>Continue with Apple</button>
+      <button class="btn secondary block"><svg class="icon"><use href="#i-google"/></svg>Continue with Google</button>
+    </div>
+
+    <div class="divider-label" role="separator">or</div>
+
+    <form class="stack" style="--gap: var(--s-4)" onsubmit="return false">
+      <div class="field">
+        <label for="email">Email</label>
+        <input class="input" id="email" type="email" inputmode="email" autocomplete="username webauthn" placeholder="name@example.com">
+      </div>
+      <button class="btn tonal block" type="submit">Continue with email</button>
+    </form>
+
+    <p class="fineprint">New to [App]? <a href="#">Create an account</a></p>
+    <p class="fineprint">By continuing you agree to the <a href="#">Terms</a> and <a href="#">Privacy Policy</a>.</p>
+  </main>
+</div>
+</body>
+</html>

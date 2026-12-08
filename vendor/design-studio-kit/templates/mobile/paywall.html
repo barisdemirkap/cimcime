@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  Template: paywall (mobile)
+  Use for: in-app subscription offer — onboarding end, locked feature, upgrade entry.
+  Regions: Close (visible dismiss) → headline + one line → 3 benefits → plan options (2-3, one tagged,
+  one preselected) → trial timeline (Today / reminder / first charge) → sticky CTA bar: primary
+  "Start free trial", renewal line, Restore purchases · Terms · Privacy.
+  Evidence: Duolingo Super, Spotify Premium, Revolut plans, Strava (trial timeline), Calm plan sheet,
+  Hinge, Notion, ChatGPT (_batch-a §2.10, _batch-b §2.8, _batch-c §C.11).
+  Rules (App Store 3.1.2 / Play subs; research/01 PAY-01, PAY-02): plan name + duration + full renewal
+  price on every plan; the BILLED amount is the largest price ($59.99/year), the per-month equivalent
+  is secondary and smaller; trial length and post-trial price stated next to the CTA; Restore purchases,
+  Terms and Privacy always visible; Close always visible (no delayed X); no fake urgency timers; the
+  tag ("Best value") states a fact you can back with the numbers shown.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Premium</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-cta" style="--paywall-bar: 176px">
+  <header class="navbar">
+    <span class="spacer"></span>
+    <button class="icon-btn filled" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+  </header>
+
+  <main class="stack" style="--gap: var(--s-6); padding-bottom: calc(var(--paywall-bar) + var(--safe-bottom) + var(--s-5))">
+    <div class="stack" style="--gap: var(--s-3)">
+      <h1 class="t-title1">[Get more out of App with Premium]</h1>
+      <p class="t-body muted">[One line on the main outcome Premium unlocks]</p>
+    </div>
+
+    <ul class="points">
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Benefit one — concrete outcome]</span></li>
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Benefit two — concrete outcome]</span></li>
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Benefit three — concrete outcome]</span></li>
+    </ul>
+
+    <div class="stack" role="radiogroup" aria-label="Choose a plan" style="--gap: var(--s-4); padding-top: var(--s-2)">
+      <button class="option" role="radio" aria-checked="true">
+        <span class="badge accent tag">Best value</span>
+        <span class="plan"><span class="name">Annual</span><span class="billed">$[59.99] / year</span><span class="equiv">$[5.00] / month · 7-day free trial</span></span>
+        <span class="check" aria-hidden="true"><svg class="icon sm"><use href="#i-check"/></svg></span>
+      </button>
+      <button class="option" role="radio" aria-checked="false">
+        <span class="plan"><span class="name">Monthly</span><span class="billed">$[9.99] / month</span><span class="equiv">No free trial</span></span>
+        <span class="check" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <section aria-labelledby="trial-h">
+      <h2 class="t-headline" id="trial-h" style="margin-bottom: var(--s-4)">How your free trial works</h2>
+      <ol class="trial">
+        <li><span class="node"><svg class="icon"><use href="#i-lock"/></svg></span><div><p class="when">Today</p><p class="what">Get full access to all Premium features.</p></div></li>
+        <li><span class="node"><svg class="icon"><use href="#i-bell"/></svg></span><div><p class="when">Day 5</p><p class="what">We'll remind you before your trial ends.</p></div></li>
+        <li><span class="node"><svg class="icon"><use href="#i-calendar"/></svg></span><div><p class="when">Day 7</p><p class="what">You'll be charged $[59.99] for one year. Cancel anytime before.</p></div></li>
+      </ol>
+    </section>
+  </main>
+
+  <footer class="cta-bar" style="gap: var(--s-2)">
+    <button class="btn primary block">Start free trial</button>
+    <p class="reassure">7 days free, then $[59.99] per year. Cancel anytime in <span class="ios-only">App Store</span><span class="android-only">Google Play</span> settings.</p>
+    <nav class="link-row" aria-label="Subscription links">
+      <button>Restore purchases</button><span class="sep" aria-hidden="true">·</span><a href="#">Terms</a><span class="sep" aria-hidden="true">·</span><a href="#">Privacy</a>
+    </nav>
+  </footer>
+</div>
+</body>
+</html>

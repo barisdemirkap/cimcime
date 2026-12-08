@@ -1,0 +1,66 @@
+<!doctype html>
+<!--
+  Template: browse-search (mobile, top-level) — zero-query state of search
+  Use for: the Search / Discover tab before the user types.
+  Regions: large title → search field (scope in placeholder) → recent searches (removable, Clear) →
+  category tiles (2-col grid) → tab bar.
+  Evidence: Spotify Search (browse-all tiles), Uber Eats search (recents, top categories), Calm
+  Discover, Pinterest Explore, Nike search (_batch-a §2.9, _batch-b §2.3).
+  Rules: placeholder names the scope ("Search [recipes, people]"); recents are removable one by one
+  and clearable; typing switches to live suggestions (entities + queries + "Search for 'x'"); tiles are
+  navigation, so no accent button here — the active tab carries the accent. iOS 26: the field may move
+  to the bottom toolbar / trailing search tab; Android: search bar in the top app bar (as shown).
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-tabbar">
+  <header class="large-title"><h1 class="t-large-title">Search</h1></header>
+
+  <main>
+    <label class="search" style="block-size: var(--hit)">
+      <svg class="icon sm" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="search" placeholder="Search [scope]" aria-label="Search [scope]">
+      <svg class="icon sm" aria-hidden="true"><use href="#i-mic"/></svg>
+    </label>
+
+    <section class="section" style="margin-top: var(--s-5)">
+      <div class="shelf-head" style="align-items:center;margin-bottom:0"><h2 class="t-headline">Recent searches</h2><button class="nav-action" style="margin-right: calc(var(--s-3) * -1); font-weight:600">Clear</button></div>
+      <ul class="list">
+        <li class="row" style="padding-inline:0"><svg class="icon sm faint" aria-hidden="true"><use href="#i-clock"/></svg><a class="body" href="#" style="color:inherit;text-decoration:none"><p class="title">[Recent query]</p></a><button class="icon-btn" aria-label="Remove [Recent query]"><svg class="icon sm"><use href="#i-close"/></svg></button></li>
+        <li class="row" style="padding-inline:0"><svg class="icon sm faint" aria-hidden="true"><use href="#i-clock"/></svg><a class="body" href="#" style="color:inherit;text-decoration:none"><p class="title">[Recent query]</p></a><button class="icon-btn" aria-label="Remove [Recent query]"><svg class="icon sm"><use href="#i-close"/></svg></button></li>
+        <li class="row" style="padding-inline:0"><svg class="icon sm faint" aria-hidden="true"><use href="#i-clock"/></svg><a class="body" href="#" style="color:inherit;text-decoration:none"><p class="title">[Recent query]</p></a><button class="icon-btn" aria-label="Remove [Recent query]"><svg class="icon sm"><use href="#i-close"/></svg></button></li>
+      </ul>
+    </section>
+
+    <section class="section">
+      <h2 class="t-title3" style="font-weight:700;margin-bottom:var(--s-4)">Browse categories</h2>
+      <nav class="tile-grid" aria-label="Categories">
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+        <a class="tile" href="#">[Category]<span class="ph" aria-hidden="true"></span></a>
+      </nav>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Home</a>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-search"/></svg>Search</a>
+    <a href="#"><svg class="icon"><use href="#i-bookmark"/></svg>[Saved]</a>
+    <a href="#"><svg class="icon"><use href="#i-user"/></svg>Profile</a>
+  </nav>
+</div>
+</body>
+</html>

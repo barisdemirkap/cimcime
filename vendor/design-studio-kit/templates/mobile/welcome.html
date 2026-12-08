@@ -1,0 +1,52 @@
+<!doctype html>
+<!--
+  Template: welcome (mobile)
+  Use for: first screen after launch for a signed-out user; states the value and routes to
+  sign up or sign in. Optional 3-card pager (swap the hero + headline per card, keep the buttons).
+  Regions: hero art (ph slot) → pager dots → headline + one line → ≤3 value points → sticky CTA bar
+  (primary "Get started" + secondary "Sign in").
+  Evidence: Spotify sign-up, Duolingo, Pinterest, Calm, Strava, Nike welcome; research/04 §2.1 Welcome.
+  Rules: let people explore before an account (HIG Managing accounts) — offer a guest path if the app
+  allows it; one accent button; secondary is outlined, never a second accent; no deck-of-cards
+  tutorial longer than 3 cards (NN/g). No text on the launch screen that precedes this one.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-cta cta-2">
+  <main class="stack" style="--gap: var(--s-6); padding-top: var(--s-5)">
+    <div class="ph" style="aspect-ratio: 1 / 1; border-radius: var(--r-card)" role="img" aria-label="[Hero illustration or product shot]">[Hero art 1:1]</div>
+
+    <div class="dots" role="tablist" aria-label="Intro pages">
+      <span role="tab" aria-current="true" aria-selected="true" aria-label="Page 1 of 3"></span>
+      <span role="tab" aria-selected="false" aria-label="Page 2 of 3"></span>
+      <span role="tab" aria-selected="false" aria-label="Page 3 of 3"></span>
+    </div>
+
+    <div class="stack" style="--gap: var(--s-3)">
+      <h1 class="t-title1">[Value promise in 6 words]</h1>
+      <p class="t-body muted">[One sentence on who it is for and the result they get]</p>
+    </div>
+
+    <ul class="points">
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Benefit one, concrete]</span></li>
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Benefit two, concrete]</span></li>
+    </ul>
+  </main>
+
+  <footer class="cta-bar">
+    <button class="btn primary block">Get started</button>
+    <button class="btn secondary block">Sign in</button>
+  </footer>
+</div>
+</body>
+</html>

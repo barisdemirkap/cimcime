@@ -1,0 +1,122 @@
+/*
+  Design Studio — base tokens.
+  Every app design overrides the semantic slots in its own theme.css; components
+  only read semantic slots, never raw values. Platform scales switch on
+  <html data-platform="ios|android|web">.
+*/
+
+:root {
+  /* spacing: 4 pt base, 8 pt rhythm */
+  --s-0: 0; --s-1: 2px; --s-2: 4px; --s-3: 8px; --s-4: 12px; --s-5: 16px;
+  --s-6: 20px; --s-7: 24px; --s-8: 32px; --s-9: 40px; --s-10: 48px; --s-11: 64px;
+
+  /* semantic colors — neutral default; each app theme replaces these */
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;          /* grouped background, input fill */
+  --surface-3: #e9e9ec;          /* pressed, track */
+  --ink: #141416;                /* primary text */
+  --ink-2: #55565c;              /* secondary text, >= 4.5:1 on bg */
+  --ink-3: #7a7b82;              /* tertiary, large text / icons only */
+  --line: #e3e3e6;               /* hairlines */
+  --line-strong: #c9c9ce;        /* input borders, >= 3:1 */
+  --accent: #141416;             /* the one main verb */
+  --on-accent: #ffffff;
+  --accent-soft: #ececee;        /* selected chip bg, subtle highlight */
+  --positive: #1f7a3d;
+  --negative: #c4291c;
+  --warning: #a35c00;
+  --info: #1f5fbf;
+  --scrim: rgba(0, 0, 0, 0.4);
+  --focus: #1f5fbf;
+  /* On-state of switches/checkboxes. Default ink so the accent stays reserved for the main action
+     (T5 round 1: accent toggles competed with the primary button). Themes may set it to --positive or --accent. */
+  --control-on: var(--ink);
+
+  /* shape — personality lever: utilitarian 4-8, neutral 10-14, soft 16-28 */
+  --r-control: 12px;
+  --r-card: 16px;
+  --r-sheet: 24px;
+  --r-pill: 999px;
+
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(0,0,0,.06), 0 1px 1px rgba(0,0,0,.04);
+  --shadow-2: 0 4px 16px rgba(0,0,0,.08);
+  --shadow-3: 0 12px 40px rgba(0,0,0,.14);
+
+  /* type families — themes set display separately for personality */
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: Menlo, "SF Mono", ui-monospace, monospace;  /* Menlo first: ui-monospace does not resolve in our renderer (round 3) */
+
+  /* motion */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur-1: 120ms; --dur-2: 220ms; --dur-3: 360ms;
+
+  /* sizes */
+  --hit: 44px;                   /* minimum touch target */
+  --control-h: 44px;
+  --cta-h: 52px;
+  --tabbar-h: 83px;              /* incl. home indicator */
+  --safe-top: 54px;              /* status bar on notched iPhone */
+  --safe-bottom: 34px;
+
+  /* iOS type scale (Dynamic Type "Large" defaults) */
+  --t-large-title: 34px/41px;
+  --t-title1: 28px/34px;
+  --t-title2: 22px/28px;
+  --t-title3: 20px/25px;
+  --t-headline: 600 17px/22px;
+  --t-body: 17px/22px;
+  --t-callout: 16px/21px;
+  --t-subhead: 15px/20px;
+  --t-footnote: 13px/18px;
+  --t-caption: 12px/16px;
+}
+
+[data-platform="android"] {
+  --font-body: Roboto, "Google Sans", system-ui, sans-serif;
+  --hit: 48px;
+  --control-h: 48px;
+  --cta-h: 56px;
+  --tabbar-h: 80px;              /* M3 Expressive bottom bar 64 + gesture inset */
+  --safe-top: 32px;
+  --safe-bottom: 16px;
+  --r-control: 20px;
+  /* Material 3 type scale */
+  --t-large-title: 400 36px/44px; /* headlineLarge */
+  --t-title1: 400 32px/40px;      /* headlineMedium */
+  --t-title2: 400 24px/32px;      /* headlineSmall */
+  --t-title3: 400 22px/28px;      /* titleLarge */
+  --t-headline: 500 16px/24px;    /* titleMedium */
+  --t-body: 16px/24px;            /* bodyLarge */
+  --t-callout: 14px/20px;         /* bodyMedium */
+  --t-subhead: 14px/20px;
+  --t-footnote: 12px/16px;        /* bodySmall */
+  --t-caption: 11px/16px;         /* labelSmall */
+}
+
+[data-platform="web"] {
+  --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --hit: 32px;                   /* pointer UI; WCAG 2.5.8 min 24 */
+  --control-h: 36px;
+  --cta-h: 40px;
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+  --r-control: 8px;
+  --r-card: 12px;
+  --t-large-title: 600 32px/40px;
+  --t-title1: 600 24px/32px;
+  --t-title2: 600 20px/28px;
+  --t-title3: 600 16px/24px;
+  --t-headline: 600 14px/20px;
+  --t-body: 14px/20px;           /* dense product UI */
+  --t-callout: 14px/20px;
+  --t-subhead: 13px/18px;
+  --t-footnote: 12px/16px;
+  --t-caption: 11px/16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+}

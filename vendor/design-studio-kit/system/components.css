@@ -1,0 +1,334 @@
+/*
+  Design Studio — components.
+  Derived from 14 studied apps (data/apps/*.md). Each block names the apps it
+  came from so the designer can see the evidence. Reads semantic tokens only.
+*/
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--t-body) var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+img { display: block; max-width: 100%; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---------- type helpers ---------- */
+.t-large-title { font: var(--t-large-title) var(--font-display); font-weight: 700; letter-spacing: -0.01em; margin: 0; }
+.t-title1 { font: var(--t-title1) var(--font-display); font-weight: 700; margin: 0; }
+.t-title2 { font: var(--t-title2) var(--font-display); font-weight: 700; margin: 0; }
+.t-title3 { font: var(--t-title3) var(--font-display); font-weight: 600; margin: 0; }
+.t-headline { font: var(--t-headline) var(--font-body); margin: 0; }
+.t-body { font: var(--t-body) var(--font-body); margin: 0; }
+.t-subhead { font: var(--t-subhead) var(--font-body); margin: 0; }
+.t-footnote { font: var(--t-footnote) var(--font-body); margin: 0; }
+.t-caption { font: var(--t-caption) var(--font-body); margin: 0; }
+.muted { color: var(--ink-2); }
+.faint { color: var(--ink-3); }
+.num { font-variant-numeric: tabular-nums; }
+[data-platform="android"] :is(.t-large-title, .t-title1, .t-title2) { font-weight: 400; }
+
+/* ---------- screen frame (mobile) ---------- */
+.screen {
+  position: relative; min-height: 100vh; display: flex; flex-direction: column;
+  padding-top: var(--safe-top); background: var(--bg); overflow-x: hidden;
+}
+.screen > main { flex: 1; padding: 0 var(--s-5); }
+.screen.has-tabbar > main { padding-bottom: calc(var(--tabbar-h) + var(--s-5)); }
+.screen.has-cta > main { padding-bottom: calc(var(--cta-h) + var(--safe-bottom) + var(--s-9)); }
+.stack { display: flex; flex-direction: column; gap: var(--gap, var(--s-4)); }
+.row-flex { display: flex; align-items: center; gap: var(--gap, var(--s-3)); }
+.spacer { flex: 1; }
+.section { margin-top: var(--s-7); }
+
+/* ---------- nav bars ---------- */
+/* iOS: inline back + large title. Android: top app bar with title. */
+.navbar { display: flex; align-items: center; gap: var(--s-3); min-height: var(--hit); padding: 0 var(--s-3); }
+.navbar .title { font: var(--t-headline) var(--font-body); flex: 1; text-align: center; }
+[data-platform="android"] .navbar .title { text-align: left; font: var(--t-title3) var(--font-body); }
+.navbar .icon-btn:last-child { margin-left: auto; }
+.large-title { padding: var(--s-2) var(--s-5) var(--s-3); }
+
+.icon-btn {
+  inline-size: var(--hit); block-size: var(--hit); display: inline-grid; place-items: center;
+  border: 0; background: transparent; border-radius: var(--r-pill); color: var(--ink); cursor: pointer;
+}
+.icon-btn.filled { background: var(--surface-2); }
+.icon { inline-size: 24px; block-size: 24px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.icon.sm { inline-size: 18px; block-size: 18px; }
+
+/* Progress header for step flows — Duolingo, Nike, Strava, Calm */
+.progress { block-size: 6px; background: var(--surface-3); border-radius: var(--r-pill); overflow: hidden; flex: 1; }
+.progress > span { display: block; block-size: 100%; background: var(--accent); border-radius: inherit; }
+
+/* ---------- buttons ---------- */
+/* One accent button per screen: Nike black, Pinterest red, Strava orange, Booking blue. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-3);
+  min-block-size: var(--control-h); padding: 0 var(--s-6); border-radius: var(--r-pill);
+  border: 1px solid transparent; font: var(--t-headline) var(--font-body); cursor: pointer;
+  text-decoration: none; white-space: nowrap;
+  transition: transform var(--dur-1) var(--ease), background var(--dur-1) var(--ease);
+}
+.btn:active { transform: scale(.98); }
+.btn.primary { background: var(--accent); color: var(--on-accent); }
+.btn.secondary { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+.btn.tonal { background: var(--surface-2); color: var(--ink); }
+.btn.text { background: transparent; color: var(--ink); padding: 0 var(--s-3); text-decoration: underline; text-underline-offset: 3px; }
+.btn.danger { background: transparent; color: var(--negative); border-color: var(--line-strong); }
+.btn.block { inline-size: 100%; min-block-size: var(--cta-h); }
+/* Disabled keeps contrast and says what is missing (Batch B anti-pattern: pale tints). */
+.btn[disabled], .btn[aria-disabled="true"] { background: var(--surface-3); color: var(--ink-2); cursor: not-allowed; transform: none; }
+[data-platform="web"] .btn { border-radius: var(--r-control); padding: 0 var(--s-5); }
+
+/* Sticky CTA bar — all 9 consumer apps. Optional reassurance + value line. */
+.cta-bar {
+  position: fixed; inset-inline: 0; bottom: 0; z-index: 20;
+  padding: var(--s-4) var(--s-5) calc(var(--safe-bottom) + var(--s-3));
+  background: var(--bg); border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: var(--s-3);
+}
+.cta-bar.floating { border-top: 0; background: linear-gradient(to top, var(--bg) 70%, transparent); }
+.cta-bar .reassure { font: var(--t-footnote) var(--font-body); color: var(--ink-2); text-align: center; margin: 0; }
+.cta-bar .summary { display: flex; justify-content: space-between; align-items: baseline; }
+
+/* ---------- chips & segmented ---------- */
+/* Spotify, Uber Eats, Revolut, Booking, Linear filters. */
+.chip-row { display: flex; gap: var(--s-3); overflow-x: auto; scrollbar-width: none; padding-block: var(--s-2); margin-inline: calc(var(--s-5) * -1); padding-inline: var(--s-5); }
+.chip {
+  flex: none; display: inline-flex; align-items: center; gap: var(--s-2);
+  block-size: max(34px, var(--hit)); /* 44pt iOS, 48dp Android, 34px web (T3, T4 round 1 both had to fix this) */ padding: 0 var(--s-4); border-radius: var(--r-pill);
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+  font: var(--t-subhead) var(--font-body); font-weight: 500; cursor: pointer;
+}
+.chip[aria-pressed="true"], .chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+[data-platform="android"] .chip { border-radius: 8px; }
+
+.segmented { display: flex; padding: 3px; background: var(--surface-2); border-radius: var(--r-control); gap: 2px; }
+.segmented > button { flex: 1; border: 0; background: transparent; padding: var(--s-3); border-radius: calc(var(--r-control) - 3px); font: var(--t-subhead) var(--font-body); font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.segmented > button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
+
+/* ---------- lists ---------- */
+/* Row family — Revolut, Uber Eats, Spotify, Calm settings, Booking account. */
+.list { list-style: none; margin: 0; padding: 0; }
+.list-group { background: var(--surface); border-radius: var(--r-card); overflow: hidden; }
+.list-group.inset { background: var(--surface-2); }
+.list-label { font: var(--t-footnote) var(--font-body); color: var(--ink-2); text-transform: none; margin: var(--s-6) 0 var(--s-3); padding-inline: var(--s-2); }
+.row {
+  display: flex; align-items: center; gap: var(--s-4); min-block-size: 56px;
+  padding: var(--s-3) var(--s-5); color: inherit; text-decoration: none; position: relative;
+}
+.list-group .row + .row::before { content: ""; position: absolute; top: 0; left: calc(var(--s-5) + var(--lead, 0px)); right: 0; border-top: 1px solid var(--line); }
+.list-group:has(.row .lead) { --lead: 52px; }
+.row .lead { flex: none; inline-size: 40px; block-size: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--surface-2); overflow: hidden; }
+.row .lead.round { border-radius: 50%; }
+.row .lead.art { inline-size: 56px; block-size: 56px; border-radius: 8px; }
+.row .body { flex: 1; min-width: 0; }
+.row .body .title { font: var(--t-body) var(--font-body); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .body .sub { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 2px 0 0; }
+.row .trail { flex: none; display: flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font: var(--t-subhead) var(--font-body); }
+.row .trail.value { color: var(--ink); font-weight: 600; }
+.chev { inline-size: 8px; block-size: 14px; color: var(--ink-3); }
+
+/* Toggle — iOS switch / M3 switch. */
+.switch { appearance: none; inline-size: 51px; block-size: 31px; border-radius: var(--r-pill); background: var(--surface-3); position: relative; cursor: pointer; transition: background var(--dur-2) var(--ease); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; inline-size: 27px; block-size: 27px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); transition: transform var(--dur-2) var(--ease); }
+.switch:checked { background: var(--positive); }
+.switch:checked::after { transform: translateX(20px); }
+[data-platform="android"] .switch { inline-size: 52px; block-size: 32px; }
+[data-platform="android"] .switch:checked { background: var(--accent); }
+
+/* ---------- cards ---------- */
+.card { background: var(--surface); border-radius: var(--r-card); padding: var(--s-5); }
+.card.outlined { border: 1px solid var(--line); }
+.card.raised { box-shadow: var(--shadow-2); }
+
+/* Shelf: section header + peeking carousel — present in 11 of 14 apps. */
+.shelf-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-4); }
+.shelf-head .t-title3 { font-weight: 700; }
+.shelf-head a { font: var(--t-subhead) var(--font-body); font-weight: 600; color: var(--ink); text-decoration: none; }
+.carousel { display: grid; grid-auto-flow: column; grid-auto-columns: var(--card-w, 72%); gap: var(--s-4); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; margin-inline: calc(var(--s-5) * -1); padding-inline: var(--s-5); }
+.carousel > * { scroll-snap-align: start; }
+.carousel.small { --card-w: 40%; }
+
+/* Media card: image first, title, meta; optional overlay badge. */
+.media-card { display: flex; flex-direction: column; gap: var(--s-3); color: inherit; text-decoration: none; }
+.media-card .img { position: relative; aspect-ratio: var(--ratio, 16 / 10); border-radius: var(--r-card); background: var(--surface-2); overflow: hidden; }
+.media-card .img .badge { position: absolute; top: var(--s-3); left: var(--s-3); }
+.media-card .title { font: var(--t-headline) var(--font-body); margin: 0; }
+.media-card .meta { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; }
+
+/* Option / plan card — selected = 2px ink border + check badge (all apps agree). */
+.option {
+  position: relative; display: flex; align-items: center; gap: var(--s-4); inline-size: 100%;
+  padding: var(--s-5); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+  background: var(--surface); text-align: left; cursor: pointer;
+}
+.option[aria-checked="true"], .option.selected { border: 2px solid var(--accent); padding: calc(var(--s-5) - 1px); }
+.option .check { margin-left: auto; inline-size: 24px; block-size: 24px; border-radius: 50%; border: 1.5px solid var(--line-strong); display: grid; place-items: center; flex: none; }
+.option[aria-checked="true"] .check, .option.selected .check { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.option .tag { position: absolute; top: -11px; right: var(--s-5); }
+.option .price { font: var(--t-headline) var(--font-body); }
+.option .per { font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+
+/* Badge / tag */
+.badge { display: inline-flex; align-items: center; block-size: 22px; padding: 0 var(--s-3); border-radius: var(--r-pill); font: 600 12px/1 var(--font-body); background: var(--ink); color: var(--bg); }
+.badge.positive { background: color-mix(in srgb, var(--positive) 14%, var(--surface)); color: var(--positive); }
+.badge.negative { background: color-mix(in srgb, var(--negative) 12%, var(--surface)); color: var(--negative); }
+.badge.neutral { background: var(--surface-2); color: var(--ink-2); }
+.badge.accent { background: var(--accent); color: var(--on-accent); }
+
+/* Big number — Revolut balance, Stripe amount, Strava stats. */
+.bignum { font: 700 48px/1.05 var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin: 0; }
+.bignum small { font-size: .5em; font-weight: 600; }
+.stat-grid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: var(--s-4); }
+.stat .label { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; }
+.stat .value { font: 700 20px/1.2 var(--font-display); margin: 2px 0 0; font-variant-numeric: tabular-nums; }
+
+/* Quick actions — round buttons with label (Revolut). */
+.quick-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); text-align: center; }
+.quick-actions a { display: flex; flex-direction: column; align-items: center; gap: var(--s-2); color: var(--ink); text-decoration: none; font: var(--t-footnote) var(--font-body); font-weight: 500; }
+.quick-actions .disc { inline-size: 52px; block-size: 52px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; }
+
+/* ---------- inputs ---------- */
+.field { display: flex; flex-direction: column; gap: var(--s-2); }
+.field label { font: var(--t-subhead) var(--font-body); font-weight: 600; }
+.field .hint { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; }
+.input {
+  block-size: var(--cta-h); padding: 0 var(--s-4); border-radius: var(--r-control);
+  border: 1px solid var(--line-strong); background: var(--surface); inline-size: 100%;
+}
+.input:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+.field.error .input { border: 2px solid var(--negative); }
+.field .error-msg { display: flex; gap: var(--s-2); align-items: center; color: var(--negative); font: var(--t-footnote) var(--font-body); font-weight: 600; margin: 0; }
+[data-platform="web"] .input { block-size: var(--control-h); }
+
+.search {
+  display: flex; align-items: center; gap: var(--s-3); block-size: 40px; padding: 0 var(--s-4);
+  background: var(--surface-2); border-radius: var(--r-pill); color: var(--ink-2);
+}
+.search input { border: 0; background: transparent; flex: 1; outline: none; color: var(--ink); }
+[data-platform="web"] .search { border-radius: var(--r-control); block-size: 36px; }
+
+/* ---------- tab bar ---------- */
+/* iOS 26: floating glass capsule. Android: M3 Expressive 64dp bar. Labels always shown. */
+.tabbar {
+  position: fixed; z-index: 30; display: flex; justify-content: space-around; align-items: center;
+  inset-inline: 16px; bottom: 24px; block-size: 64px; padding: 0 var(--s-2);
+  border-radius: var(--r-pill); background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: var(--shadow-2); border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.tabbar a { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--ink-2); text-decoration: none; font: 600 10px/12px var(--font-body); padding: var(--s-2) 0; border-radius: var(--r-pill); }
+.tabbar a[aria-current="page"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); } /* ink + selection capsule (iOS 26). Was --accent (T4 r1); weight alone failed A3 (T1 r3) */
+.tabbar .count { position: absolute; transform: translate(10px, -4px); min-inline-size: 16px; block-size: 16px; padding: 0 4px; border-radius: 8px; background: var(--negative); color: #fff; font: 700 10px/16px var(--font-body); text-align: center; }
+[data-platform="android"] .tabbar { inset-inline: 0; bottom: 0; block-size: var(--tabbar-h); border-radius: 0; padding-bottom: var(--safe-bottom); backdrop-filter: none; background: var(--surface-2); border: 0; box-shadow: none; }
+[data-platform="android"] .tabbar a { font: 500 12px/16px var(--font-body); color: var(--ink-2); }
+[data-platform="android"] .tabbar a[aria-current="page"] { color: var(--ink); background: none; }
+[data-platform="android"] .tabbar a[aria-current="page"] .icon { background: color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 16px; inline-size: 56px; padding: 4px 16px; box-sizing: content-box; block-size: 24px; }
+
+/* FAB — Android single primary action. */
+.fab { position: fixed; right: 16px; bottom: calc(var(--tabbar-h) + 16px); inline-size: 56px; block-size: 56px; border-radius: 16px; border: 0; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; box-shadow: var(--shadow-2); }
+
+/* ---------- sheet, toast, scrim ---------- */
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 40; }
+.sheet { position: fixed; inset-inline: 0; bottom: 0; z-index: 41; background: var(--surface); border-radius: var(--r-sheet) var(--r-sheet) 0 0; padding: var(--s-3) var(--s-5) calc(var(--safe-bottom) + var(--s-5)); box-shadow: var(--shadow-3); }
+.sheet .grabber { inline-size: 36px; block-size: 5px; border-radius: 3px; background: var(--surface-3); margin: 0 auto var(--s-4); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-4); }
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(var(--tabbar-h) + 32px); z-index: 50; display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4) var(--s-5); border-radius: 14px; background: var(--ink); color: var(--bg); font: var(--t-subhead) var(--font-body); box-shadow: var(--shadow-3); }
+.toast a { color: inherit; font-weight: 700; margin-left: auto; }
+
+/* ---------- state block (empty / error / offline / success) ---------- */
+/* Formula: heading → one sentence cause or fix → one action. Scope to the region. */
+.state { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s-3); padding: var(--s-9) var(--s-5); }
+.state .art { inline-size: 72px; block-size: 72px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; margin-bottom: var(--s-3); color: var(--ink-2); }
+.state .ref { font: var(--t-caption) var(--font-mono); color: var(--ink-2); }
+.state .btn { margin-top: var(--s-4); }
+
+/* ---------- avatar ---------- */
+.avatar { inline-size: var(--size, 40px); block-size: var(--size, 40px); border-radius: 50%; background: var(--surface-3); display: grid; place-items: center; font: 600 15px/1 var(--font-body); color: var(--ink-2); overflow: hidden; flex: none; }
+
+/* ---------- chat (ChatGPT, Linear Ask, Hinge) ---------- */
+.thread { display: flex; flex-direction: column; gap: var(--s-5); }
+.bubble { max-inline-size: 80%; padding: var(--s-3) var(--s-4); border-radius: 20px; background: var(--surface-2); align-self: flex-end; font: var(--t-body) var(--font-body); }
+.bubble.them { align-self: flex-start; }
+.assistant-msg { align-self: stretch; font: var(--t-body) var(--font-body); }
+.composer { display: flex; align-items: flex-end; gap: var(--s-3); padding: var(--s-3); border: 1px solid var(--line-strong); border-radius: 26px; background: var(--surface); box-shadow: var(--shadow-1); }
+.composer textarea { flex: 1; border: 0; resize: none; background: transparent; outline: none; min-block-size: 28px; padding: 6px 0; }
+.composer .send { inline-size: 36px; block-size: 36px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+
+/* ---------- web app shell (Linear, Notion, Stripe, ChatGPT) ---------- */
+.app { display: flex; flex-wrap: wrap; min-height: 100vh; background: var(--surface-2); }
+.sidebar { flex: 1 1 240px; max-inline-size: 260px; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); font: var(--t-body) var(--font-body); }
+.sidebar .ws { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3); font-weight: 600; }
+.sidebar .group-label { font: var(--t-footnote) var(--font-body); color: var(--ink-2); padding: var(--s-5) var(--s-3) var(--s-2); }
+.sidebar a { display: flex; align-items: center; gap: var(--s-3); block-size: 32px; padding: 0 var(--s-3); border-radius: 6px; color: var(--ink); text-decoration: none; }
+.sidebar a[aria-current="page"] { background: var(--surface-3); font-weight: 600; }
+.sidebar a .count { margin-left: auto; color: var(--ink-2); font-size: 12px; }
+.sidebar .foot { margin-top: auto; }
+.main { flex: 999 1 560px; min-width: 0; background: var(--surface); margin: var(--s-3); border-radius: var(--r-card); border: 1px solid var(--line); display: flex; flex-direction: column; }
+.main.flush { margin: 0; border-radius: 0; border: 0; border-left: 1px solid var(--line); }
+.topbar { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-6); border-bottom: 1px solid var(--line); min-block-size: 52px; flex-wrap: wrap; }
+.page-head { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-7) var(--s-6) var(--s-4); flex-wrap: wrap; }
+.page-head .actions { margin-left: auto; display: flex; gap: var(--s-3); }
+.content { padding: 0 var(--s-6) var(--s-8); }
+.split { display: flex; flex-wrap: wrap; gap: var(--s-7); }
+.split > .primary-col { flex: 999 1 480px; min-width: 0; }
+.split > .rail { flex: 1 1 260px; max-inline-size: 320px; }
+.kv { display: grid; grid-template-columns: minmax(100px, 40%) 1fr; gap: var(--s-3) var(--s-4); font: var(--t-body) var(--font-body); }
+.kv dt { color: var(--ink-2); }
+.kv dd { margin: 0; }
+
+/* Data table — sticky header, first column frozen, scrolls in its own box. */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-card); }
+table.data { inline-size: 100%; border-collapse: collapse; font: var(--t-body) var(--font-body); }
+table.data th { position: sticky; top: 0; background: var(--surface); text-align: left; font: var(--t-footnote) var(--font-body); font-weight: 600; color: var(--ink-2); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.data td { padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.data tr:last-child td { border-bottom: 0; }
+table.data td.n, table.data th.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.data tbody tr:hover { background: var(--surface-2); }
+
+/* KPI tiles */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--s-4); }
+.kpi { border: 1px solid var(--line); border-radius: var(--r-card); padding: var(--s-5); }
+.kpi .label { font: var(--t-subhead) var(--font-body); color: var(--ink-2); margin: 0; }
+.kpi .value { font: 600 28px/1.2 var(--font-display); margin: var(--s-2) 0 0; font-variant-numeric: tabular-nums; }
+.kpi .delta { font: var(--t-footnote) var(--font-body); margin: var(--s-2) 0 0; }
+.kpi .delta.up { color: var(--positive); }
+.kpi .delta.down { color: var(--negative); }
+
+/* Tabs (web/content) */
+.tabs { display: flex; gap: var(--s-5); border-bottom: 1px solid var(--line); overflow-x: auto; }
+/* Narrow screens: tabs scroll sideways; fade the trailing edge as the cue (T5 round 2: "Custome", "Tasl" read as clipped). */
+@media (max-width: 600px) { .tabs { scrollbar-width: none; padding-inline-end: 40px; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); } .tabs a { white-space: nowrap; } }
+.tabs a { padding: var(--s-3) 0; color: var(--ink-2); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs a[aria-current="page"] { color: var(--ink); border-color: var(--ink); }
+
+/* Timeline (status, activity) */
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline li { position: relative; padding: 0 0 var(--s-5) var(--s-7); }
+.timeline li::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: -6px; border-left: 2px solid var(--line); }
+.timeline li:last-child::before { display: none; }
+.timeline li::after { content: ""; position: absolute; left: 0; top: 4px; inline-size: 12px; block-size: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }
+.timeline li.done::after { background: var(--accent); border-color: var(--accent); }
+
+/* Placeholder image — a tinted slot, never stock imagery invented by the agent. */
+.ph { background: linear-gradient(135deg, var(--surface-2), var(--surface-3)); display: grid; place-items: center; color: var(--ink-3); font: var(--t-caption) var(--font-body); }
+/* Photo stand-ins with a real photo's value range (T3 r4: beige placeholders melted into an ochre field, so the theme
+   was judged against no photo at all). Use data-tone on photo-led products; mix dark/mid/light across a grid. */
+.ph[data-tone] { color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .45); background-blend-mode: multiply; }
+.ph[data-tone="dark"]  { background: radial-gradient(120% 90% at 30% 25%, #8b7f6c 0%, #4a4439 55%, #22201c 100%); }
+.ph[data-tone="mid"]   { background: radial-gradient(120% 90% at 65% 30%, #c9bfae 0%, #8e8576 50%, #4d4840 100%); }
+.ph[data-tone="light"] { background: radial-gradient(120% 90% at 40% 35%, #f1ece3 0%, #c9c0b0 60%, #8f8676 100%); }
+.ph[data-tone="cool"]  { background: radial-gradient(120% 90% at 50% 20%, #a9bccb 0%, #5f7486 55%, #2a3540 100%); }
+.ph[data-tone="green"] { background: radial-gradient(120% 90% at 35% 30%, #a7b48d 0%, #5d6b47 55%, #283020 100%); }
+.ph[data-tone="warm"]  { background: radial-gradient(120% 90% at 55% 20%, #f2c98a 0%, #c0814a 50%, #5e3420 100%); }  /* golden hour, terracotta: the hardest case for warm fields (T3 r5) */
+
+@media (max-width: 700px) {
+  .main { margin: 0; border-radius: 0; border: 0; }
+  .sidebar { max-inline-size: none; flex-basis: 100%; flex-direction: row; overflow-x: auto; }
+  .sidebar .group-label, .sidebar .foot { display: none; }
+}

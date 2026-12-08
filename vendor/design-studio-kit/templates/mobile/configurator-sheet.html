@@ -1,0 +1,93 @@
+<!doctype html>
+<!--
+  Template: configurator-sheet (mobile)
+  Use for: choosing options for one item before adding it — food customisation, size/colour, seats,
+  add-ons, booking extras. Opens from detail-hero or a list row.
+  Regions: dimmed parent screen (scrim) → tall sheet: grabber + header (Close, item name) → item
+  summary → option groups, each with a rule line ("Required · Choose 1", "Optional · Choose up to 3")
+  → radio / checkbox rows with price deltas → note field → pinned footer: quantity stepper + primary
+  with the running total.
+  Evidence: Uber Eats item customization ("Required • Choose 1", price deltas, "Done • $15.62"), Nike
+  size sheet, Booking room picker (_batch-a §2.6).
+  Rules: one sheet at a time, visible Close (not only swipe); required groups first; the rule line turns
+  positive when met; while a required group is unmet the CTA is disabled and says what is missing
+  ("Choose a [size]"); price deltas are "+$0.50", never bare numbers; total in the CTA updates live.
+  Android: modal bottom sheet, same anatomy. Nested choice? push inside the sheet, don't stack sheets.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customize</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen" aria-hidden="true">
+  <header class="navbar">
+    <button class="icon-btn" tabindex="-1"><svg class="icon"><use href="#i-back"/></svg></button>
+  </header>
+  <main>
+    <div class="ph" style="aspect-ratio: 16 / 9; border-radius: var(--r-card)">[Parent screen]</div>
+    <p class="t-title2" style="margin-top: var(--s-5)">[Parent title]</p>
+  </main>
+</div>
+<div class="scrim"></div>
+
+<section class="sheet tall" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div class="grabber" aria-hidden="true"></div>
+  <header class="navbar sheet-nav" style="padding:0;margin-inline: calc(var(--s-3) * -1)">
+    <button class="icon-btn" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+    <h2 class="title" id="sheet-title">[Item name]</h2>
+    <span style="inline-size: var(--hit)"></span>
+  </header>
+
+  <div class="sheet-body">
+    <div class="row-flex" style="--gap: var(--s-4); padding-top: var(--s-3)">
+      <div class="ph" style="inline-size:72px;block-size:72px;border-radius:12px;flex:none" role="img" aria-label="[Item photo]">1:1</div>
+      <div>
+        <p class="t-headline">[Item name]</p>
+        <p class="t-footnote muted">[One-line description]</p>
+        <p class="t-subhead num" style="margin-top:2px">$[12.00]</p>
+      </div>
+    </div>
+
+    <div role="radiogroup" aria-labelledby="g1">
+      <div class="group-head">
+        <div><h3 class="t-headline" id="g1">[Choose a size]</h3><p class="rule met"><svg class="icon sm" style="vertical-align:-4px" aria-hidden="true"><use href="#i-check"/></svg> Required · Choose 1</p></div>
+      </div>
+      <button class="choice" role="radio" aria-checked="false"><span class="radio" aria-hidden="true"></span><span class="label">[Option]</span><span class="delta">$0.00</span></button>
+      <button class="choice" role="radio" aria-checked="true"><span class="radio" aria-hidden="true"></span><span class="label">[Option]<small>[Most popular]</small></span><span class="delta">+$1.50</span></button>
+      <button class="choice" role="radio" aria-checked="false"><span class="radio" aria-hidden="true"></span><span class="label">[Option]</span><span class="delta">+$2.50</span></button>
+    </div>
+
+    <div role="group" aria-labelledby="g2">
+      <div class="group-head">
+        <div><h3 class="t-headline" id="g2">[Add extras]</h3><p class="rule">Optional · Choose up to 3</p></div>
+        <button class="nav-action" style="font-weight:600;margin-top:-10px">Reset</button>
+      </div>
+      <button class="choice" role="checkbox" aria-checked="true"><span class="checkbox" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span class="label">[Extra]</span><span class="delta">+$0.80</span></button>
+      <button class="choice" role="checkbox" aria-checked="false"><span class="checkbox" aria-hidden="true"></span><span class="label">[Extra]</span><span class="delta">+$1.20</span></button>
+      <button class="choice" role="checkbox" aria-checked="false" aria-disabled="true"><span class="checkbox" aria-hidden="true"></span><span class="label">[Extra]<small>Sold out</small></span><span class="delta">+$0.50</span></button>
+    </div>
+
+    <div class="field" style="padding-block: var(--s-6)">
+      <label for="note">Note for [the seller]</label>
+      <input class="input" id="note" placeholder="[e.g. No onions]">
+    </div>
+  </div>
+
+  <footer class="sheet-foot row-flex" style="--gap: var(--s-4)">
+    <div class="stepper" role="group" aria-label="Quantity">
+      <button class="icon-btn" aria-label="Decrease quantity"><svg class="icon sm"><use href="#i-minus"/></svg></button>
+      <output aria-live="polite">1</output>
+      <button class="icon-btn" aria-label="Increase quantity"><svg class="icon sm"><use href="#i-plus"/></svg></button>
+    </div>
+    <button class="btn primary block" style="flex:1;min-width:0">Add to [cart] · $[14.30]</button>
+  </footer>
+</section>
+</body>
+</html>

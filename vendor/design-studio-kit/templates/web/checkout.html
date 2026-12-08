@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+  Template: checkout (web, commerce)
+  Use for: paying for a cart, a booking or an order.
+  Regions: minimal header (logo, "Secure checkout", back to cart — no store nav) → step list (Cart ✓, Delivery, Payment,
+           Review) → two columns: form (express pay → or → contact as guest with optional sign-in → delivery address
+           grid → delivery method option cards → Continue) | sticky order summary (items with qty, promo code,
+           subtotal, delivery, tax, total incl. fees, reassurance).
+  Evidence: Booking flow (sectioned form, summary card, reassurance), Nike bag/checkout (summary right, guest first),
+            Uber Eats web checkout (option cards for speed tiers, price breakdown); Baymard checkout 2025 (guest
+            checkout most prominent, ~7–8 fields, show full total incl. fees, 18% abandon on forced accounts),
+            GOV.UK error message rules.
+  Rules: labels above fields, never placeholder-as-label; autocomplete attributes on every personal field; errors
+         beside the field with icon + text ("Enter a postcode"), input kept; one primary per step labelled by
+         destination ("Continue to payment"); total always visible with fees; on phones the summary follows the form.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout — [Store]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<header class="site-nav" style="position:static">
+  <div class="wrap">
+    <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>[Store]</a>
+    <span class="row-flex t-subhead muted hide-phone" style="--gap:var(--s-2)"><svg class="icon xs"><use href="#i-lock"/></svg>Secure checkout</span>
+    <div class="end"><a href="#" class="btn text sm"><svg class="icon xs"><use href="#i-back"/></svg>Back to cart</a></div>
+  </div>
+</header>
+
+<main class="wrap" style="padding-block:var(--s-7) var(--s-11)">
+  <ol class="steps" aria-label="Checkout steps" style="margin-bottom:var(--s-8)">
+    <li class="done"><span class="sr-only">Completed: </span>Cart</li>
+    <li aria-current="step">Delivery</li>
+    <li>Payment</li>
+    <li>Review</li>
+  </ol>
+
+  <div class="checkout-layout">
+    <form class="form-col" aria-labelledby="co-h" novalidate>
+      <h1 id="co-h" class="t-title1">Delivery</h1>
+      <a href="#summary" class="panel row-flex show-compact" style="padding:var(--s-4);text-decoration:none;color:inherit;justify-content:space-between"><span class="row-flex" style="--gap:var(--s-2)"><svg class="icon sm"><use href="#i-cart"/></svg>Order summary · 3 items</span><strong class="num">[$121.80]</strong></a>
+
+      <section class="form-section" aria-label="Express checkout">
+        <div class="express">
+          <button type="button" class="btn secondary block"><span class="ph provider-logo" aria-hidden="true"></span>[Express pay A]</button>
+          <button type="button" class="btn secondary block"><span class="ph provider-logo" aria-hidden="true"></span>[Express pay B]</button>
+        </div>
+        <p class="or-divider">or continue below</p>
+      </section>
+
+      <section class="form-section" aria-labelledby="contact-h">
+        <h2 id="contact-h" class="t-title3">Contact <span class="t-subhead muted" style="font-weight:400">Have an account? <a href="#" class="link">Sign in</a></span></h2>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" class="input" type="email" autocomplete="email" aria-describedby="email-hint">
+          <p class="hint" id="email-hint">For your receipt and delivery updates. No account needed.</p>
+        </div>
+        <label class="check-label t-subhead"><input type="checkbox">Email me [offers and news]</label>
+      </section>
+
+      <section class="form-section" aria-labelledby="addr-h">
+        <h2 id="addr-h" class="t-title3">Delivery address</h2>
+        <div class="form-grid">
+          <div class="field"><label for="fn">First name</label><input id="fn" class="input" autocomplete="given-name" value="[First name]"></div>
+          <div class="field"><label for="ln">Last name</label><input id="ln" class="input" autocomplete="family-name" value="[Last name]"></div>
+          <div class="field span-all"><label for="a1">Address</label><input id="a1" class="input" autocomplete="address-line1" value="[Street and number]"></div>
+          <div class="field span-all"><label for="a2">Apartment, suite, etc. <span class="optional">(optional)</span></label><input id="a2" class="input" autocomplete="address-line2"></div>
+          <div class="field"><label for="city">City</label><input id="city" class="input" autocomplete="address-level2" value="[City]"></div>
+          <div class="field error"><label for="pc">Postcode</label><input id="pc" class="input" autocomplete="postal-code" aria-invalid="true" aria-describedby="pc-err"><p class="error-msg" id="pc-err"><svg class="icon xs"><use href="#i-alert"/></svg>Enter a postcode</p></div>
+          <div class="field"><label for="country">Country or region</label><select id="country" class="input" autocomplete="country-name"><option>[Country]</option></select></div>
+          <div class="field"><label for="tel">Phone <span class="optional">(for the courier)</span></label><input id="tel" class="input" type="tel" autocomplete="tel"></div>
+        </div>
+      </section>
+
+      <section class="form-section" aria-labelledby="ship-h">
+        <h2 id="ship-h" class="t-title3">Delivery method</h2>
+        <div class="stack" role="radiogroup" aria-labelledby="ship-h" style="--gap:var(--s-3)">
+          <button type="button" class="option selected" role="radio" aria-checked="true"><span class="check" aria-hidden="true"><svg class="icon xs"><use href="#i-check"/></svg></span><span class="grow"><span class="t-headline" style="display:block">Standard</span><span class="t-footnote muted">Arrives [Fri, Dec 12]</span></span><span class="price">Free</span></button>
+          <button type="button" class="option" role="radio" aria-checked="false"><span class="check" aria-hidden="true"></span><span class="grow"><span class="t-headline" style="display:block">Express</span><span class="t-footnote muted">Arrives [Tomorrow]</span></span><span class="price">[$9.00]</span></button>
+        </div>
+      </section>
+
+      <div class="row-flex wrap-flex" style="--gap:var(--s-4)">
+        <button type="submit" class="btn primary lg">Continue to payment</button>
+        <span class="t-footnote muted">You can review your order before you pay.</span>
+      </div>
+    </form>
+
+    <aside class="summary-col" id="summary" aria-labelledby="sum-h">
+      <div class="panel">
+        <div class="panel-head"><h2 id="sum-h">Order summary</h2><div class="actions"><a href="#" class="link t-subhead">Edit cart</a></div></div>
+        <div class="panel-body stack" style="--gap:var(--s-5)">
+          <ul class="stack" style="list-style:none;margin:0;padding:0;--gap:var(--s-4)">
+            <li class="line-item"><div class="ph"><span class="qty" aria-label="Quantity 1">1</span></div><div class="body"><p class="t-subhead" style="margin:0;font-weight:600">[Product name one]</p><p class="t-footnote muted" style="margin:0">[Colour] · [Size S]</p></div><span class="num">[$48.00]</span></li>
+            <li class="line-item"><div class="ph"><span class="qty" aria-label="Quantity 2">2</span></div><div class="body"><p class="t-subhead" style="margin:0;font-weight:600">[Product name two]</p><p class="t-footnote muted" style="margin:0">[Variant]</p></div><span class="num">[$64.00]</span></li>
+          </ul>
+          <hr class="divider">
+          <div class="field">
+            <label for="promo" class="t-subhead">Gift card or discount code</label>
+            <div class="row-flex"><input id="promo" class="input" style="flex:1"><button type="button" class="btn secondary">Apply</button></div>
+          </div>
+          <hr class="divider">
+          <dl class="totals">
+            <div><dt>Subtotal</dt><dd>[$112.00]</dd></div>
+            <div><dt>Delivery</dt><dd>Free</dd></div>
+            <div><dt>Estimated tax</dt><dd>[$9.80]</dd></div>
+            <div class="grand"><dt>Total</dt><dd>[$121.80]</dd></div>
+          </dl>
+          <p class="row-flex t-footnote muted" style="margin:0;--gap:var(--s-2)"><svg class="icon xs"><use href="#i-return"/></svg>Free returns within [30] days</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

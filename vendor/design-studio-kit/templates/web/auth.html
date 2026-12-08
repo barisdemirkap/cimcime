@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  Template: auth (web — sign in / sign up)
+  Use for: sign in, sign up, and the modes that share this frame (verify code, reset password).
+  Regions: logo → centered card: title + one line → SSO / passkey buttons first → "or" divider → email field →
+           primary Continue → switch link (sign up / sign in) → legal line under the card.
+  Evidence: Linear, Notion, Stripe, ChatGPT sign-in (narrow centered card, Google/Apple/SSO first, email below);
+            research/04 T3 (passkey/Apple/Google first, identifier, submit, switch link); WCAG 3.3.8 accessible
+            authentication (allow paste and password managers, no puzzles).
+  Rules: identifier-first — ask for the password or code on the next step; visible label, autocomplete="email";
+         errors under the field with icon + text ("Enter an email address in the format name@example.com");
+         Continue is the only accent button; provider buttons use the provider's official mark (placeholder here);
+         sign-up variant swaps title, adds the legal consent line above the button, and flips the switch link.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<main class="auth-page">
+  <a class="brand" href="#" aria-label="[Product] home"><span class="mark" aria-hidden="true"></span>[Product]</a>
+
+  <div class="auth-card">
+    <div class="stack" style="--gap:var(--s-2);text-align:center">
+      <h1 class="t-title1">Sign in to [Product]</h1>
+      <p class="muted" style="margin:0">[Welcome back. Pick up where you left off.]</p>
+    </div>
+
+    <div class="stack" style="--gap:var(--s-3)">
+      <button class="btn secondary block"><svg class="icon sm"><use href="#i-google"/></svg>Continue with Google</button>
+      <button class="btn secondary block"><svg class="icon sm solid"><use href="#i-apple"/></svg>Continue with Apple</button>
+      <button class="btn secondary block"><svg class="icon sm"><use href="#i-key"/></svg>Sign in with a passkey</button>
+      <button class="btn secondary block"><svg class="icon sm"><use href="#i-lock"/></svg>Continue with SAML SSO</button>
+    </div>
+
+    <p class="or-divider">or</p>
+
+    <form class="stack" style="--gap:var(--s-4)" novalidate>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" class="input" type="email" autocomplete="email" inputmode="email" placeholder="name@example.com">
+      </div>
+      <button type="submit" class="btn primary block">Continue with email</button>
+    </form>
+
+    <p class="t-subhead muted" style="text-align:center;margin:0">New to [Product]? <a href="#" class="link">Create an account</a></p>
+  </div>
+
+  <p class="t-footnote muted" style="text-align:center;max-inline-size:400px;margin:0">By continuing you agree to the <a href="#" class="link" style="color:inherit">Terms of Service</a> and <a href="#" class="link" style="color:inherit">Privacy Policy</a>.</p>
+</main>
+</body>
+</html>

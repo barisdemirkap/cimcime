@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  Template: state-offline (mobile)
+  Use for: the device lost connection; show cached content with reduced capability.
+  Regions: the screen's normal nav → offline banner (what happened + when content was last updated +
+  Try again) → cached content, readable → items that need a connection dimmed with a reason → actions
+  that need the network disabled, saying why.
+  Evidence: web.dev offline UX (tell the user as soon as connectivity changes), research/04 §2.5
+  Offline (banner + cached content), Spotify downloaded-only mode, Booking saved trips.
+  Rules: never replace cached content with a full-screen error; banner is persistent while offline (a
+  toast only for the change itself); state the last-updated time; disabled actions keep contrast and
+  say what is missing ("Connect to the internet to [book]"); queue user writes and mark them
+  "Waiting to send". No accent button while offline — Try again is a text action in the banner.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <h1 class="title">[Trips]</h1>
+    <span style="inline-size: var(--hit)"></span>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-6))">
+    <div class="banner warning" role="status" style="margin-top: var(--s-3)">
+      <svg class="icon" aria-hidden="true"><use href="#i-wifi_off"/></svg>
+      <span class="msg">You're offline<small>Showing saved content from [10:24]</small></span>
+      <button>Try again</button>
+    </div>
+
+    <h2 class="list-label">Available offline</h2>
+    <ul class="list list-group outlined">
+      <li><a class="row" href="#"><span class="lead art ph" aria-hidden="true"></span><span class="body"><p class="title">[Saved item]</p><p class="sub">[Meta · Downloaded]</p></span><span class="trail"><svg class="icon" aria-hidden="true"><use href="#i-check_circle"/></svg></span></a></li>
+      <li><a class="row" href="#"><span class="lead art ph" aria-hidden="true"></span><span class="body"><p class="title">[Saved item]</p><p class="sub">[Meta · Downloaded]</p></span><span class="trail"><svg class="icon" aria-hidden="true"><use href="#i-check_circle"/></svg></span></a></li>
+    </ul>
+
+    <h2 class="list-label">Needs a connection</h2>
+    <ul class="list list-group outlined">
+      <li><div class="row" aria-disabled="true"><span class="lead art ph stale" aria-hidden="true"></span><span class="body"><p class="title" style="color:var(--ink-2)">[Item not saved]</p><p class="sub">Not available offline</p></span><svg class="icon sm faint" aria-hidden="true"><use href="#i-cloud_off"/></svg></div></li>
+      <li><div class="row" aria-disabled="true"><span class="lead art ph stale" aria-hidden="true"></span><span class="body"><p class="title" style="color:var(--ink-2)">[Item not saved]</p><p class="sub">Not available offline</p></span><svg class="icon sm faint" aria-hidden="true"><use href="#i-cloud_off"/></svg></div></li>
+    </ul>
+
+    <div class="stack" style="--gap: var(--s-2); margin-top: var(--s-6)">
+      <button class="btn block" disabled>[Book a new trip]</button>
+      <p class="t-footnote muted" style="text-align:center">Connect to the internet to [book a new trip].</p>
+    </div>
+  </main>
+</div>
+</body>
+</html>

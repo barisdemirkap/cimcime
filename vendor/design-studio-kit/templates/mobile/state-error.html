@@ -1,0 +1,69 @@
+<!doctype html>
+<!--
+  Template: state-error (mobile) — region-scoped load error
+  Use for: one part of a screen failed to load while the rest works (reviews, recommendations,
+  history). Full-screen variant only when nothing can be shown: same state block centred, keep nav.
+  Regions: the screen's normal nav + loaded content → the failed region replaced in place by a state
+  block: alert icon → what failed → why / what to do → Try again → reference id (copyable).
+  Evidence: research/04 §2.5 Error (plain language, cause + fix, no blame), NN/g error messages,
+  GOV.UK "problem with the service"; Stripe / Linear inline error panels with request ids (_batch-c).
+  Rules: scope the error to the region that failed — never blank the whole screen; no "Oops", no
+  error codes as the message; the reference id is secondary, monospace, copyable, for support; Try
+  again is the one primary; after 2 failed retries add "Contact support" as a text link.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <h1 class="title">[Item name]</h1>
+    <button class="icon-btn" aria-label="Share"><svg class="icon"><use href="#i-share"/></svg></button>
+  </header>
+
+  <main style="padding-bottom: calc(var(--safe-bottom) + var(--s-6))">
+    <div class="row-flex" style="--gap: var(--s-4); padding-top: var(--s-4)">
+      <div class="ph" style="inline-size:88px;block-size:88px;border-radius:var(--r-card);flex:none" role="img" aria-label="[Item photo]">1:1</div>
+      <div class="stack" style="--gap:2px;min-width:0">
+        <p class="t-headline">[Item name]</p>
+        <p class="t-footnote muted">[Meta · Meta]</p>
+        <p class="t-subhead num">$[48.00]</p>
+      </div>
+    </div>
+
+    <section class="section">
+      <h2 class="t-title3" style="margin-bottom: var(--s-3)">About</h2>
+      <p class="t-body muted">[Loaded content stays visible: description, details and anything else that did not fail.]</p>
+    </section>
+
+    <section class="section" aria-labelledby="reviews-h">
+      <h2 class="t-title3" id="reviews-h" style="margin-bottom: var(--s-3)">[Reviews]</h2>
+      <div class="state region" role="alert">
+        <span class="art" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></span>
+        <p class="t-headline">Couldn't load [reviews]</p>
+        <p class="t-subhead muted">Check your connection, then try again.</p>
+        <button class="btn primary"><svg class="icon sm" aria-hidden="true"><use href="#i-refresh"/></svg>Try again</button>
+        <p class="ref row-flex" style="--gap:0;margin-top:var(--s-2)">Reference: [ERR-7F3A-21]<button class="icon-btn" aria-label="Copy reference"><svg class="icon sm"><use href="#i-copy"/></svg></button></p>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="t-title3" style="margin-bottom: var(--s-3)">Details</h2>
+      <ul class="list list-group outlined">
+        <li><div class="kv-row"><span class="k">[Attribute]</span><span class="v">[Value]</span></div></li>
+        <li><div class="kv-row"><span class="k">[Attribute]</span><span class="v">[Value]</span></div></li>
+      </ul>
+    </section>
+  </main>
+</div>
+</body>
+</html>

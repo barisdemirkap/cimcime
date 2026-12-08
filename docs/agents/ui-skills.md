@@ -108,6 +108,27 @@ How Cimcime uses them:
 Dispatch note: the Agent model hook needs a tag in the description or an explicit model; the critic's
 frontmatter pins `sonnet`, so dispatch it with `[pinned]` or pass the model.
 
+## Vendored design-studio-kit (dsk)
+
+Since 2026-12-09 the kit itself is copied into `vendor/design-studio-kit/` (verbatim) with the owner's
+permission; see `VENDORED.md` for source commit and rules. This supersedes the "nothing was copied" line
+above. The kit is for designing new app screens (iOS, Android, web) from a brief and rendering PNGs.
+
+| Piece | Purpose | Model |
+|---|---|---|
+| agent `app-designer` | builds screens from a brief using the kit templates, tokens and components | opus |
+| agent `dsk-design-critic` | review-only critic of rendered designs against a binary rubric (kit's `design-critic`, renamed because ours exists) | opus |
+| skill `app-design` | process and rules for building (page inventory, token plan, data sheet, checks) | n/a |
+| skill `design-critique` | the D/B/H/P/S/A checklist and feedback file format | n/a |
+| skill `design-loop` | runs designer, critic, revise rounds up to N | n/a |
+
+Relation to ours: `design-plan` and `design-critic` stay and remain the path for restyling an existing web
+app. Use the kit when a brief needs new screens built from the kit's templates. The kit agents write into
+`designs/<app>/` relative to the kit root, so run them with `vendor/design-studio-kit/` as the working
+directory. Running its tools needs `npm install` there (Playwright) plus a Chromium; neither is installed
+by the copy. The kit agents have no `[pinned]` tag in their description, so the Agent model hook needs an
+explicit model when dispatching them.
+
 ## Impeccable (not integrated; investigation only)
 
 Source: https://github.com/pbakaus/impeccable, commit `953ce393b6b6b7357ca076eb7fa04931b90ec655`

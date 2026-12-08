@@ -1,0 +1,334 @@
+/*
+  Design Studio — mobile additions.
+  Components the mobile page templates need that components.css does not have.
+  Link AFTER components.css. Reads semantic tokens only. Each block names the
+  apps it came from (data/apps/*.md).
+*/
+
+/* ---------- platform switches ---------- */
+/* One markup, two platforms: e.g. iOS chevron back vs Android arrow back. */
+[data-platform="android"] .ios-only { display: none !important; }
+html:not([data-platform="android"]) .android-only { display: none !important; }
+.sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.icon.solid { fill: currentColor; stroke: none; }
+.icon.filled { fill: currentColor; }
+.icon.lg { inline-size: 32px; block-size: 32px; }
+
+/* ---------- nav bar text actions ---------- */
+/* Sheet / edit headers: Cancel leading, Done trailing (HIG sheets). Hinge edit, Uber Eats sheet,
+   Linear iOS. Prominent = the one tinted toolbar action (iOS 26 .prominent; M3 dialog "Save"). */
+.nav-action {
+  min-block-size: var(--hit); min-inline-size: var(--hit); padding: 0 var(--s-3);
+  border: 0; background: transparent; color: var(--ink); cursor: pointer;
+  font: var(--t-body) var(--font-body); border-radius: var(--r-pill); white-space: nowrap;
+}
+.nav-action.strong { font-weight: 600; }
+.nav-action.prominent {
+  background: var(--accent); color: var(--on-accent); font-weight: 600;
+  min-block-size: 36px; margin-block: 4px; padding: 0 var(--s-5);
+}
+.nav-action[disabled] { color: var(--ink-3); cursor: not-allowed; }
+.navbar .nav-action:last-child { margin-left: auto; }
+.navbar.sheet-nav .title { position: absolute; left: 50%; transform: translateX(-50%); max-inline-size: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navbar.sheet-nav { position: relative; justify-content: space-between; }
+.navbar .nav-action.prominent:last-child { margin-right: var(--s-2); }
+[data-platform="android"] .navbar.sheet-nav .title { position: static; transform: none; flex: 1; }
+
+/* Floating circular icon button over media — Linear iOS, Notion iOS, ChatGPT iOS, Hinge, Booking hero. */
+.icon-btn.floating { background: var(--surface); box-shadow: var(--shadow-2); }
+
+/* ---------- welcome / auth ---------- */
+/* Pager dots — Pinterest, Calm, Duolingo onboarding. Current dot stretches (pill). */
+.dots { display: flex; gap: 6px; justify-content: center; align-items: center; }
+.dots > span { inline-size: 8px; block-size: 8px; border-radius: var(--r-pill); background: var(--surface-3); }
+.dots > span[aria-current="true"] { inline-size: 20px; background: var(--ink); }
+
+/* Value points with icon disc — Spotify sign-up, Hinge paywall, Duolingo Super. */
+.points { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-4); }
+.points li { display: flex; gap: var(--s-4); align-items: flex-start; font: var(--t-body) var(--font-body); }
+.points .disc { flex: none; inline-size: 32px; block-size: 32px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; color: var(--ink); }
+.points .disc .icon { inline-size: 18px; block-size: 18px; }
+.points li > span:last-child { padding-top: 5px; }
+
+/* "or" divider between SSO and email — Spotify, Notion, ChatGPT, Linear sign-in. */
+.divider-label { display: flex; align-items: center; gap: var(--s-4); color: var(--ink-2); font: var(--t-footnote) var(--font-body); }
+.divider-label::before, .divider-label::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+/* Fine print with inline links — legal line under auth/paywall. */
+.fineprint { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; text-align: center; }
+.fineprint a, .link { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.link-row { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 0 var(--s-2); }
+.link-row a, .link-row button {
+  min-block-size: var(--hit); display: inline-flex; align-items: center; padding: 0 var(--s-2);
+  border: 0; background: none; color: var(--ink-2); font: var(--t-footnote) var(--font-body); font-weight: 600;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.link-row .sep { color: var(--ink-3); font: var(--t-footnote) var(--font-body); }
+
+/* ---------- search & browse ---------- */
+/* Category tile — Spotify "Browse all", Calm Discover, Uber Eats categories, Pinterest Explore.
+   Neutral fill; the app theme may tint tiles with imagery, never with extra accents. */
+.tile-grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: var(--s-3); }
+.tile {
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: var(--s-3);
+  min-block-size: 96px; padding: var(--s-4); border-radius: var(--r-card); background: var(--surface-2);
+  color: var(--ink); text-decoration: none; overflow: hidden; font: var(--t-headline) var(--font-body);
+}
+.tile .ph { position: absolute; right: -10px; bottom: -10px; inline-size: 56px; block-size: 56px; border-radius: 10px; transform: rotate(18deg); }
+.tile.compact { min-block-size: 84px; justify-content: flex-start; font: var(--t-subhead) var(--font-body); font-weight: 600; }
+.tile .icon { color: var(--ink); }
+
+/* Search row with trailing Cancel — Nike, Uber Eats, Spotify search. */
+.search-row { display: flex; align-items: center; gap: var(--s-3); }
+.search-row .search { flex: 1; block-size: var(--hit); }
+
+/* ---------- results ---------- */
+/* Sort / Filter / Map toolbar — Booking results, Nike PLP. Equal thirds with hairline dividers. */
+.seg-toolbar { display: flex; border: 1px solid var(--line-strong); border-radius: var(--r-control); overflow: hidden; }
+.seg-toolbar > button {
+  flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  min-block-size: var(--hit); border: 0; background: var(--surface); color: var(--ink); cursor: pointer;
+  font: var(--t-subhead) var(--font-body); font-weight: 600;
+}
+.seg-toolbar > button + button { border-left: 1px solid var(--line); }
+.seg-toolbar .count { min-inline-size: 18px; block-size: 18px; padding: 0 5px; border-radius: 9px; background: var(--ink); color: var(--bg); font: 700 11px/18px var(--font-body); }
+
+/* Removable filter chip (× inside) — Booking active filters, Stripe ⊕ chips. */
+.chip .x { inline-size: 16px; block-size: 16px; margin-right: -4px; }
+
+/* Image-left result card — Booking property list, Uber Eats store rows, Nike PLP mobile. */
+.result-card { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: var(--s-4); color: inherit; text-decoration: none; padding-block: var(--s-4); position: relative; }
+.result-card + .result-card { border-top: 1px solid var(--line); }
+.result-card .ph { border-radius: 12px; aspect-ratio: 3 / 4; inline-size: 100%; }
+.result-card .body { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.result-card .title { font: var(--t-headline) var(--font-body); margin: 0; padding-right: var(--hit); }
+.result-card .meta { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; }
+.result-card .price { margin-top: auto; text-align: right; }
+.result-card .price strong { font: var(--t-headline) var(--font-body); display: block; font-variant-numeric: tabular-nums; }
+.result-card .save { position: absolute; top: var(--s-2); right: calc(var(--s-3) * -1); }
+.rating { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.rating .score { block-size: 22px; padding: 0 6px; border-radius: 6px; background: var(--ink); color: var(--bg); font: 700 12px/22px var(--font-body); }
+
+/* ---------- detail ---------- */
+/* Full-bleed hero under the status bar — Spotify playlist, Uber Eats store, Booking property, Nike PDP. */
+.screen.flush-top { padding-top: 0; }
+.hero { position: relative; margin-inline: calc(var(--s-5) * -1); }
+.hero > .ph { aspect-ratio: var(--ratio, 4 / 3); inline-size: 100%; }
+.hero-controls { position: absolute; top: calc(var(--safe-top) + var(--s-1)); inset-inline: var(--s-3); display: flex; gap: var(--s-3); }
+.hero-controls > :first-child { margin-right: auto; }
+.hero .counter { position: absolute; right: var(--s-4); bottom: var(--s-4); block-size: 24px; padding: 0 var(--s-3); border-radius: var(--r-pill); background: var(--scrim); color: #fff; font: 600 12px/24px var(--font-body); }
+
+/* Highlights strip (icon + short fact) — Booking facilities, Nike PDP perks, Strava stats. */
+.facts { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.facts > span { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--t-subhead) var(--font-body); color: var(--ink); }
+.facts .icon { inline-size: 18px; block-size: 18px; color: var(--ink-2); }
+
+/* Sticky CTA bar with price on the left — Booking, Uber Eats "Done • $", Airbnb-style reserve bar. */
+.cta-bar.inline { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--s-4); }
+.cta-bar.inline .btn { flex: none; inline-size: auto; min-inline-size: 52%; }
+.cta-bar .price-block { min-width: 0; flex: 1; }
+.cta-bar .price-block strong span { font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.cta-bar .price-block strong { display: block; font: var(--t-headline) var(--font-body); font-size: 18px; font-variant-numeric: tabular-nums; }
+.cta-bar .price-block > span { font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+
+/* ---------- configurator sheet ---------- */
+/* Tall sheet with scrolling body and pinned footer — Uber Eats item customization, Nike size sheet. */
+.sheet.tall { top: calc(var(--safe-top) + var(--s-3)); display: flex; flex-direction: column; padding-bottom: 0; }
+.sheet.tall > .sheet-body { flex: 1; overflow-y: auto; margin-inline: calc(var(--s-5) * -1); padding-inline: var(--s-5); }
+.sheet.tall > .sheet-foot { margin-inline: calc(var(--s-5) * -1); padding: var(--s-4) var(--s-5) calc(var(--safe-bottom) + var(--s-3)); border-top: 1px solid var(--line); background: var(--surface); }
+
+/* Option group header with rule line — Uber Eats "Required • Choose 1" / "Optional • Choose up to 8". */
+.group-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); padding-top: var(--s-6); padding-bottom: var(--s-2); }
+.group-head .t-headline { font-size: 18px; }
+.group-head .rule { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 2px 0 0; }
+.group-head .rule.met { color: var(--positive); font-weight: 600; }
+.group-head .rule.unmet { color: var(--ink); font-weight: 600; }
+
+/* Radio / checkbox choice row with price delta — Uber Eats, Booking room picker, Calm plan list. */
+.choice {
+  display: flex; align-items: center; gap: var(--s-4); inline-size: 100%; min-block-size: 56px;
+  padding: var(--s-3) 0; border: 0; border-bottom: 1px solid var(--line); background: transparent;
+  text-align: left; cursor: pointer; color: var(--ink); font: var(--t-body) var(--font-body);
+}
+.choice .label { flex: 1; min-width: 0; }
+.choice .label small { display: block; font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.choice .delta { font: var(--t-subhead) var(--font-body); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.choice[aria-disabled="true"] { color: var(--ink-3); cursor: not-allowed; }
+.radio, .checkbox { flex: none; inline-size: 22px; block-size: 22px; border: 2px solid var(--line-strong); display: grid; place-items: center; }
+.radio { border-radius: 50%; }
+.checkbox { border-radius: 6px; color: var(--on-accent); }
+.checkbox .icon { inline-size: 16px; block-size: 16px; stroke-width: 2.5; }
+[aria-checked="true"] > .radio { border: 7px solid var(--accent); }
+[aria-checked="true"] > .checkbox { background: var(--accent); border-color: var(--accent); }
+
+/* Quantity stepper — Uber Eats item, Nike bag, Booking rooms/guests. */
+.stepper { display: inline-flex; align-items: center; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-pill); padding: 2px; }
+.stepper .icon-btn { inline-size: var(--hit); block-size: var(--hit); }
+.stepper output { min-inline-size: 24px; text-align: center; font: var(--t-headline) var(--font-body); font-variant-numeric: tabular-nums; }
+
+/* ---------- forms ---------- */
+/* Field group card on grouped background — Hinge edit profile, Booking guest details, iOS Settings. */
+.screen.grouped, .screen.grouped > main { background: var(--surface-2); }
+.screen.grouped .input { background: var(--surface); }
+.form-card { background: var(--surface); border-radius: var(--r-card); padding: var(--s-5); display: flex; flex-direction: column; gap: var(--s-5); }
+.field .input-wrap { position: relative; display: flex; align-items: center; }
+.field .input-wrap .input { padding-right: calc(var(--hit) + var(--s-2)); }
+.field .input-wrap .icon-btn { position: absolute; right: var(--s-1); }
+textarea.input { block-size: auto; min-block-size: 96px; padding-block: var(--s-3); resize: none; }
+.field .counter { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 0; text-align: right; }
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); }
+select.input { appearance: none; background-image: none; }
+
+/* ---------- checkout ---------- */
+/* Price breakdown — Uber Eats checkout, Booking price summary, Revolut order review. Total row strongest. */
+.breakdown { display: grid; grid-template-columns: 1fr auto; gap: var(--s-3) 0; margin: 0; font: var(--t-subhead) var(--font-body); }
+.breakdown dt { color: var(--ink-2); }
+.breakdown dd { margin: 0; padding-left: var(--s-4); text-align: right; font-variant-numeric: tabular-nums; }
+.breakdown .saving { color: var(--positive); }
+.breakdown .total { padding-top: var(--s-3); border-top: 1px solid var(--line); color: var(--ink); font: var(--t-headline) var(--font-body); }
+
+/* Item line in an order summary (qty × name, price) — Uber Eats, Nike bag. */
+.line-item { display: flex; gap: var(--s-3); align-items: baseline; font: var(--t-subhead) var(--font-body); }
+.line-item .qty { flex: none; min-inline-size: 28px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.line-item .name { flex: 1; min-width: 0; }
+.line-item .amt { font-variant-numeric: tabular-nums; }
+
+/* ---------- paywall ---------- */
+/* Plan option layout inside .option — Duolingo Super, Spotify Premium, Calm, Strava, Hinge.
+   The billed amount is the largest price on the card (App Store sub rules, PAY-01). */
+.plan { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.plan .name { font: var(--t-headline) var(--font-body); }
+.plan .billed { font: 700 20px/26px var(--font-body); font-variant-numeric: tabular-nums; }
+.plan .equiv { font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.option .tag.badge { top: -12px; }
+
+/* Trial timeline with icon nodes — Strava "Try it for 30 days free", Calm trial, Duolingo Super trial. */
+.trial { list-style: none; margin: 0; padding: 0; }
+.trial li { position: relative; display: grid; grid-template-columns: 36px 1fr; gap: var(--s-4); padding-bottom: var(--s-5); }
+.trial li:last-child { padding-bottom: 0; }
+.trial li::before { content: ""; position: absolute; left: 17px; top: 36px; bottom: 0; border-left: 2px solid var(--line); }
+.trial li:last-child::before { display: none; }
+.trial .node { inline-size: 36px; block-size: 36px; border-radius: 50%; background: var(--surface-2); display: grid; place-items: center; color: var(--ink); }
+.trial .node .icon { inline-size: 18px; block-size: 18px; }
+.trial li:first-child .node { background: var(--ink); color: var(--bg); }
+.trial .when { font: var(--t-headline) var(--font-body); margin: 0; }
+.trial .what { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 2px 0 0; }
+
+/* ---------- profile ---------- */
+/* Identity header — Revolut, Uber Eats account, Duolingo, Strava You, Pinterest. */
+.profile-head { display: flex; align-items: center; gap: var(--s-4); }
+.profile-head .who { flex: 1; min-width: 0; }
+.profile-head .who .t-title2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- rows ---------- */
+.row .body .title.wrap { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.row .body .sub.meta { color: var(--ink-2); }
+.row.destructive, .row.destructive .body .title { color: var(--negative); }
+.row.unread .body .title { font-weight: 600; }
+button.row { inline-size: 100%; border: 0; background: transparent; text-align: left; font: inherit; cursor: pointer; }
+.row .lead .icon { color: var(--ink); }
+.row .trail .chev, .row .trail > .icon { inline-size: 18px; block-size: 18px; color: var(--ink-3); }
+.row.top { align-items: flex-start; }
+.row.top .lead { margin-top: 2px; }
+/* Unread dot — Linear inbox, Stripe notifications, Spotify What's New. */
+.unread-dot { flex: none; inline-size: 10px; block-size: 10px; border-radius: 50%; background: var(--accent); }
+.read-spacer { flex: none; inline-size: 10px; }
+/* Section header with trailing text action — Linear inbox, Notion inbox, Booking. */
+.list-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
+.list-head .list-label { margin-bottom: var(--s-3); }
+
+/* ---------- chat ---------- */
+/* Docked composer above the home indicator / keyboard — ChatGPT, Hinge, Linear Ask. */
+.composer-dock { position: fixed; inset-inline: 0; bottom: 0; z-index: 20; padding: var(--s-3) var(--s-4) calc(var(--safe-bottom) + var(--s-2)); background: linear-gradient(to top, var(--bg) 80%, transparent); }
+.screen.has-composer > main { padding-bottom: calc(var(--safe-bottom) + 96px); }
+.composer .icon-btn { inline-size: 36px; block-size: 36px; flex: none; }
+.composer .send { flex: none; cursor: pointer; }
+.thread-sep { align-self: center; font: var(--t-caption) var(--font-body); color: var(--ink-2); }
+.bubble.me { background: var(--ink); color: var(--bg); }
+.bubble.them { background: var(--surface-2); color: var(--ink); }
+.msg-meta { font: var(--t-caption) var(--font-body); color: var(--ink-2); margin: calc(var(--s-4) * -1) var(--s-2) 0; }
+.msg-meta.end { align-self: flex-end; }
+.typing { align-self: flex-start; display: inline-flex; gap: 4px; padding: var(--s-3) var(--s-4); border-radius: 20px; background: var(--surface-2); }
+.typing span { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--ink-3); }
+
+/* ---------- media player ---------- */
+/* Full-screen player — Calm player, Spotify now playing. Accent = Play only. */
+.scrubber { position: relative; block-size: var(--hit); display: flex; align-items: center; cursor: pointer; }
+.scrubber .track { position: relative; inline-size: 100%; block-size: 4px; border-radius: var(--r-pill); background: var(--surface-3); }
+.scrubber .fill { position: absolute; inset-block: 0; left: 0; border-radius: inherit; background: var(--ink); }
+.scrubber .knob { position: absolute; top: 50%; inline-size: 14px; block-size: 14px; border-radius: 50%; background: var(--ink); transform: translate(-50%, -50%); }
+.time-row { display: flex; justify-content: space-between; font: var(--t-caption) var(--font-body); color: var(--ink-2); font-variant-numeric: tabular-nums; margin-top: calc(var(--s-3) * -1); }
+.transport { display: flex; align-items: center; justify-content: space-between; }
+.transport .icon-btn .icon { inline-size: 28px; block-size: 28px; }
+.transport .icon-btn.small .icon { inline-size: 22px; block-size: 22px; color: var(--ink-2); }
+.play-btn { inline-size: 76px; block-size: 76px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; cursor: pointer; box-shadow: var(--shadow-2); }
+.play-btn .icon { inline-size: 32px; block-size: 32px; }
+
+/* ---------- record detail ---------- */
+/* Centered amount header — Revolut transaction, Stripe payment, Uber Eats receipt. */
+.amount-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s-2); padding-block: var(--s-5) var(--s-3); }
+.amount-head .avatar { position: relative; overflow: visible; margin-bottom: var(--s-2); }
+.amount-head .avatar .status-dot { position: absolute; right: -2px; bottom: -2px; inline-size: 22px; block-size: 22px; border-radius: 50%; background: var(--positive); color: #fff; display: grid; place-items: center; border: 2px solid var(--bg); }
+.amount-head .avatar .status-dot .icon { inline-size: 12px; block-size: 12px; stroke-width: 3; }
+.action-pills { display: flex; justify-content: center; gap: var(--s-3); flex-wrap: wrap; }
+.action-pills .btn { min-block-size: var(--hit); padding: 0 var(--s-5); }
+/* Key-value row inside a .list-group: label left, value right. */
+.kv-row { display: flex; justify-content: space-between; gap: var(--s-4); align-items: center; min-block-size: 48px; padding: var(--s-3) var(--s-5); font: var(--t-subhead) var(--font-body); position: relative; }
+.list-group .kv-row + .kv-row::before { content: ""; position: absolute; top: 0; left: var(--s-5); right: 0; border-top: 1px solid var(--line); }
+.kv-row dt, .kv-row .k { color: var(--ink-2); flex: none; }
+.kv-row dd, .kv-row .v { margin: 0; text-align: right; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+.mono { font-family: var(--font-mono); font-size: .92em; }
+.timeline .t-when { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: 2px 0 0; }
+.timeline li.current::after { background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* ---------- system states ---------- */
+/* Inline banner (offline, stale data, info) — Booking, Uber Eats order banner, web.dev offline UX. */
+.banner { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: var(--r-control); background: var(--surface-2); font: var(--t-subhead) var(--font-body); color: var(--ink); }
+.banner .icon { flex: none; inline-size: 20px; block-size: 20px; }
+.banner .msg { flex: 1; min-width: 0; }
+.banner .msg small { display: block; font: var(--t-footnote) var(--font-body); color: var(--ink-2); }
+.banner.warning { background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+.banner.warning > .icon { color: var(--warning); }
+.banner button { flex: none; min-block-size: var(--hit); padding: 0 var(--s-2); border: 0; background: none; font: var(--t-subhead) var(--font-body); font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+/* Region-scoped state: the state block sits inside the failed region only. */
+.state.region { padding: var(--s-7) var(--s-5); border: 1px dashed var(--line-strong); border-radius: var(--r-card); gap: var(--s-2); }
+.state.region .art { inline-size: 48px; block-size: 48px; margin-bottom: var(--s-1); }
+.state.region .btn { margin-top: var(--s-3); }
+.state .art .icon { inline-size: 28px; block-size: 28px; }
+/* Stale / unavailable content while offline: readable but visibly not live. */
+.stale { opacity: .55; }
+/* Skeleton bar — loading placeholders. */
+.skel { display: block; block-size: 12px; border-radius: 6px; background: var(--surface-2); }
+
+/* Leading nav button stays leading even when it is the only item. */
+.navbar > .icon-btn:first-child { margin-left: 0; }
+
+/* Two-button CTA bar (primary + secondary stacked): reserve room for both rows. */
+.screen.has-cta.cta-2 > main { padding-bottom: calc(var(--cta-h) * 2 + var(--safe-bottom) + var(--s-10)); }
+/* Outlined list group for white-on-white screens — Revolut recent activity card, Booking account cards. */
+.list-group.outlined { border: 1px solid var(--line); }
+/* Large-title header row with trailing actions (top-level screens) — Spotify, Revolut, Strava. */
+.title-row { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3) var(--s-3) var(--s-5); }
+.title-row h1 { flex: 1; min-width: 0; }
+.title-row .avatar { margin-right: var(--s-2); }
+
+/* FIX for components.css .carousel: with scroll-snap and no scroll-padding the first card snaps to
+   x=0 and loses the 16px page margin. Move this into components.css (requested change). */
+.carousel { scroll-padding-inline: var(--s-5); }
+
+/* Hairlines between rows when rows are wrapped in <li> (ul.list-group > li > .row). components.css
+   only covers sibling .row + .row (requested change: support both). */
+.list-group > li + li > .row::before, .list-group > li + li > .kv-row::before { content: ""; position: absolute; top: 0; left: calc(var(--s-5) + var(--lead, 0px)); right: 0; border-top: 1px solid var(--line); }
+.list-group > li { position: relative; }
+.tile .ph { background: var(--surface-3); }
+
+/* Explanation under a settings group — HIG Settings, Polaris Settings (heading + explanation). */
+.list-foot { font: var(--t-footnote) var(--font-body); color: var(--ink-2); margin: var(--s-3) 0 0; padding-inline: var(--s-2); }
+.row .switch { flex: none; margin: 0; }
+.thread > p { margin: 0; }
+
+/* FIX for components.css Android nav bar: the active indicator was 88dp wide (inline-size 56 +
+   32 padding) and only the active icon had padding, so its label sat 8px lower than the others.
+   M3 indicator = 56×32 around a 24dp icon, same box on every item. (Requested change.) */
+[data-platform="android"] .tabbar a .icon { box-sizing: content-box; inline-size: 24px; block-size: 24px; padding: 4px 16px; border-radius: 16px; }
+[data-platform="android"] .tabbar a[aria-current="page"] .icon { inline-size: 24px; }

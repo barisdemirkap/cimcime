@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  Template: notifications (mobile)
+  Use for: the activity inbox — mentions, status changes, reminders, social activity.
+  Regions: nav (back, Mark all as read, preferences) → title → time groups (Today, This week, Earlier)
+  → rows: unread dot, avatar or type icon, one-sentence message (actor bold), relative time.
+  Evidence: Linear inbox, Notion inbox, Stripe notifications, Spotify What's New, Strava, Pinterest
+  updates (research/04 §2.4 Notifications); HIG Notifications.
+  Rules: unread = dot + bold title (never colour alone); the row opens the object, not a detail page of
+  the notification; Mark all as read is a plain text action (no accent on this screen); group by
+  time, newest first; empty state "You're all caught up" with no action; badge the tab only for items
+  that need the user. Preferences link goes to Settings > Notifications.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notifications</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+    <span class="spacer"></span>
+    <button class="nav-action" style="font-weight:600">Mark all as read</button>
+    <button class="icon-btn" aria-label="Notification settings"><svg class="icon"><use href="#i-settings"/></svg></button>
+  </header>
+  <header class="large-title"><h1 class="t-large-title">Notifications</h1></header>
+
+  <main style="padding-inline: 0; padding-bottom: calc(var(--safe-bottom) + var(--s-6))">
+    <h2 class="list-label" style="padding-inline: var(--s-5); margin-top: var(--s-2)">Today</h2>
+    <ul class="list list-group" style="--lead: 66px">
+      <li><a class="row top unread" href="#"><span class="unread-dot" style="margin-top:16px" role="img" aria-label="Unread"></span><span class="avatar" style="--size:40px">[A]</span><span class="body"><p class="title wrap"><strong>[Name]</strong> [replied to your comment on] <strong>[Item]</strong></p><p class="sub">[12 min ago]</p></span></a></li>
+      <li><a class="row top unread" href="#"><span class="unread-dot" style="margin-top:16px" role="img" aria-label="Unread"></span><span class="lead round"><svg class="icon"><use href="#i-check_circle"/></svg></span><span class="body"><p class="title wrap">[Your order] <strong>[#1042]</strong> [has shipped]</p><p class="sub">[2 h ago]</p></span></a></li>
+    </ul>
+    <h2 class="list-label" style="padding-inline: var(--s-5)">This week</h2>
+    <ul class="list list-group" style="--lead: 66px">
+      <li><a class="row top" href="#"><span class="read-spacer"></span><span class="avatar" style="--size:40px">[A]</span><span class="body"><p class="title wrap"><strong>[Name]</strong> [started following you]</p><p class="sub">[Mon]</p></span></a></li>
+      <li><a class="row top" href="#"><span class="read-spacer"></span><span class="lead round"><svg class="icon"><use href="#i-calendar"/></svg></span><span class="body"><p class="title wrap">[Reminder:] <strong>[Event]</strong> [starts tomorrow at 10:00]</p><p class="sub">[Sun]</p></span></a></li>
+      <li><a class="row top" href="#"><span class="read-spacer"></span><span class="lead round"><svg class="icon"><use href="#i-star"/></svg></span><span class="body"><p class="title wrap">[Your weekly summary is ready]</p><p class="sub">[Sun]</p></span></a></li>
+    </ul>
+    <h2 class="list-label" style="padding-inline: var(--s-5)">Earlier</h2>
+    <ul class="list list-group" style="--lead: 66px">
+      <li><a class="row top" href="#"><span class="read-spacer"></span><span class="avatar" style="--size:40px">[A]</span><span class="body"><p class="title wrap"><strong>[Name]</strong> [and 3 others liked] <strong>[Item]</strong></p><p class="sub">[2 Dec]</p></span></a></li>
+    </ul>
+  </main>
+</div>
+</body>
+</html>

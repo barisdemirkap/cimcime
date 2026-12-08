@@ -1,0 +1,147 @@
+<!doctype html>
+<!--
+  Template: detail-rail (web app)
+  Use for: one record the user reads and acts on (issue, payment, order, customer, document).
+  Regions: sidebar shell → top bar (breadcrumb back to index, prev/next, copy link) → title row (title, status badge,
+           secondary actions, overflow) → main column (description, attachments, activity timeline with comments,
+           comment composer) | right property rail (properties as editable rows, related records, metadata).
+  Evidence: Linear issue (properties rail, activity + composer), Stripe payment (amount + status header, timeline,
+            key-value rail), Notion comment rail; Polaris Details (breadcrumb to index, aside column for status).
+  Rules: status = badge text; every property row is a button that opens a picker (keyboard reachable);
+         the comment composer holds the single primary button; rail stacks under the main column when narrow.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Item title] — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
+<div class="app">
+  <nav class="sidebar" aria-label="Main">
+    <a href="#" class="strip-menu" aria-label="Menu, all destinations"><svg class="icon"><use href="#i-menu"/></svg>Menu</a>
+    <button class="ws" aria-label="Switch workspace, current: [Workspace]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Workspace]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search<span class="kbd hide-strip">⌘K</span></a>
+    <a href="#"><svg class="icon"><use href="#i-inbox"/></svg>Inbox<span class="count">4</span></a>
+    <div class="group-label">[Workspace]</div>
+    <a href="#"><svg class="icon"><use href="#i-home"/></svg>Overview</a>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-list"/></svg>[Items]</a>
+    <a href="#"><svg class="icon"><use href="#i-users"/></svg>[Customers]</a>
+    <a href="#"><svg class="icon"><use href="#i-chart"/></svg>Reports</a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-help"/></svg>Help and support</a>
+      <a href="#"><svg class="icon"><use href="#i-settings"/></svg>Settings</a>
+    </div>
+  </nav>
+
+  <main class="main" id="content">
+    <div class="topbar">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="#">[Items]</a><svg class="icon xs" aria-hidden="true"><use href="#i-chevron"/></svg><span aria-current="page" class="truncate">[ID-128]</span>
+      </nav>
+      <span class="spacer"></span>
+      <span class="t-footnote muted hide-compact">[3] of [128]</span>
+      <button class="icon-btn" aria-label="Previous [item]"><svg class="icon sm"><use href="#i-back"/></svg></button>
+      <button class="icon-btn" aria-label="Next [item]"><svg class="icon sm"><use href="#i-chevron"/></svg></button>
+    </div>
+
+    <header class="page-head">
+      <h1 class="t-title1">[Item title that can run to two lines]</h1>
+      <span class="badge info dot">In progress</span>
+      <div class="actions">
+        <button class="icon-btn" aria-label="Copy link"><svg class="icon sm"><use href="#i-link"/></svg></button>
+        <button class="btn secondary"><svg class="icon sm"><use href="#i-share"/></svg>Share</button>
+        <button class="btn secondary"><svg class="icon sm"><use href="#i-edit"/></svg>Edit [item]</button>
+        <button class="icon-btn" aria-label="More actions"><svg class="icon sm"><use href="#i-more"/></svg></button>
+      </div>
+    </header>
+
+    <div class="content">
+      <div class="split">
+        <div class="primary-col stack" style="--gap: var(--s-8)">
+          <section aria-labelledby="desc-h" class="stack" style="--gap: var(--s-3)">
+            <h2 id="desc-h" class="t-headline">Description</h2>
+            <p class="t-body" style="max-inline-size:72ch">[Two or three sentences that describe the record: what it is, why it exists and what done looks like. Keep the measure under 75 characters for reading.]</p>
+            <ul class="bullets" style="max-inline-size:72ch">
+              <li><svg class="icon" style="color:var(--ink-2)"><use href="#i-check_circle"/></svg><span>[Acceptance point one]</span></li>
+              <li><svg class="icon" style="color:var(--ink-2)"><use href="#i-check_circle"/></svg><span>[Acceptance point two]</span></li>
+            </ul>
+          </section>
+
+          <section aria-labelledby="att-h" class="stack" style="--gap: var(--s-3)">
+            <h2 id="att-h" class="t-headline">Attachments <span class="count-pill">2</span></h2>
+            <div class="row-flex wrap-flex" style="--gap: var(--s-3)">
+              <a href="#" class="row-flex panel" style="padding:var(--s-3) var(--s-4);text-decoration:none;color:inherit"><svg class="icon sm"><use href="#i-doc"/></svg><span><span class="t-subhead" style="display:block;font-weight:600">[file-name.pdf]</span><span class="t-footnote muted">[240 KB]</span></span></a>
+              <a href="#" class="row-flex panel" style="padding:var(--s-3) var(--s-4);text-decoration:none;color:inherit"><svg class="icon sm"><use href="#i-image"/></svg><span><span class="t-subhead" style="display:block;font-weight:600">[screenshot.png]</span><span class="t-footnote muted">[1.2 MB]</span></span></a>
+            </div>
+          </section>
+
+          <section aria-labelledby="act-h" class="stack" style="--gap: var(--s-5)">
+            <div class="shelf-head" style="margin:0"><h2 id="act-h" class="t-headline">Activity</h2>
+              <div class="segmented inline" role="group" aria-label="Show"><button aria-pressed="true">All</button><button aria-pressed="false">Comments</button><button aria-pressed="false">History</button></div>
+            </div>
+            <ol class="activity">
+              <li><span class="marker"><svg class="icon xs"><use href="#i-plus"/></svg></span><p class="event"><b>[Name]</b> created the [item] · <time datetime="2026-12-01">[Dec 1]</time></p></li>
+              <li><span class="marker"><svg class="icon xs"><use href="#i-user"/></svg></span><p class="event"><b>[Name]</b> assigned it to <b>[Name]</b> · <time datetime="2026-12-02">[Dec 2]</time></p></li>
+              <li><span class="avatar ph" style="--size:24px" aria-hidden="true"></span>
+                <div class="comment">
+                  <div class="head"><b>[Name]</b><time class="t-footnote muted" datetime="2026-12-03">[Dec 3, 14:20]</time><span class="spacer"></span><button class="icon-btn sm" aria-label="Comment actions"><svg class="icon xs"><use href="#i-more"/></svg></button></div>
+                  <p>[A comment from a teammate. Comments read as cards so they stand apart from system events.]</p>
+                </div>
+              </li>
+              <li><span class="marker"><svg class="icon xs"><use href="#i-arrows_ud"/></svg></span><p class="event"><b>[Name]</b> changed status from <b>[To do]</b> to <b>In progress</b> · <time datetime="2026-12-04">[Dec 4]</time></p></li>
+            </ol>
+
+            <form class="row-flex" style="align-items:flex-start;--gap:var(--s-3)" aria-label="Add a comment">
+              <span class="avatar ph" style="--size:24px;margin-top:6px" aria-hidden="true"></span>
+              <div class="comment-box" style="flex:1;min-width:0">
+                <label for="new-comment" class="sr-only">Comment</label>
+                <textarea id="new-comment" rows="3" placeholder="Leave a comment… Type @ to mention"></textarea>
+                <div class="bar">
+                  <button type="button" class="icon-btn sm" aria-label="Attach a file"><svg class="icon xs"><use href="#i-paperclip"/></svg></button>
+                  <div class="end"><span class="t-footnote muted hide-compact"><span class="kbd">⌘</span> <span class="kbd">↵</span> to send</span><button class="btn primary sm" type="submit">Comment</button></div>
+                </div>
+              </div>
+            </form>
+          </section>
+        </div>
+
+        <aside class="rail stack" style="--gap: var(--s-6)" aria-label="Properties">
+          <section class="panel panel-body">
+            <h2 class="t-headline" style="margin-bottom:var(--s-3)">Properties</h2>
+            <dl class="prop-list" style="margin:0">
+              <div class="prop"><dt>Status</dt><dd><button class="prop-btn" aria-label="Status: In progress. Change"><span class="badge info dot">In progress</span></button></dd></div>
+              <div class="prop"><dt>[Owner]</dt><dd><button class="prop-btn" aria-label="Owner: [Owner name]. Change"><span class="avatar ph" style="--size:20px" aria-hidden="true"></span><span class="truncate">[Owner name]</span></button></dd></div>
+              <div class="prop"><dt>Priority</dt><dd><button class="prop-btn" aria-label="Priority: High. Change"><svg class="icon xs"><use href="#i-chart"/></svg>High</button></dd></div>
+              <div class="prop"><dt>Due date</dt><dd><button class="prop-btn" aria-label="Due date: [Dec 12]. Change"><svg class="icon xs"><use href="#i-calendar"/></svg>[Dec 12]</button></dd></div>
+              <div class="prop"><dt>Labels</dt><dd class="row-flex wrap-flex" style="--gap:var(--s-2)"><span class="badge outline">[Label]</span><span class="badge outline">[Label]</span><button class="icon-btn sm" aria-label="Add label"><svg class="icon xs"><use href="#i-plus"/></svg></button></dd></div>
+              <div class="prop"><dt>[Project]</dt><dd><button class="prop-btn" aria-label="Project: [Project A]. Change"><svg class="icon xs"><use href="#i-folder"/></svg><span class="truncate">[Project A]</span></button></dd></div>
+            </dl>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head"><h2>Related</h2><div class="actions"><button class="icon-btn sm" aria-label="Add related [item]"><svg class="icon xs"><use href="#i-plus"/></svg></button></div></div>
+            <ul class="list">
+              <li class="row"><div class="body"><p class="title t-subhead">[Related item title]</p><p class="sub">[ID-97] · Completed</p></div></li>
+              <li class="row"><div class="body"><p class="title t-subhead">[Blocking item title]</p><p class="sub">[ID-131] · Blocked</p></div></li>
+            </ul>
+          </section>
+
+          <dl class="kv t-footnote" style="font:var(--t-footnote) var(--font-body);padding-inline:var(--s-2)">
+            <dt>Created</dt><dd>[Dec 1, 2026]</dd>
+            <dt>Updated</dt><dd>[2 hours ago]</dd>
+            <dt>ID</dt><dd class="num">[ID-128]</dd>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

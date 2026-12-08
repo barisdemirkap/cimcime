@@ -1,0 +1,160 @@
+<!doctype html>
+<!--
+  Template: chat-ai (web app)
+  Use for: an assistant the user prompts — product copilots, support bots, research tools.
+  Regions: sidebar (new chat, search, conversations grouped by recency, account/plan) → main with model picker bar.
+           Section 1 — empty state: greeting → large composer → 4 use-case suggestion cards.
+           Section 2 — thread: centered 720px column, user bubbles right, assistant reply unboxed with action row
+           (copy, regenerate, rate), follow-up suggestions, composer docked at the bottom with a disclaimer.
+  Evidence: ChatGPT (history sidebar, centered column, composer + tools, follow-ups), Linear Ask, Notion AI dock;
+            NN/g prompt suggestions (use-case, follow-up) and prompt controls.
+  Rules: send is the single accent control; Enter sends, Shift+Enter adds a line; while streaming, send becomes
+         "Stop generating"; errors show inline under the failed reply with "Retry", never only in a toast;
+         every icon button has an aria-label; suggestions are buttons that fill the composer, not auto-send.
+-->
+<html lang="en" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[Assistant] — [Product]</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/web.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#chat-empty">Skip to chat</a>
+
+<!-- ========== Section 1: empty state ========== -->
+<div class="app">
+  <nav class="sidebar convo-list" aria-label="Conversations">
+    <button class="ws" aria-label="Switch workspace, current: [Product]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Product]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#" aria-current="page"><svg class="icon"><use href="#i-edit"/></svg>New chat<span class="kbd hide-strip">⌘⇧O</span></a>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search chats</a>
+    <div class="group-label">Today</div>
+    <a href="#"><span class="truncate">[Conversation title one]</span></a>
+    <a href="#"><span class="truncate">[A longer conversation title that truncates]</span></a>
+    <div class="group-label">Previous 7 days</div>
+    <a href="#" class="hide-strip"><span class="truncate">[Conversation title three]</span></a>
+    <a href="#" class="hide-strip"><span class="truncate">[Conversation title four]</span></a>
+    <a href="#" class="hide-strip"><span class="truncate">[Conversation title five]</span></a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-sparkle"/></svg>See plans</a>
+      <a href="#"><span class="avatar ph" style="--size:22px" aria-hidden="true"></span>[Your name]</a>
+    </div>
+  </nav>
+
+  <main class="main chat-main" id="chat-empty">
+    <div class="topbar">
+      <button class="btn text sm" style="text-decoration:none" aria-haspopup="listbox">[Model name]<svg class="icon xs"><use href="#i-down"/></svg></button>
+      <span class="spacer"></span>
+      <button class="icon-btn" aria-label="Temporary chat"><svg class="icon sm"><use href="#i-clock"/></svg></button>
+    </div>
+    <div class="chat-empty chat-col">
+      <h1 class="t-large-title">[What can I help with?]</h1>
+      <form class="composer" aria-label="Message [Assistant]">
+        <label for="msg1" class="sr-only">Message</label>
+        <textarea id="msg1" rows="2" placeholder="Ask anything"></textarea>
+        <div class="bar">
+          <button type="button" class="icon-btn sm" aria-label="Attach files"><svg class="icon sm"><use href="#i-paperclip"/></svg></button>
+          <button type="button" class="chip"><svg class="icon xs"><use href="#i-sliders"/></svg>Tools</button>
+          <div class="end">
+            <button type="button" class="icon-btn sm" aria-label="Dictate"><svg class="icon sm"><use href="#i-mic"/></svg></button>
+            <button type="submit" class="send" aria-label="Send message"><svg class="icon sm"><use href="#i-send"/></svg></button>
+          </div>
+        </div>
+      </form>
+      <div class="suggest-grid" role="list" aria-label="Suggestions">
+        <button class="suggest" role="listitem"><svg class="icon sm"><use href="#i-doc"/></svg><span class="t">[Summarise a document]</span><span class="s">[Upload a file and get the key points]</span></button>
+        <button class="suggest" role="listitem"><svg class="icon sm"><use href="#i-edit"/></svg><span class="t">[Draft a reply]</span><span class="s">[Paste a message and choose a tone]</span></button>
+        <button class="suggest" role="listitem"><svg class="icon sm"><use href="#i-chart"/></svg><span class="t">[Analyse data]</span><span class="s">[Find trends in a spreadsheet]</span></button>
+        <button class="suggest" role="listitem"><svg class="icon sm"><use href="#i-bolt"/></svg><span class="t">[Plan a task]</span><span class="s">[Break a goal into steps]</span></button>
+      </div>
+    </div>
+    <p class="composer-note" style="padding-bottom:var(--s-4)">[Assistant] can make mistakes. Check important information.</p>
+  </main>
+</div>
+
+<!-- ========== Section 2: thread ========== -->
+<div class="app fixed-height" style="border-top:1px solid var(--line)">
+  <nav class="sidebar convo-list" aria-label="Conversations (thread view)">
+    <button class="ws" aria-label="Switch workspace, current: [Product]"><span class="logo" aria-hidden="true"></span><span class="truncate">[Product]</span><svg class="icon xs down"><use href="#i-down"/></svg></button>
+    <a href="#"><svg class="icon"><use href="#i-edit"/></svg>New chat<span class="kbd hide-strip">⌘⇧O</span></a>
+    <a href="#"><svg class="icon"><use href="#i-search"/></svg>Search chats</a>
+    <div class="group-label">Today</div>
+    <a href="#" aria-current="page"><span class="truncate">[Conversation title one]</span></a>
+    <a href="#"><span class="truncate">[A longer conversation title that truncates]</span></a>
+    <div class="group-label">Previous 7 days</div>
+    <a href="#" class="hide-strip"><span class="truncate">[Conversation title three]</span></a>
+    <a href="#" class="hide-strip"><span class="truncate">[Conversation title four]</span></a>
+    <div class="foot stack" style="--gap: var(--s-1)">
+      <a href="#"><svg class="icon"><use href="#i-sparkle"/></svg>See plans</a>
+      <a href="#"><span class="avatar ph" style="--size:22px" aria-hidden="true"></span>[Your name]</a>
+    </div>
+  </nav>
+
+  <main class="main chat-main" id="chat-thread">
+    <div class="topbar">
+      <button class="btn text sm" style="text-decoration:none" aria-haspopup="listbox">[Model name]<svg class="icon xs"><use href="#i-down"/></svg></button>
+      <h1 class="t-headline truncate hide-compact" style="flex:1;text-align:center">[Conversation title one]</h1>
+      <span class="spacer show-compact"></span>
+      <button class="btn secondary sm"><svg class="icon xs"><use href="#i-share"/></svg>Share</button>
+      <button class="icon-btn" aria-label="Conversation options"><svg class="icon sm"><use href="#i-more"/></svg></button>
+    </div>
+
+    <div class="chat-scroll">
+    <div class="chat-col chat-thread">
+      <div class="thread" role="log" aria-label="Conversation">
+        <div class="bubble">[The user's first question, written the way people actually ask it.]</div>
+        <div class="assistant-msg">
+          <p>[The assistant's answer opens with the direct answer in one or two sentences.]</p>
+          <ul><li>[A supporting point with a concrete detail]</li><li>[A second point the user can act on]</li><li>[A caveat or assumption, stated plainly]</li></ul>
+          <p>[A closing line that offers the next useful step.]</p>
+          <div class="msg-actions">
+            <button class="icon-btn sm" aria-label="Copy response"><svg class="icon xs"><use href="#i-copy"/></svg></button>
+            <button class="icon-btn sm" aria-label="Good response"><svg class="icon xs"><use href="#i-thumbs_up"/></svg></button>
+            <button class="icon-btn sm" aria-label="Bad response"><svg class="icon xs"><use href="#i-thumbs_down"/></svg></button>
+            <button class="icon-btn sm" aria-label="Regenerate response"><svg class="icon xs"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+        <div class="bubble">[A short follow-up from the user.]</div>
+        <div class="assistant-msg">
+          <p>[A shorter reply. Long replies keep the 720px measure and use headings, lists and code blocks.]</p>
+          <div class="msg-actions">
+            <button class="icon-btn sm" aria-label="Copy response"><svg class="icon xs"><use href="#i-copy"/></svg></button>
+            <button class="icon-btn sm" aria-label="Good response"><svg class="icon xs"><use href="#i-thumbs_up"/></svg></button>
+            <button class="icon-btn sm" aria-label="Bad response"><svg class="icon xs"><use href="#i-thumbs_down"/></svg></button>
+            <button class="icon-btn sm" aria-label="Regenerate response"><svg class="icon xs"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+        <div class="followups" role="list" aria-label="Suggested follow-ups">
+          <button class="chip" role="listitem">[Follow-up suggestion one]</button>
+          <button class="chip" role="listitem">[Follow-up two]</button>
+        </div>
+      </div>
+    </div>
+    </div>
+
+    <!-- Composer stays pinned: the message list scrolls inside .chat-scroll, the pane itself does not. -->
+    <div class="composer-dock">
+      <div class="chat-col">
+        <form class="composer" aria-label="Message [Assistant]">
+          <label for="msg2" class="sr-only">Message</label>
+          <textarea id="msg2" rows="1" placeholder="Ask a follow-up"></textarea>
+          <div class="bar">
+            <button type="button" class="icon-btn sm" aria-label="Attach files"><svg class="icon sm"><use href="#i-paperclip"/></svg></button>
+            <button type="button" class="chip"><svg class="icon xs"><use href="#i-sliders"/></svg>Tools</button>
+            <div class="end">
+              <button type="button" class="icon-btn sm" aria-label="Dictate"><svg class="icon sm"><use href="#i-mic"/></svg></button>
+              <button type="submit" class="send" aria-label="Send message"><svg class="icon sm"><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+        </form>
+        <p class="composer-note">[Assistant] can make mistakes. Check important information.</p>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

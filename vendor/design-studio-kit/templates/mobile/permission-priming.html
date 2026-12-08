@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+  Template: permission-priming (mobile)
+  Use for: explaining a system permission (notifications, location, camera, contacts, health) right
+  before the OS alert, at the moment the feature is first used.
+  Regions: nav (back only, no close) → illustration slot → title naming the benefit → one sentence on
+  what you will do with it → 2-3 concrete examples → sticky CTA with a single "Continue" button.
+  Evidence: Nike Bluetooth priming, Strava location, Calm notifications, Pinterest onboarding;
+  research/04 §2.1 Permission priming; HIG Privacy.
+  Rules (App Store / HIG Privacy): ONE button that opens the system alert; it must not say "Allow";
+  no Cancel, Close or "Not now" on this view. Denied-state variant: same layout, title "Turn on
+  [permission] in Settings", body explains the loss, button "Open Settings".
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Permission priming</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen has-cta">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Back"><svg class="icon ios-only"><use href="#i-back"/></svg><svg class="icon android-only"><use href="#i-arrow_left"/></svg></button>
+  </header>
+
+  <main class="stack" style="--gap: var(--s-7); padding-top: var(--s-5)">
+    <div class="ph" style="aspect-ratio: 4 / 3; border-radius: var(--r-card)" role="img" aria-label="[Illustration of the feature the permission enables]">
+      <span class="state" style="padding:0"><span class="art" style="margin:0;background:var(--surface)"><svg class="icon lg"><use href="#i-bell"/></svg></span></span>
+    </div>
+
+    <div class="stack" style="--gap: var(--s-3)">
+      <h1 class="t-title1">[Get notified when your order ships]</h1>
+      <p class="t-body muted">[One sentence: what you will send or read, and how often]</p>
+    </div>
+
+    <ul class="points">
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-clock"/></svg></span><span>[Example: a reminder at the time you choose]</span></li>
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span><span>[Example: a status change you asked for]</span></li>
+      <li><span class="disc" aria-hidden="true"><svg class="icon"><use href="#i-settings"/></svg></span><span>You can change this anytime in Settings</span></li>
+    </ul>
+  </main>
+
+  <footer class="cta-bar">
+    <button class="btn primary block">Continue</button>
+  </footer>
+</div>
+</body>
+</html>

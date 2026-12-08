@@ -1,0 +1,19 @@
+# Whitelist: only the shareable agent kit is tracked.
+/*
+!/.gitignore
+!/README.md
+!/package.json
+!/package-lock.json
+!/system/
+!/templates/
+!/tools/
+!/.claude/
+/.claude/*
+!/.claude/agents/
+!/.claude/skills/
+!/.claude/CLAUDE.md
+!/briefs/
+# Studio-only (derived from course material)
+/.claude/skills/app-design/references/page-patterns.md
+.DS_Store
+*.png

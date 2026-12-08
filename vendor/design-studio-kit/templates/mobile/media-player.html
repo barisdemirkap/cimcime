@@ -1,0 +1,67 @@
+<!doctype html>
+<!--
+  Template: media-player (mobile) — full-screen now playing
+  Use for: audio (music, podcast, meditation, audiobook) and the expanded state of a mini-player.
+  Regions: nav (collapse chevron, source label, more) → artwork (1:1) → title + subtitle + save →
+  scrubber with elapsed / remaining time → transport (shuffle, previous, play/pause, next, repeat) →
+  secondary row (output device, queue).
+  Evidence: Calm player (full-screen, transport + scrubber), Spotify now playing + mini player
+  (_batch-b §2.10, _batch-a); HIG Playing audio/video; research/04 §2.2 Media player.
+  Rules: play/pause is the one accent and the largest target (76pt); every other control is ≥44pt and
+  labelled; scrubber is a slider with aria-valuetext in words; remaining time shown with a minus;
+  collapse returns to the mini-player docked above the tab bar; video variant: 16:9 surface with
+  fill/fit toggle, captions and picture-in-picture buttons in the secondary row.
+-->
+<html lang="en" data-platform="ios">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now playing</title>
+<link rel="stylesheet" href="../../system/tokens.css">
+<link rel="stylesheet" href="../../system/components.css">
+<link rel="stylesheet" href="../../system/mobile.css">
+<link rel="stylesheet" href="theme.css">
+<script src="../../system/icons.js" defer></script>
+</head>
+<body>
+<div class="screen">
+  <header class="navbar">
+    <button class="icon-btn" aria-label="Close player"><svg class="icon"><use href="#i-down"/></svg></button>
+    <div style="flex:1;text-align:center;min-width:0"><p class="t-caption muted">Playing from [playlist]</p><p class="t-subhead" style="font-weight:600">[Source name]</p></div>
+    <button class="icon-btn" aria-label="More options"><svg class="icon"><use href="#i-more"/></svg></button>
+  </header>
+
+  <main class="stack" style="--gap: var(--s-6); padding-top: var(--s-6); padding-inline: var(--s-6); padding-bottom: calc(var(--safe-bottom) + var(--s-5))">
+    <div class="ph" style="aspect-ratio: 1 / 1; border-radius: var(--r-card); box-shadow: var(--shadow-2)" role="img" aria-label="[Artwork for track]">[Artwork 1:1]</div>
+
+    <div class="row-flex" style="--gap: var(--s-4)">
+      <div style="flex:1;min-width:0">
+        <h1 class="t-title2" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">[Track title]</h1>
+        <p class="t-body muted">[Artist or narrator]</p>
+      </div>
+      <button class="icon-btn" aria-label="Save to library" aria-pressed="false"><svg class="icon"><use href="#i-heart"/></svg></button>
+    </div>
+
+    <div class="stack" style="--gap: var(--s-2)">
+      <div class="scrubber" role="slider" tabindex="0" aria-label="Playback position" aria-valuemin="0" aria-valuemax="217" aria-valuenow="84" aria-valuetext="1 minute 24 seconds of 3 minutes 37 seconds">
+        <div class="track"><span class="fill" style="width:39%"></span><span class="knob" style="left:39%"></span></div>
+      </div>
+      <div class="time-row"><span>1:24</span><span>−2:13</span></div>
+    </div>
+
+    <div class="transport">
+      <button class="icon-btn small" aria-label="Shuffle" aria-pressed="false"><svg class="icon"><use href="#i-shuffle"/></svg></button>
+      <button class="icon-btn" aria-label="Previous"><svg class="icon filled"><use href="#i-skip_back"/></svg></button>
+      <button class="play-btn" aria-label="Pause"><svg class="icon"><use href="#i-pause"/></svg></button>
+      <button class="icon-btn" aria-label="Next"><svg class="icon filled"><use href="#i-skip_forward"/></svg></button>
+      <button class="icon-btn small" aria-label="Repeat" aria-pressed="false"><svg class="icon"><use href="#i-repeat"/></svg></button>
+    </div>
+
+    <div class="row-flex" style="justify-content: space-between">
+      <button class="icon-btn" aria-label="Choose output device"><svg class="icon sm"><use href="#i-cast"/></svg></button>
+      <button class="icon-btn" aria-label="Queue"><svg class="icon sm"><use href="#i-list"/></svg></button>
+    </div>
+  </main>
+</div>
+</body>
+</html>

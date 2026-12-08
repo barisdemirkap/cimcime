@@ -87,3 +87,17 @@ def test_refresh_result_feeds_check(tmp_path):
     r = check(tmp_path, now=5010)
     assert r["verdict"] == "normal" and r["source"] == "probe" and r["five_hour"] == 35.0
     assert r["resets_at"]["seven_day"] == 88
+
+
+def test_usage_json_ranked_by_capture_time_not_checked_at(tmp_path):
+    """Regression: usage.json checked_at is the monitor run time; data_age_s says the reading was 808 s old."""
+    _w(tmp_path, "usage.json", {"checked_at": 10000, "data_age_s": 808, "percent": {"five_hour": 12, "seven_day": 63}})
+    _w(tmp_path, "usage-probe.json", {"checked_at": 10000 - 120, "five_hour": 15, "seven_day": 63})
+    r = check(tmp_path, now=10001)
+    assert r["source"] == "probe" and r["five_hour"] == 15 and r["age_s"] == 121
+
+
+def test_usage_json_age_uses_capture_time(tmp_path):
+    _w(tmp_path, "usage.json", {"checked_at": 10000, "data_age_s": 900, "percent": {"five_hour": 12, "seven_day": 63}})
+    r = check(tmp_path, now=10001)
+    assert r["verdict"] == "unknown" and r["age_s"] == 901

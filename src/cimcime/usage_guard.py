@@ -27,7 +27,8 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
         pass
     try:
         u = json.loads((state_dir / "usage.json").read_text())
-        t = float(u["checked_at"])
+        # checked_at is the monitor's own run time; data_age_s is how old the underlying reading already was.
+        t = float(u["checked_at"]) - max(0.0, float(u.get("data_age_s") or 0))
         if best is None or t > best["t"]:
             best = {"source": "usage.json", "t": t, "five_hour": u["percent"]["five_hour"],
                     "seven_day": u["percent"]["seven_day"], "resets": {}}

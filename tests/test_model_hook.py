@@ -1,0 +1,109 @@
+import io
+import json
+
+import pytest
+
+from cimcime import model_hook
+from cimcime.model_selector import select_model
+
+
+@pytest.fixture
+def verdict(monkeypatch):
+    state = {"v": "normal", "resets": None}
+
+    def fake_pick(kind, complexity="med", risk="low", verdict=None, built_by=None, quiet=False):
+        r = select_model(kind, complexity, risk, state["v"])
+        out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": state["v"]}
+        if r.refused and state["resets"]:
+            out["resets_at"] = state["resets"]
+        return out, r.refused
+
+    monkeypatch.setattr(model_hook, "pick_model", fake_pick)
+    return state
+
+
+def _decide(**tool_input):
+    return model_hook.decide({"tool_name": "Agent", "tool_input": tool_input})
+
+
+def _spec(result):
+    return result["hookSpecificOutput"]
+
+
+def test_parse_tag():
+    assert model_hook.parse_tag("[edit high low] Title") == ("edit", "high", "low")
+    assert model_hook.parse_tag("[review] Title") == ("review", "med", "low")
+    assert model_hook.parse_tag("[tests very_high high] x") == ("tests", "very_high", "high")
+    assert model_hook.parse_tag("[pinned:sonnet] x") == ("pinned:sonnet", "med", "low")
+    assert model_hook.parse_tag("no tag") is None
+    assert model_hook.parse_tag(None) is None
+    with pytest.raises(ValueError):
+        model_hook.parse_tag("[edit bogus] x")
+
+
+def test_tag_sets_model(verdict):
+    spec = _spec(_decide(description="[edit med low] Fix", prompt="p"))
+    assert spec["permissionDecision"] == "allow"
+    assert spec["updatedInput"] == {"description": "[edit med low] Fix", "prompt": "p", "model": "sonnet"}
+
+
+def test_refused_denies_with_reason_and_resets_at(verdict):
+    verdict["v"], verdict["resets"] = "stop_dev", "2026-12-09T03:00"
+    spec = _spec(_decide(description="[edit med low] Fix"))
+    assert spec["permissionDecision"] == "deny"
+    assert "refused" in spec["permissionDecisionReason"] and "no new dev agents" in spec["permissionDecisionReason"]
+    assert "resets_at: 2026-12-09T03:00" in spec["permissionDecisionReason"]
+
+
+def test_pinned_steps_down_at_watch(verdict):
+    assert _spec(_decide(description="[pinned:opus] x"))["updatedInput"]["model"] == "opus"
+    verdict["v"] = "watch"
+    assert _spec(_decide(description="[pinned:opus] x"))["updatedInput"]["model"] == "sonnet"
+    assert _spec(_decide(description="[pinned] x", model="sonnet"))["updatedInput"]["model"] == "haiku"
+
+
+def test_bare_pinned_without_model_denies(verdict):
+    assert _spec(_decide(description="[pinned] x"))["permissionDecision"] == "deny"
+
+
+def test_untagged_without_model_denies(verdict):
+    spec = _spec(_decide(description="Fix the parser"))
+    assert spec["permissionDecision"] == "deny"
+    assert "add a tag" in spec["permissionDecisionReason"]
+
+
+def test_untagged_with_explicit_model_passes_through(verdict):
+    assert _decide(description="Fix the parser", model="opus") is None
+
+
+def test_bad_tag_denies(verdict):
+    assert _spec(_decide(description="[nonsense] x"))["permissionDecision"] == "deny"
+
+
+def test_other_tools_and_malformed_input_are_ignored(verdict):
+    assert model_hook.decide({"tool_name": "Bash", "tool_input": {"command": "ls"}}) is None
+    assert model_hook.decide({"tool_name": "Agent", "tool_input": "oops"}) is None
+    assert model_hook.decide({"tool_name": "Agent"}) is None
+
+
+def test_main_malformed_json_fails_open(capsys):
+    assert model_hook.main(io.StringIO("not json")) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and "model_hook: allowing unchanged" in captured.err
+
+
+def test_main_internal_error_fails_open(monkeypatch, capsys):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(model_hook, "pick_model", boom)
+    payload = {"tool_name": "Agent", "tool_input": {"description": "[edit] x"}}
+    assert model_hook.main(io.StringIO(json.dumps(payload))) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "" and "RuntimeError" in captured.err
+
+
+def test_main_prints_json(verdict, capsys):
+    payload = {"tool_name": "Agent", "tool_input": {"description": "[lookup low] x"}}
+    assert model_hook.main(io.StringIO(json.dumps(payload))) == 0
+    assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["model"] == "haiku"

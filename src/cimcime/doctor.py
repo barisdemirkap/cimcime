@@ -47,6 +47,7 @@ def run_checks() -> list[Check]:
             ok = False
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
+    checks.append(model_hook_check())
     reply_hook = reply_log_hook_check()
     if reply_hook is not None:
         checks.append(reply_hook)
@@ -85,6 +86,30 @@ def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Ch
         "approval hook",
         False,
         "not installed: agent Bash calls are not gated. See docs/approval-hook.md (guard against model mistakes, not a security boundary)",
+        required=False,
+    )
+
+
+def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
+    """Is the Agent model hook (model_hook.py, PreToolUse on `Agent`) registered in a Claude Code settings file?
+    Without it the `[kind complexity risk]` tag is ignored and no model is picked. Hooks are not shipped in the
+    checked-in .claude/settings.json (python3 is a Store stub on Windows); the block lives in
+    .claude/settings.owner.example.json and is copied into .claude/settings.local.json."""
+    home, cwd = home or Path.home(), cwd or Path.cwd()
+    for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
+        try:
+            for entry in json.loads(path.read_text()).get("hooks", {}).get("PreToolUse", []):
+                if str(entry.get("matcher", "")) == "Agent" and any(
+                    "model_hook" in str(h.get("command", "")) for h in entry.get("hooks", [])
+                ):
+                    return Check("agent model hook", True, f"registered in {path}", required=False)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return Check(
+        "agent model hook",
+        False,
+        "not registered: Agent calls get no automatic model. Copy the PreToolUse block of "
+        ".claude/settings.owner.example.json into .claude/settings.local.json",
         required=False,
     )
 

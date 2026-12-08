@@ -74,3 +74,30 @@ def test_reply_log_hook_check(tmp_path):
     assert reply_log_hook_check(home=home, cwd=cwd, log_path=log).ok
     (cwd / ".claude" / "settings.local.json").write_text("{not json")
     assert not reply_log_hook_check(home=home, cwd=cwd, log_path=log).ok
+
+
+def test_model_hook_check(tmp_path):
+    import json
+    from cimcime.doctor import model_hook_check
+
+    home, cwd = tmp_path / "h", tmp_path / "c"
+    (cwd / ".claude").mkdir(parents=True)
+    assert not model_hook_check(home=home, cwd=cwd).ok  # nothing registered
+    cfg = {"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": 'python3 -I "$CLAUDE_PROJECT_DIR/src/cimcime/model_hook.py"'}]}]}}
+    f = cwd / ".claude" / "settings.local.json"
+    f.write_text(json.dumps(cfg))
+    assert model_hook_check(home=home, cwd=cwd).ok
+    cfg["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
+    f.write_text(json.dumps(cfg))
+    assert not model_hook_check(home=home, cwd=cwd).ok
+    f.write_text("{not json")
+    assert not model_hook_check(home=home, cwd=cwd).ok
+
+
+def test_owner_example_registers_model_hook():
+    import json
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parent.parent / ".claude" / "settings.owner.example.json"
+    entries = json.loads(example.read_text())["hooks"]["PreToolUse"]
+    assert any(e["matcher"] == "Agent" and "model_hook.py" in e["hooks"][0]["command"] for e in entries)

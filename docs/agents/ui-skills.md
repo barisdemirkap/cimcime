@@ -184,3 +184,5 @@ Source: https://github.com/pbakaus/impeccable, commit `953ce393b6b6b7357ca076eb7
    `--cdp` scans), `--json`, and do not apply fixes. Preferably under a network-denied sandbox.
 5. Verify before any trust: confirm with a network monitor that a first run opens no connections.
 6. Status: **not yet run, pending review.** Owner approval needed before the first execution.
+
+Before any UI work counts as done, run the surface checklist in `docs/agents/feature-surface-checklist.md`.

@@ -15,6 +15,9 @@ Sections, in the fixed priority order used when the brief is cut to its token ca
 7. where a promise can live: the last outbound messages, then queue items created in the last 24 h
 8. deferred queue items
 
+Between 2 and 3 sits, when a projects root was scanned, the git clones and worktrees there with uncommitted
+or unpushed work (`inflight.py`; a restart hides them otherwise).
+
 Promises are not detected: that is unreliable on free text. The brief instead lists the places a
 promise can live and says so. Open pull requests are not fetched; only queue notes mention them.
 Stored text is untrusted data, so the brief is wrapped and every item is one inert line.
@@ -59,6 +62,7 @@ class HandoffState:
     background: list[tuple] = field(default_factory=list)
     outbound_count: int = 5
     promise_window_h: float = 24
+    local_work: list[str] | None = None  # None: not scanned (section omitted)
 
 
 def _iso(epoch: float | None) -> str:
@@ -88,7 +92,7 @@ def read_messages(db: Path, outbound_count: int) -> tuple[list[dict], list[dict]
 
 def gather(state_dir: Path, message_db: Path, transcript: Path | None, now: float | None = None, *,
            session_id: str | None = None, context_tokens: int | None = None, outbound_count: int = 5,
-           promise_window_h: float = 24) -> HandoffState:
+           promise_window_h: float = 24, projects_root: Path | None = None) -> HandoffState:
     """Read every source. A failing source is recorded, never fatal, except an unreadable queue,
     which is kept as `queue_error` so a rotation refuses to proceed on it."""
     from cimcime import monitor
@@ -116,6 +120,13 @@ def gather(state_dir: Path, message_db: Path, transcript: Path | None, now: floa
         st.unanswered, st.outbound = read_messages(message_db, outbound_count)
     except MessageLogUnreadable as exc:
         st.message_error = str(exc)
+    if projects_root is not None:
+        from cimcime import inflight
+
+        try:
+            st.local_work = inflight.scan(projects_root)
+        except Exception as exc:  # noqa: BLE001 - recorded in the brief instead
+            st.local_work = [f"scan failed: {type(exc).__name__}"]
     if transcript is not None:
         work = monitor.session_work(transcript)
         st.in_flight, st.background = work["in_flight"], work["background"]
@@ -170,6 +181,8 @@ def _sections(st: HandoffState) -> list[tuple[str, list[str], list[str], bool]]:
         ("Background work with no result yet (will be lost on restart)",
          [] if st.work_known else ["Background work: unknown (no session transcript was found; check running agents yourself)."],
          work or (["none"] if st.work_known else ["unknown"]), False),
+        *([("Uncommitted or unpushed work in local clones/worktrees (a restart hides it; commit, push or finish it)", [],
+            st.local_work or ["none"], False)] if st.local_work is not None else []),
         ("Unanswered inbound messages (oldest first)", msg_intro, [_message_line(m) for m in st.unanswered] or msg_empty, False),
         ("Open decisions (ADR-0019)", [], decisions or ["none"], False),
         ("Due queue items (pending)", [], [_queue_line(i) for i in due] or ["none"], False),

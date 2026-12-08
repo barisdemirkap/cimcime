@@ -8,6 +8,7 @@ A KeepAlive job must have a PID; a scheduled job (StartInterval/StartCalendarInt
 last exit must be 0. Negative exit codes are signals (-15: the previous instance got SIGTERM, normal after
 a restart while a new PID runs). The doctor essentials (python, git, gh, gh auth, claude, the approval hook
 ...) are added as `doctor`: only the failing required checks are listed. Exit 1 when anything fails.
+`--ci` adds `ci-audit` (every GitHub Actions job must run self-hosted).
 Restarting stays a separate explicit action (`launchctl kickstart`), never done here.
 """
 from __future__ import annotations
@@ -201,12 +202,21 @@ def run(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="cimcime health", description="local launchd services and doctor essentials (read-only)")
     p.add_argument("labels", nargs="*", help="launchd labels (default: every non-vendor LaunchAgent)")
     p.add_argument("--no-doctor", action="store_true", help="skip the doctor essentials")
+    p.add_argument("--ci", action="store_true", help="also run `ci-audit` (network: gh api); hosted-runner jobs fail health")
     p.add_argument("-q", "--quiet", action="store_true", help="only ok, summary and problems (no per-unit lines)")
     a = p.parse_args(argv)
     if sys.platform != "darwin":
         print(json.dumps({"ok": False, "error": "health reads launchd: macOS only"}))
         return 2
     out = gather(a.labels, doctor=not a.no_doctor)
+    if a.ci:
+        from cimcime import ci_audit
+
+        try:
+            out["ci_audit"] = ci_audit.audit(ci_audit.list_repos(ci_audit.DEFAULT_OWNER, run_cmd), run_cmd)
+        except ci_audit.GhError as exc:
+            out["ci_audit"] = {"ok": False, "error": str(exc)}
+        out["ok"] = out["ok"] and out["ci_audit"]["ok"]
     if a.quiet:
         out.pop("units", None)
     print(json.dumps(out, ensure_ascii=False))

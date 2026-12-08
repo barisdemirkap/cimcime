@@ -550,6 +550,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import health
 
         return health.run(argv[1:])
+    if argv[0] == "ci-audit":
+        from cimcime import ci_audit
+
+        return ci_audit.run(argv[1:])
     if argv[0] == "council":
         from cimcime import council
 
@@ -724,7 +728,7 @@ def _handoff_command(argv: list[str]) -> int:
     """handoff [--latest] [--max-tokens N] [--json] (ADR-0022). Without --latest: build the brief from the
     queue, decision log, message log and current session transcript, store it in memory.db (idempotent)
     and print it. With --latest: print the newest stored brief and its age. No model call, no network."""
-    from cimcime import handoff, memory, rotation
+    from cimcime import handoff, inflight, memory, rotation
     from cimcime.workqueue import state_dir
 
     s = rotation.Settings.load()
@@ -754,7 +758,8 @@ def _handoff_command(argv: list[str]) -> int:
     path = rotation.main_transcript()
     st = handoff.gather(state_dir(), default_path(), path, session_id=rotation.session_id_of(path) if path else None,
                         context_tokens=rotation.context_tokens(path) if path else None,
-                        outbound_count=s.outbound_count, promise_window_h=s.promise_window_h)
+                        outbound_count=s.outbound_count, promise_window_h=s.promise_window_h,
+                        projects_root=inflight.configured_root())
     out = handoff.write(memory.default_path(), st, args.max_tokens)
     print(json.dumps(out, ensure_ascii=False) if args.as_json else out["brief"])
     return 0
@@ -820,7 +825,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
-    "pr-wait", "deploy-verify", "verify-work", "health", "profile", "unpark-agents",
+    "pr-wait", "deploy-verify", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

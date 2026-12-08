@@ -37,6 +37,10 @@ TASK_CHARS = 200
 NOTE_CHARS = 500
 MESSAGE_CHARS = 300
 CUT_RESERVE_CHARS = 400  # room kept for the "Cut" section
+# A restart this soon after a brief is the restart the brief was written for: the continuity driver stores
+# a brief stamped with its pass time and then nudges at that same time (the stored ISO time can round a
+# microsecond below it). It must not mark that brief as stale.
+SAME_RESTART_SLACK_S = 1.0
 
 
 @dataclass
@@ -267,7 +271,8 @@ def verify(memory_path: Path, summary_id: int, active_ids: list[int], expected: 
 def restarts_after(state_dir: Path, since: float) -> int | None:
     """Session restarts recorded after `since`, read-only: successful rotations in rotation.log plus the
     continuity driver's nudges (its state keeps 24 h). Watchdog, deploy and manual restarts leave no
-    record here, so this is a lower bound. None when the driver state cannot be read."""
+    record here, so this is a lower bound. None when the driver state cannot be read. Restarts within
+    SAME_RESTART_SLACK_S after `since` are the one the brief was written for and are not counted."""
     from cimcime import rotation
 
     try:
@@ -276,6 +281,7 @@ def restarts_after(state_dir: Path, since: float) -> int | None:
         nudges = []
     except (OSError, ValueError, AttributeError):
         return None
+    since += SAME_RESTART_SLACK_S
     n = sum(1 for t in nudges if isinstance(t, (int, float)) and t > since)
     return n + sum(1 for r in rotation.rotations(state_dir) if r["at"] > since)
 

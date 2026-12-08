@@ -38,3 +38,12 @@ its Claude permissions must be in the committed `.claude/settings.json`, not `se
 - Run the deploy job against the user's existing working clone instead of a separate runner
   checkout — rejected: creates two copies of the repo to keep straight on one machine, for no
   real benefit over the standard pattern.
+
+## Update (decision 913/914): self-hosted-only CI
+
+Every GitHub Actions job in the owner's repos, including `tests.yml`, now runs on the self-hosted
+runner (`runs-on: self-hosted`); never GitHub-hosted ubuntu/macos/windows, because the included
+hosted minutes are exhausted. The earlier statement that `tests.yml` stays on hosted runners no longer
+holds. `tests.yml` is a single macOS job; the Windows-only parse of `install.ps1` was dropped
+(`pwsh` is not installed on the runner). A repo needs its own runner registered on the Mac before its
+workflows can run.

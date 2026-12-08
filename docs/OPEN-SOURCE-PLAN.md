@@ -17,7 +17,7 @@ Work is done phase by phase, resumable across sessions. Tick boxes as phases com
 - [ ] Replace macOS-only launchd + bash watchdog with a Python watchdog.
 - [ ] Service installers: launchd (macOS), systemd user unit (Linux), Task Scheduler (Windows), behind one `cimcime service install`.
 - [x] Python-only CLI entrypoint (`cimcime ...`), no bash dependency.
-- [x] CI matrix: ubuntu, macos, windows.
+- [x] CI matrix: ubuntu, macos, windows. (Superseded: CI is self-hosted-only, macOS, see ADR-0011.)
 
 ## Phase 3 - Easy install and onboarding
 - [ ] `pipx install cimcime` / `uv tool install`, plus one-line install scripts (sh and PowerShell).

@@ -76,6 +76,23 @@ def test_untagged_with_explicit_model_passes_through(verdict):
     assert _decide(description="Fix the parser", model="opus") is None
 
 
+def test_explicit_fable_becomes_opus_when_fable_off(verdict, monkeypatch):
+    monkeypatch.setenv("CIMCIME_FABLE", "off")
+    spec = _spec(_decide(description="Fix the parser", model="fable", prompt="p"))
+    assert spec["permissionDecision"] == "allow"
+    assert spec["updatedInput"] == {"description": "Fix the parser", "model": "opus", "prompt": "p"}
+
+
+def test_explicit_fable_passes_when_fable_on(verdict, monkeypatch):
+    monkeypatch.setenv("CIMCIME_FABLE", "on")
+    assert _decide(description="Fix the parser", model="fable", prompt="p") is None
+
+
+def test_explicit_sonnet_passes_when_fable_off(verdict, monkeypatch):
+    monkeypatch.setenv("CIMCIME_FABLE", "off")
+    assert _decide(description="Fix the parser", model="sonnet", prompt="p") is None
+
+
 def test_bad_tag_denies(verdict):
     assert _spec(_decide(description="[nonsense] x"))["permissionDecision"] == "deny"
 

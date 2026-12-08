@@ -7,6 +7,10 @@ the service is running; terminal AND transcript idle >= IDLE_MIN (any activity =
 restart, running background agents must not be killed); usage verdict normal/watch and fresh;
 a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
 cooldowns (1 per 20 min, 30 per 24 h, and 10 min for a new session to show activity).
+Before a nudge restarts the session, a fresh handoff brief is stored (the `cimcime handoff` path), so
+the new session's `handoff --latest` reads the state the killed session left, not an old brief.
+Storing never blocks the restart: a failure is logged (`brief=error:...`) and the restart goes on.
+Rotation restarts store and verify their own brief (rotation.tick).
 Every pass appends one line to continuity.log.
 """
 from __future__ import annotations
@@ -152,6 +156,7 @@ def run_once(
     feed: Callable[[], dict] | None = None,
     lag: Callable[[], object] | None = None,
     health: Callable[[], object] | None = None,
+    brief: Callable[[Path, float], int] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -184,7 +189,9 @@ def run_once(
     except QueueCorrupt:
         # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
         decision, reason, queue_unreadable = "error", "queue-unreadable", True
+    brief_note = ""
     if decision == "nudge" and not dry_run:
+        brief_note = " " + _store_brief(brief or store_handoff_brief, d, now)
         if restart():
             nudges.append(now)
         else:
@@ -212,7 +219,7 @@ def run_once(
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
     due = "?" if queue_unreadable else len(queue.due(now))
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={due} preds[{_fmt_trace(trace)}] {refreshed}{stall}"
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={due} preds[{_fmt_trace(trace)}] {refreshed}{brief_note}{stall}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -440,6 +447,28 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
     if reason == "no-activity-data":
         return False, f"driver is blind: decision={decision} reason=no-activity-data (no terminal log or session transcript found from {Path.cwd()})"
     return True, f"decision={decision} reason={reason.split()[0]}"
+
+
+def store_handoff_brief(directory: Path, now: float) -> int:
+    """Store a handoff brief exactly as `cimcime handoff` does (same sources, settings and memory.db),
+    stamped with `now` so the nudge that follows is the restart it was written for. Returns the summary id."""
+    from cimcime import handoff, memory
+
+    s = rotation.Settings.load()
+    path = rotation.main_transcript()
+    st = handoff.gather(directory, default_path(), path, now,
+                        session_id=rotation.session_id_of(path) if path else None,
+                        context_tokens=rotation.context_tokens(path) if path else None,
+                        outbound_count=s.outbound_count, promise_window_h=s.promise_window_h)
+    return int(handoff.write(memory.default_path(), st, s.brief_max_tokens)["summary_id"])
+
+
+def _store_brief(store: Callable[[Path, float], int], directory: Path, now: float) -> str:
+    """Log fragment for the brief stored before a nudge. Never raises: the restart must go on."""
+    try:
+        return f"brief=summaries#{store(directory, now)}"
+    except Exception as e:  # noqa: BLE001 - a brief failure must never block the restart
+        return f"brief=error:{type(e).__name__}"
 
 
 def _rotation(trace: dict, check: Callable[[bool], tuple[str, bool]], dry_run: bool) -> bool:

@@ -1052,3 +1052,61 @@ def test_agent_file_and_handoff_docstring_match_adr_0023():
     assert "creates no new kind of outbound message" in agent
     assert "worker-daily-cap" in agent and "--not-before <resets_at>" in agent
     assert "awaiting the owner" in handoff.__doc__ and "8. deferred queue items" in handoff.__doc__
+
+
+# --- handoff brief before a nudge restart ------------------------------------------------------------
+
+
+def test_nudge_stores_a_brief_before_restarting(env):
+    order = []
+
+    def brief(d, now):
+        order.append(("brief", d, now))
+        return 42
+
+    def restart():
+        order.append(("restart",))
+        return True
+
+    files = [_file(env.tmp, "act.out", 30)]
+    line = continuity.run_once(env.dir, NOW, unanswered=lambda: None, activity_files=lambda: files,
+                               usage=lambda: NORMAL, running=lambda: True, restart=restart, brief=brief)
+    assert order == [("brief", env.dir, NOW), ("restart",)]
+    assert "decision=nudge" in line and "brief=summaries#42" in line
+    assert "brief=summaries#42" in (env.dir / "continuity.log").read_text()
+
+
+def test_brief_failure_still_restarts_and_is_logged(env):
+    def brief(d, now):
+        raise RuntimeError("memory.db locked")
+
+    line = env.go(brief=brief)
+    assert env.restarts == 1 and "decision=nudge" in line and "brief=error:RuntimeError" in line
+
+
+def test_no_brief_without_a_nudge_or_on_dry_run(env):
+    calls = []
+    env.idle_min = 2  # busy: no nudge
+    line = env.go(brief=lambda d, now: calls.append(now) or 1)
+    assert "decision=skip" in line and "brief=" not in line and not calls
+    env.idle_min = 30
+    line = env.go(dry_run=True, brief=lambda d, now: calls.append(now) or 1)
+    assert "reason=dry-run" in line and not calls and env.restarts == 0
+
+
+def test_default_brief_is_stored_in_memory_and_not_flagged_stale_by_its_own_nudge(env):
+    from cimcime import handoff, memory
+
+    line = env.go()  # default store_handoff_brief, memory.db isolated by conftest
+    assert env.restarts == 1 and "brief=summaries#" in line, line
+    sid = int(line.split("brief=summaries#")[1].split()[0])
+    text = handoff.latest_text(memory.default_path(), NOW + 300, state_dir=env.dir)
+    assert text.startswith(f"[summaries#{sid},") and "0 restarts recorded since" in text
+    assert "queue#" in text and "do the thing" in text
+    # a later nudge does count
+    line = env.go(now=NOW + continuity.COOLDOWN_S + 60)
+    assert "decision=nudge" in line
+    st = json.loads((env.dir / "continuity.state.json").read_text())
+    assert len(st["nudges"]) == 2
+    text = handoff.latest_text(memory.default_path(), NOW + continuity.COOLDOWN_S + 120, state_dir=env.dir)
+    assert "0 restarts recorded since" in text  # the newest brief is the one the second nudge wrote

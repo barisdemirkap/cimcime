@@ -1,38 +1,86 @@
 # UI skills
 
-Third-party UI skills integrated for Cimcime agents. Both sources are treated as untrusted data:
-no install script, hook or binary from either repo is run. Status of the Impeccable part:
-**not yet run, pending review.**
+How Cimcime agents review and fix web UI: four adapted skills, one planned detector and one planned
+reviewer role. Third-party sources are treated as untrusted data: no install script, hook or binary
+from either repo is run. Impeccable status: **not yet run, pending owner approval.**
 
-## Emil Kowalski skills (integrated, MIT)
+## Emil Kowalski skills (integrated, MIT, modified by Cimcime)
 
 Source: https://github.com/emilkowalski/skills, commit `f2a50de0df80919bea4a498af1c7d2b38bce5ebf`.
-Copied unmodified into `.claude/skills/<name>/` with the MIT `LICENSE`; see
-`.claude/skills/NOTICE-emilkowalski.md`. All files were read in full and contain only design
-guidance (no URL fetches, settings changes or exfiltration instructions, no hooks).
+Copied into `.claude/skills/<name>/` with the MIT `LICENSE`, then adapted; the change list is in
+`.claude/skills/NOTICE-emilkowalski.md`. All files were read in full and contain only design guidance
+(no URL fetches, settings changes, exfiltration instructions or hooks).
 
-| Skill | Use it for |
-| --- | --- |
-| `fix-layout-shift` | Find and fix content that jumps on load or after interaction (fonts, images, async data, hydration). Ships `scripts/shifts.cjs`, a Playwright script. |
-| `review-animations` | Review motion code against a craft bar (easing, duration, origin, reduced motion). Marked `disable-model-invocation`: user-invoked only. |
-| `gestures` | Drag, swipe and sheet interactions (track phase vs release phase, interruptibility). |
-| `break-ui` | Stress-test a component with worst-case data behind a dev-only toggle; report what broke. |
+| Skill | Use it for | Review-only mode |
+| --- | --- | --- |
+| `break-ui` | Worst-case data (long, short, missing, 0/1/1,000, Turkish locale) against a component; report what broke | `review only`: fixtures stay outside the repo |
+| `fix-layout-shift` | Content that jumps on load or after interaction (fonts, images, async data, hydration, locale) | `audit only`: Phases 1-4, no code change |
+| `review-animations` | Motion code against a craft bar plus reduced motion, flashing and low-end Android. User-invoked (`disable-model-invocation`); an agent brief names the file to read | Always review-only |
+| `gestures` | Building or reviewing drag, swipe, sheet and hold interactions, with keyboard and no-drag alternatives | "Reporting findings" section |
 
-Notes:
-- `fix-layout-shift` asks the agent to `npm i -D playwright-core` and `npx playwright-core install ffmpeg`,
-  run Chrome against a dev server, and have the user sign in themselves. Do not do this
-  unprompted. `shifts.cjs` makes no network calls itself (it loads the configured `baseURL` in Chrome
-  and runs `ffmpeg` with fixed arguments for `compare`). It was copied but never executed here.
-- Sibling skills they cross-reference (`emil-design-eng`, `choreograph`, `animation-performance`,
-  `pick-ui-library`) are not included; the references simply dangle.
-- Each skill starts with a fixed "I'm ready..." greeting when invoked without a question.
+What the adaptation added to all four:
 
-### When Cimcime and agents use them
+- **Evidence per finding:** `file:line` or a screenshot/recording path, marked measured or inferred,
+  a severity on the UX Reviewer 0-4 scale, a WCAG criterion where one applies, and a fix.
+- **Accessibility (WCAG 2.2 AA):** `prefers-reduced-motion` and vestibular safety, keyboard and focus,
+  dragging alternatives (2.5.7), target size (2.5.8: 24px floor, 44px aim, 48px for FarmWatch).
+- **Turkish locale:** long words and legal names, dotted/dotless i casing, `tr-TR` numbers, dates,
+  percent and plurals, `latin-ext` font subset.
+- **Low-end Android:** 360px width, 4x-6x CPU throttling, expensive paint and layer rules.
+- **No unprompted installs:** `fix-layout-shift` needs `playwright-core` and Playwright's `ffmpeg`
+  only for its video script (`scripts/shifts.cjs`, copied but never executed here; it makes no network
+  calls itself). Agents ask the owner first and otherwise use the no-install path. Adding a UI
+  library (`gestures`) is likewise an owner decision.
 
-- First target: **Medici web UI review, read-only.** Use `break-ui` and `review-animations` in
-  audit mode (`audit only` for layout shift): report findings, change no code.
-- **FarmWatch**: only after its freeze is lifted. Until then, no runs against it.
-- Fixes, installing Playwright and recording video are separate, explicit tasks, never part of a review.
+## How the pieces fit
+
+| Piece | Kind | Finds | Status |
+| --- | --- | --- | --- |
+| axe-core + Lighthouse | Deterministic tools | Machine-checkable WCAG failures (about 57% of real issues) | Planned with the UX Reviewer |
+| Impeccable `detect` | Static detector (Rust binary) | Rule violations in source files (leads to confirm) | Not run; needs owner approval (below) |
+| The four skills | Agent procedures | Worst-case data breaks, layout shift, motion and gesture problems, with causes and fixes | Integrated |
+| UX Reviewer | Agent role (review-only) | Nielsen heuristics on real tasks, manual WCAG 2.2 pass, TR/EN copy | Planned (scope: `~/Projects/ux-agents-scope-2026-12-05.md`) |
+
+Order of a review: deterministic tools first (axe, Lighthouse, and Impeccable once approved), then the
+skills for what tools cannot see, then the UX Reviewer's heuristic and copy pass. The UX Reviewer owns
+the single report: it merges skill findings into its own list, drops duplicates of tool findings, and
+keeps its rules (at most 2 pages, severity 0-4, screenshot or `file:line` per finding, a fix of at most
+1 day, spot-check of the top 10). Skills never replace the manual WCAG pass or real-user tests.
+Impeccable output is a lead, not a finding: each item enters the report only after an agent confirms
+it in the code or on screen.
+
+Fixes are separate work: one issue and one small PR per accepted finding, with before/after evidence.
+Installs, Playwright video and any Impeccable run are separate, explicit owner approvals.
+
+## Usage plan: Medici first
+
+Medici today (`~/Projects/medici`, PoC branches in `~/Projects/medici-*`) is a Python PoC with a CLI
+and **no web UI code yet**. Its first UI is the thin localhost page in `docs/mvp0-spec.md` (Phase B):
+ask box, answer with expandable sources, audit table with filter and CSV export, access admin form;
+one static page, no framework build, Turkish and English users.
+
+1. **Before the page exists:** put the skills' rules into its build brief instead of reviewing later:
+   `lang` set per language, `Intl` formatting with `tr-TR`, `tabular-nums` and `table-layout: fixed`
+   on the audit table, reserved space for the answer and sources, no decorative motion, every control
+   keyboard-reachable with a 24px minimum target.
+2. **When the page lands (review-only, local run with the synthetic demo corpus, no real data):**
+   - `break-ui review only` on the audit table and the answer view: Turkish legal names, long document
+     titles, `tr-TR` amounts and dates, 0/1/1,000 audit rows, refusal and error states.
+   - `fix-layout-shift audit only` on the ask flow: the answer arriving, sources expanding, the table
+     filtering, the language switch. No-install path first.
+   - `review-animations` only if the page has motion; expected result is "little or none".
+   - `gestures` does not apply (no drag or sheet UI) until a mobile surface exists.
+3. **Report:** findings go into the UX Reviewer report or, until that role runs, GitHub issues
+   labelled `needs-triage` with the evidence attached.
+4. **Then, as separate approved tasks:** fixes, the Playwright video run, an Impeccable `detect` run.
+
+**FarmWatch phone dashboard:** no runs until its freeze is lifted. Then `gestures` and
+`review-animations` matter most (alarm acknowledge must have a plain 48px button, alarm states must
+not flash more than 3 times a second (aim for 1Hz or none) or rely on motion alone), plus `fix-layout-shift` at 360px on a throttled
+connection. Alarm copy and the alarm path change only with the owner's sign-off.
+
+**Customer website-building bot (planned):** uses the same four skills as a pre-delivery check on the
+sites it builds, in fix mode inside its own workspace; the install and evidence rules still apply.
 
 ## Impeccable (not integrated; investigation only)
 

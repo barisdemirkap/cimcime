@@ -1,5 +1,7 @@
 # Layout Shift Catalog
 
+> Based on emilkowalski/skills (MIT). The sections "Locale (Turkish first)", "Low-end phones" and "Accessibility of fixes" were added by Cimcime.
+
 Causes of layout shift, grouped by what arrives or changes late. Each row says how the shift shows up in the report or video, why it happens, and the fix. Every fix follows the same rule: make the final size known before the content arrives.
 
 The report names the element that *moved*. The cause is usually something above it or beside it that *changed size*. Look up the cause, not the element that moved.
@@ -111,6 +113,18 @@ The hidden bold copy, for tabs and nav links:
 }
 ```
 
+## Locale (Turkish first)
+
+Run every flow in each UI language. Turkish strings are often longer than English and use glyphs outside basic Latin.
+
+| You see | Cause | Fix |
+| --- | --- | --- |
+| Words with `ğ ş ı İ` render in a different font, or text reflows late on Turkish pages only | Web font loaded with the `latin` subset only; Turkish letters need `latin-ext`, which arrives later or never | Load the `latin-ext` subset (or a full file) with the same preload and matched fallback as the base subset |
+| A button or tab resizes or wraps when the language switches, or mid-action in Turkish only (`Kaydet` -> `Kaydediliyor...`) | Width tuned to the English label | Widest-label technique above with every language's labels; size from content with `min-width`, never a fixed `width` |
+| A column or card stretches for one row | A long unbreakable Turkish word (`Değerlendirilmemektedir`, `Yetkilendirilmemiş`) or a legal company name | `min-width: 0` on the text column plus `overflow-wrap: anywhere`; do not rely on `hyphens: auto` for Turkish |
+| Amounts or dates change length after hydration (`1,284.50` -> `1.284,50`, `12/08/2026` -> `08.12.2026`) | Server formats with `en`, client with `tr-TR` | One locale on both sides via `Intl.NumberFormat`/`Intl.DateTimeFormat`, plus `tabular-nums` |
+| An uppercase label changes width after load (`SIPARIŞ` -> `SİPARİŞ`) | `text-transform: uppercase` without `lang="tr"`, later corrected in JS | Set `lang="tr"` on `<html>` on the server so CSS uppercases `i` to `İ` from first paint |
+
 ## Interaction states
 
 | You see | Cause | Fix |
@@ -178,6 +192,29 @@ The server renders one layout, the client renders another, and the user watches 
 | --- | --- | --- |
 | Elements around an animating element move during the animation | Animating `height`, `width`, `top`, `margin`, or `padding` moves its neighbors | `transform` and `opacity` for motion that shouldn't affect layout. If the neighbors *should* move (an accordion), that's expected movement, not a shift |
 | A sticky header changes height when it becomes sticky, shifting content under it | Header shrinks or grows on scroll | Keep the header's in-flow height constant; scale its contents with `transform` |
+
+## Low-end phones
+
+Most shifts last longer and are easier to hit on a slow device, so test with 4x-6x CPU throttling at 360px.
+
+| You see | Cause | Fix |
+| --- | --- | --- |
+| A shift invisible on a laptop lasts a second on the phone | Client rendering and hydration take seconds on a slow CPU, so the placeholder layout stays on screen | Render the final layout on the server; keep above-the-fold content out of client-only components |
+| Content jumps after a long blank or frozen moment | A long task (large bundle parse, big list render) delays the insert | Split the bundle, defer below-the-fold work, virtualize long lists |
+| Late images push content on slow networks only | Dimensions come from the downloaded file | `width`/`height` attributes or `aspect-ratio` on every image |
+
+## Accessibility of fixes
+
+A fix that removes a shift must not create an accessibility failure.
+
+| Fix | Risk | Do instead |
+| --- | --- | --- |
+| Fixed `height` in px to reserve space | Text clips at 200% zoom or with larger text spacing (WCAG 1.4.4, 1.4.12) and at 320px reflow (1.4.10) | `min-height` in `rem` or `lh`; let the box grow |
+| Hidden duplicate labels to reserve width | A screen reader may read every label | `visibility: hidden` (not `opacity: 0`) plus `aria-hidden="true"` on the inactive copies |
+| Reserved line for a form error | The error appears silently | Keep the reserved element in the DOM, link it with `aria-describedby`, announce with `role="alert"` or `aria-live` |
+| Skeletons | Announced as content, or focusable | `aria-busy="true"` on the region, skeleton parts `aria-hidden`; no shimmer under `prefers-reduced-motion` |
+| Fixed or sticky bar instead of an in-flow banner | Covers the focused element (2.4.11) or the content at high zoom | `scroll-padding` equal to the bar height; un-stick it on small or zoomed viewports |
+| Content inserted above the focused or hovered element | The target moves under the finger (mis-tap) | Insert below, or on user action |
 
 ## What the measurement misses
 

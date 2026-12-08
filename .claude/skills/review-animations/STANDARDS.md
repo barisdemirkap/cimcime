@@ -1,6 +1,6 @@
 # Animation Standards Reference
 
-The precise values, curves, and rules behind the review. Cite these in findings instead of approximating. Distilled from Emil Kowalski's design engineering philosophy.
+The precise values, curves, and rules behind the review. Cite these in findings instead of approximating. Distilled from Emil Kowalski's design engineering philosophy (emilkowalski/skills, MIT). The WCAG and vestibular rules under "Accessibility" and the section "Low-end Android" were added by Cimcime.
 
 ## Should it animate? (frequency table)
 
@@ -148,7 +148,7 @@ When a crossfade shows two overlapping states despite tuning easing/duration, ad
 
 ## Stagger
 
-Stagger group entrances; 30–80ms between items. Longer delays feel slow. Stagger is decorative — never block interaction while it plays. For group entrances, follow `../choreograph/SKILL.md` (one entrance per container, non-uniform delays).
+Stagger group entrances; 30–80ms between items. Longer delays feel slow. Stagger is decorative — never block interaction while it plays. One entrance per container, with non-uniform delays (the gaps shrink, as below).
 
 ```css
 .item { opacity: 0; transform: translateY(8px); animation: fadeIn 300ms var(--ease-out) forwards; }
@@ -175,6 +175,29 @@ const closedX = reduce ? 0 : '-100%';
 ```
 
 Reduced motion means fewer and gentler animations, not zero — keep transitions that aid comprehension, remove movement/position changes.
+
+- **What to drop under reduced motion** (vestibular triggers): movement across a large part of the screen, scale or zoom of big surfaces, parallax, scroll-linked or scroll-jacking effects, spinning, bounce and overshoot, auto-playing or looping decoration. Replace with a 150–200ms opacity crossfade. Small essential motion (a spinner, a progress bar) may stay.
+- **Never break the state.** A reduced-motion rule that sets `animation: none` on an element whose keyframes end at `opacity: 1` leaves it invisible. End states must hold without the animation.
+- **Global safety net** only as a fallback, not a substitute for per-component variants: `@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }`
+- **Flashing (WCAG 2.3.1, A):** nothing flashes more than 3 times per second, in any setting. An alarm state blinks at 1Hz or slower, or not at all.
+- **Pause, stop, hide (2.2.2, A):** motion that starts automatically, lasts over 5 seconds and is shown with other content needs a pause control (carousels, tickers, looping illustrations).
+- **Animation from interactions (2.3.3, AAA; treated as required here):** non-essential motion triggered by interaction can be disabled; honoring `prefers-reduced-motion` satisfies it.
+- **Not by motion alone:** a state shown by a pulse or shake also changes text, icon or `aria-live` content (1.4.1, 4.1.3).
+- **Focus:** focus rings appear instantly; `scroll-behavior: smooth` is off under reduced motion; animated content must not move the focused element out of view (2.4.11).
+- **Timing:** content that auto-dismisses (toasts) stays long enough to read in Turkish and English and pauses on hover and focus (2.2.1).
+
+## Low-end Android
+
+Review as if the device were a 4-core phone at 60Hz on a weak network. Verify with DevTools CPU throttling at 4x–6x and a 360px viewport, or a real device; say which.
+
+- **Budget:** 16.7ms per frame; an interaction's visual response within 100ms; INP at or under 200ms. A long task (over 50ms) during an animation is a finding.
+- **Expensive paint:** `backdrop-filter`, `filter: blur()`, large or animated `box-shadow`, animated gradients and big `border-radius` + `overflow: hidden` clips. Prefer a static dim overlay and animate `opacity`.
+- **Layer count:** each `will-change` or 3D transform takes GPU memory. Set `will-change` only while animating; no blanket `will-change` on list rows.
+- **Concurrency:** more than about 5 elements animating at once, or a stagger over a long list, drops frames. Animate the container, or the first screenful only.
+- **Not during load:** entrance animations that run while data is parsing or hydrating will stutter. Use CSS (off main thread) or wait for idle.
+- **Images and video:** no animated GIF for UI motion; no auto-playing video on mobile data.
+- **JS loops:** `requestAnimationFrame`, never `setInterval`; no layout reads inside the loop; passive scroll and touch listeners.
+- **Battery and data:** stop loops when the tab is hidden (`visibilitychange`) or the element is off-screen (`IntersectionObserver`).
 
 ## Debugging (recommend in reviews when feel is uncertain)
 

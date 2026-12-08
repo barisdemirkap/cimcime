@@ -12,6 +12,8 @@
 // saves the session to the storageState file. The password stays in the
 // browser and never passes through this script or the agent running it.
 //
+// Cimcime note: ask the owner before installing anything named below (SKILL.md,
+// Hard Rule 8). Only this comment was added; the code is unmodified upstream.
 // Needs `npm i -D playwright-core`, Google Chrome (CHROME_PATH= for another
 // build), and ffmpeg on the PATH for `compare`.
 //

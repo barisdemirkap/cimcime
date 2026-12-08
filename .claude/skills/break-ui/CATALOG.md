@@ -133,3 +133,25 @@ Not data, but checked the same way: flip to the worst case, then change these.
 | Dark mode | Hardcoded colors, invisible borders and logos |
 | `dir="rtl"` | Icons, chevrons, padding, and the order of trailing actions |
 | Touch device | Hover-only actions (the ••• that appears on hover) are unreachable |
+
+## Turkish locale (added by Cimcime)
+
+Use these whenever the product ships in Turkish; set `lang="tr"` and the `tr-TR` locale while testing. All values are invented.
+
+| Value | Breaks |
+| --- | --- |
+| `Anadolu Endüstriyel Otomasyon Sistemleri Sanayi ve Ticaret Anonim Şirketi` | Legal company names are this long; supplier columns, headers, PDF and e-mail subjects |
+| `Öz-Işık İnş. Taah. San. ve Tic. Ltd. Şti.` | Abbreviated legal name; dots and hyphen as break points, initials logic |
+| `Değerlendirilmemektedir`, `Yetkilendirilmemiş`, `Faturalandırılamadı`, `Kişiselleştirilebilir` | Long agglutinated words with no break point; status badges, buttons, table headers |
+| `Onaya gönder` / `Kaydediliyor...` / `Satın alma talebi oluştur` | UI copy running longer than English ("Submit", "Saving...", "New request"); fixed-width buttons, tabs |
+| `İlker Işık`, `Iğdır`, `Şule Çağrı Öztürk-Güneş` | Dotted and dotless i: initials must be `İI`; `toUpperCase()` gives `ILKER`, `toLowerCase()` of `IŞIK` gives `işik`; sorting must follow `ç ğ ı i ö ş ü` order (`Intl.Collator('tr')`) |
+| `istanbul` under CSS `text-transform: uppercase` | Renders `ISTANBUL` unless the element has `lang="tr"` |
+| `İ` lowercased with a non-Turkish locale | Becomes `i` plus a combining dot (two code points); breaks equality, search, `.length` and slugs |
+| `1.284,50` / `₺12.345.678,90` / `-1.284,50 ₺` | `tr-TR` grouping and decimal are the reverse of `en-US`; totals columns, parsing typed input (`1,5` must be 1.5), CSV export |
+| `%25` | Turkish puts the percent sign first; hand-built `25%` strings are wrong |
+| `08.12.2026`, `8 Aralık 2026 Salı`, `23:30` | Day-first dates, long month and day names, 24-hour clock, week starting Monday; a US parser reads `08.12` as August 12 |
+| `3 fatura` (not `3 faturalar`) | Nouns stay singular after a number; English-shaped plural logic produces wrong Turkish |
+| `{name}'in siparişi` with `Ayşe`, `Ali`, `Umut` | Suffixes follow vowel harmony (`Ayşe'nin`, `Ali'nin`, `Umut'un`); one template is wrong for most names. Rephrase so no suffix attaches to a variable (`Sipariş sahibi: {name}`) |
+| `TR00 0000 0000 0000 0000 0000 00` | IBAN shape (26 characters); unbreakable when stored without spaces, middle-truncation candidate |
+| `0000000000` (10 digits) / `00000000000` (11 digits) | Tax number (VKN) and national ID (TCKN) shapes; fixed-width fields, masking. Never use a real one |
+| `+90 500 000 00 00` | Phone format; wrapping inside the number, `tel:` links |

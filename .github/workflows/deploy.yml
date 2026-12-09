@@ -42,17 +42,21 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          # Reinstalling restarts the session: its in-flight turn and background agents die and the
-          # conversation context is gone (2026-12-04: a docs-only push killed the session 90 s after
-          # the owner gave it instructions). Python code under src/ is picked up by the next CLI call
-          # without a restart, so only what a running session has already loaded needs one: the
-          # agent definitions and settings, the service scripts, and this workflow. Anything that
-          # cannot be judged (force push, missing commit) restarts, and so does a service that is down.
-          restart=true
-          if changed="$(git diff --name-only "$BEFORE" "$AFTER" 2>/dev/null)"; then
-            echo "$changed" | grep -qE '^(\.claude/|scripts/|\.github/workflows/deploy\.yml$)' || restart=false
-          fi
-          launchctl list com.cimcime.telegram-channel 2>/dev/null | grep -q '"PID"' || restart=true
+          # Reinstalling restarts the session: its in-flight turn and background agents die (2026-12-04:
+          # a docs-only push; 2026-12-09: #228, only scripts/restore-backup.sh, killed three agents).
+          # src/cimcime/deploy_guard.py decides: restart only when a file the running session has loaded
+          # changed (.claude/, the installer and its plists, src/cimcime/service.py, this workflow) or the
+          # diff is unknown, always when the service is down; if background agents are running it
+          # defers instead (one queue item, the session restarts itself when idle). A crash = restart.
+          decision="$(uv run --quiet python -m cimcime.cli deploy-restart --before "$BEFORE" --after "$AFTER")" \
+            || decision="restart deploy-restart-failed (safe default)"
+          echo "deploy-restart: $decision"
+          case "$decision" in
+            skip*) restart=false ;;
+            defer*) restart=false
+              echo "::notice::Session restart deferred, background work is running: $decision" ;;
+            *) restart=true ;;
+          esac
           echo "restart=$restart" >> "$GITHUB_OUTPUT"
           echo "restart=$restart"
       - if: steps.scope.outputs.restart == 'true'

@@ -542,6 +542,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import ci_wait
 
         return (ci_wait.run_pr_wait if argv[0] == "pr-wait" else ci_wait.run_deploy_verify)(argv[1:])
+    if argv[0] == "deploy-restart":
+        from cimcime import deploy_guard
+
+        return deploy_guard.run(argv[1:])
     if argv[0] == "verify-work":
         from cimcime import verify_work
 
@@ -825,7 +829,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
-    "pr-wait", "deploy-verify", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
+    "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

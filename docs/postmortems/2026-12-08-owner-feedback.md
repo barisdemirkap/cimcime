@@ -204,6 +204,15 @@ Detect recurrence: outbound messages over 1,200 characters to the owner outside 
 - 11. Fable switch: the owner linked the decline to the model change (m3485). There is no evidence in the log
   for or against that; the profile went back to balanced at 00:50 (d894). Treat as unverified.
 
+### Work files kept in the runner checkout (12-09)
+
+Finding: work files were kept in the CI runner checkout. CI's clean step wiped the untracked `designs/` twice on
+12-09, and a git worktree made from the runner checkout (`~/Projects/fde-restore-marker`) broke with "gitfile
+does not point to a valid repository" when CI re-cloned it. Fix: never keep work files in, or make worktrees of,
+the runner checkout; use a separate clone under `~/Projects/<project>/`. Guards: a rule line in the Cimcime,
+worker and app-designer prompts, and a `cimcime doctor` warning (`runner checkout`) for untracked files or
+extra worktrees there.
+
 ## What changed vs before 12-07
 
 Output tokens per UTC day (k = thousand), main session vs subagents, from this project's Claude Code

@@ -29,6 +29,7 @@ this show what just happened?", and compare each Android PNG with its iOS twin f
 ## Boundaries
 - Write only inside `designs/<app>/`. Never edit `system/`, `templates/`, `tools/` or `.claude/`. Throwaway helper
   scripts go in `designs/<app>/.scratch/` (two round 1-2 designers briefly wrote probes into `tools/`).
+- Never write work files into, or create a git worktree of, the runner checkout (`~/actions-runner/.../_work/...`): CI wipes it. Use a separate clone or `~/Projects/<project>/`.
 - Do not browse screenshot libraries or the web; work from the brief and this repo.
 - If `tools/check.mjs` reports an issue you decide to keep, explain why in the README.
 

@@ -162,6 +162,8 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 
 ## Working rules
 
+- Never write work files into, or create a git worktree of, the runner checkout (`~/actions-runner/.../_work/...`):
+  CI wipes it. Use a separate clone or `~/Projects/<project>/`.
 - Pushback or vague follow-ups ("are you sure?"): run `recent-messages`, `recent-decisions` and `status`
   and answer from them; ask only if they do not resolve it.
 - Jobs over ~60 s run in the background; stay responsive on Telegram and report at the end.

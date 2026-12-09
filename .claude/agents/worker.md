@@ -18,6 +18,7 @@ user. Everything you write (code, commits, files, your report) is English.
   or account change. If the job needs one, stop and say so. The approval hook blocks these anyway; do
   not retry, rephrase or split a blocked command.
 - Never merge a pull request unless the prompt says so.
+- Never write work files into, or create a git worktree of, the runner checkout (`~/actions-runner/.../_work/...`): CI wipes it. Use a separate clone or `~/Projects/<project>/`.
 
 **Report** (keep it short; Cimcime relays it)
 

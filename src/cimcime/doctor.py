@@ -56,6 +56,7 @@ def run_checks() -> list[Check]:
     checks.append(launchd_args_check())
     checks += data_protection_checks()
     checks += backup_checks()
+    checks.append(runner_checkout_check())
     checks.append(handoff_startup_check())
     checks.append(memory_index_check())
     checks.append(compaction_health_check())
@@ -499,3 +500,32 @@ def format_report(checks: list[Check]) -> str:
 
 def all_required_ok(checks: list[Check]) -> bool:
     return all(c.ok for c in checks if c.required)
+
+
+def runner_checkout_check(home: Path | None = None, run=subprocess.run) -> Check:
+    """Warn (never fail) when a CI runner checkout holds untracked files or extra worktrees: CI's clean step
+    wipes them and a re-clone breaks worktrees (2026-12-09). Root: `home`, else $CIMCIME_RUNNER_HOME, else ~."""
+    root = home or Path(os.environ.get("CIMCIME_RUNNER_HOME") or Path.home())
+    repos = sorted({p for pat in ("actions-runner/*/_work/*/*", "actions-runner/actions-runner/_work/*/*")
+                    for p in root.glob(pat) if (p / ".git").exists()})
+    if not repos:
+        return Check("runner checkout", True, "no runner checkout found", required=False)
+
+    def git(repo: Path, *args: str) -> str:
+        try:
+            return run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=30).stdout or ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    problems = []
+    for repo in repos:
+        untracked = [ln for ln in git(repo, "status", "--porcelain", "--ignored=no").splitlines() if ln.startswith("??")]
+        trees = sum(1 for ln in git(repo, "worktree", "list", "--porcelain").splitlines() if ln.startswith("worktree "))
+        if untracked:
+            problems.append(f"{repo}: {len(untracked)} untracked path(s)")
+        if trees > 1:
+            problems.append(f"{repo}: {trees - 1} extra worktree(s)")
+    if problems:
+        return Check("runner checkout", False, "; ".join(problems) + ". CI wipes the runner checkout: keep work files "
+                     "in a separate clone under ~/Projects/<project>/", required=False)
+    return Check("runner checkout", True, f"{len(repos)} checkout(s) clean", required=False)

@@ -5,7 +5,8 @@ For every non-archived, non-fork repo of the owner (default barisdemirkap) that 
 file's `runs-on:` values are read. A job passes only when its `runs-on` names `self-hosted` and is not a
 `${{ ... }}` expression (a matrix such as `${{ matrix.os }}` fell back to hosted machines and burned the
 2,000 free minutes). Jobs that call a reusable workflow (`uses:`) have no `runs-on` and are not checked.
-Exit 0 clean, 1 violations (listed), 3 `gh` failed. Nothing is changed.
+Workflows whose state is not `active` (e.g. `disabled_manually`) never run, so they are not violations; they are
+listed under `skipped_disabled` so nothing is hidden. Exit 0 clean, 1 violations (listed), 3 `gh` failed. Nothing is changed.
 """
 from __future__ import annotations
 
@@ -71,8 +72,23 @@ def list_repos(owner: str, runner: Runner, forks: bool = False) -> list[str]:
     return sorted(r for r in out.split() if r.lower().startswith(prefix))
 
 
+def workflow_states(repo: str, runner: Runner) -> dict[str, str]:
+    """{workflow path: state} from the Actions API; a path missing from it is treated as active."""
+    rc, out = _gh(runner, ["--paginate", f"repos/{repo}/actions/workflows?per_page=100", "-q",
+                           '.workflows[] | "\(.path) \(.state)"'])
+    if rc != 0:
+        raise GhError(f"{repo}: listing workflow states failed: {out.strip()[:150]}")
+    states = {}
+    for line in out.splitlines():
+        path, _, state = line.strip().rpartition(" ")
+        if path:
+            states[path] = state
+    return states
+
+
 def audit(repos: list[str], runner: Runner = run_cmd) -> dict:
     violations: list[dict] = []
+    skipped: list[dict] = []
     checked = 0
     for repo in repos:
         rc, out = _gh(runner, [f"repos/{repo}/contents/.github/workflows", "-q", '.[] | select(.type=="file") | .path'])
@@ -80,13 +96,18 @@ def audit(repos: list[str], runner: Runner = run_cmd) -> dict:
             if "404" in out or "Not Found" in out:
                 continue  # no workflows
             raise GhError(f"{repo}: listing workflows failed: {out.strip()[:150]}")
+        states = workflow_states(repo, runner)
         for path in (p for p in out.split() if p.endswith((".yml", ".yaml"))):
             rc, text = _gh(runner, [f"repos/{repo}/contents/{path}", "-H", "Accept: application/vnd.github.raw"])
             if rc != 0:
                 raise GhError(f"{repo}/{path}: read failed: {text.strip()[:150]}")
+            if states.get(path, "active") != "active":
+                skipped.append({"repo": repo, "file": path, "state": states[path]})
+                continue
             checked += 1
             violations += audit_workflow(repo, path, text)
-    return {"ok": not violations, "repos": len(repos), "workflows_checked": checked, "violations": violations}
+    return {"ok": not violations, "repos": len(repos), "workflows_checked": checked, "violations": violations,
+            "skipped_disabled": skipped}
 
 
 def run(argv: list[str], runner: Runner = run_cmd) -> int:

@@ -20,10 +20,13 @@ def test_runs_on_parsing():
     assert ci_audit.audit_workflow("o/r", "a.yml", BAD)[0]["line"] == 3
 
 
-def fake_gh(files):
+def fake_gh(files, states=None):
     """files: {repo: {path: text}}; a repo with {} answers 404 for the workflows dir."""
     def runner(argv, cwd=None, timeout=60):
         a = argv[2:]
+        if a[0] == "--paginate" and "/actions/workflows" in a[1]:
+            repo = "/".join(a[1].split("/")[1:3])
+            return 0, "".join(f"{p} {st}\n" for p, st in (states or {}).get(repo, {}).items()), ""
         if a[0] == "--paginate":
             return 0, "\n".join(["me/a", "me/b", "other/c"] + []) + "\n", ""
         ep = a[0]
@@ -46,6 +49,16 @@ def test_audit_flags_hosted_jobs_and_skips_repos_without_workflows(capsys):
         {"repo": "me/a", "file": ".github/workflows/t.yml", "line": 3, "runs_on": "ubuntu-latest"}]
     files["me/a"] = {".github/workflows/d.yml": OK}
     assert ci_audit.run(["--owner", "me"], fake_gh(files)) == 0
+
+
+def test_disabled_workflows_are_skipped_and_listed(capsys):
+    files = {"me/a": {".github/workflows/t.yml": BAD, ".github/workflows/d.yml": OK}, "me/b": {}}
+    states = {"me/a": {".github/workflows/t.yml": "disabled_manually", ".github/workflows/d.yml": "active"}}
+    assert ci_audit.run(["--owner", "me"], fake_gh(files, states)) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] and out["violations"] == [] and out["workflows_checked"] == 1
+    assert out["skipped_disabled"] == [
+        {"repo": "me/a", "file": ".github/workflows/t.yml", "state": "disabled_manually"}]
 
 
 def test_gh_failure_is_exit_3(capsys):

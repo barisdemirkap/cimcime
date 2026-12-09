@@ -204,6 +204,43 @@ Detect recurrence: outbound messages over 1,200 characters to the owner outside 
 - 11. Fable switch: the owner linked the decline to the model change (m3485). There is no evidence in the log
   for or against that; the profile went back to balanced at 00:50 (d894). Treat as unverified.
 
+## What changed vs before 12-07
+
+Output tokens per UTC day (k = thousand), main session vs subagents, from this project's Claude Code
+transcripts. Method: a scratch Python script streamed every top-level `*.jsonl` and `*/subagents/agent-*.jsonl`
+line by line, kept the largest `message.usage.output_tokens` per `message.id`, and summed by day and
+`message.model`. "Main session" is every top-level session in the project directory. Input and cache tokens are not counted.
+
+| Day (UTC) | Main session | Sub Opus | Sub Fable | Sub Sonnet | Sub Haiku | Sub total | Sub share |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 12-04 | 452k (Fable 165k, Sonnet 288k) | 1,031k | 172k | 274k | 67k | 1,544k | 77% |
+| 12-05 | 968k (Opus 962k, Fable 7k) | 2,404k | 1,019k | 327k | 73k | 3,824k | 80% |
+| 12-06 | 812k (Opus) | 1,560k | 647k | 512k | 8k | 2,727k | 77% |
+| 12-07 | 564k (Opus) | 1,228k | 631k | 170k | 12k | 2,041k | 78% |
+| 12-08 | 605k (Opus) | 1,111k | 46k | 717k | 8k | 1,881k | 76% |
+
+- The main session has run on Opus since 12-05: commit `7713982` (12-05 01:26 TR) pinned `--model opus` in
+  the launchd template after a reinstall dropped it; the table shows Fable/Sonnet in the main session on
+  12-04 and Opus only from 12-06.
+- Fable was reduced, not introduced, in the window the owner calls "since we switched to Fable": d854
+  (12-07 16:09 TR, owner m3194) dropped Fable; subagent Fable output fell from 631k (12-07) to 46k (12-08).
+  The main session was not on Fable on 12-07 or 12-08.
+- Output tokens did not rise: the total fell every day from 12-05 (4.79M) to 12-08 (2.49M), and the
+  subagent share stayed at 76-80%. The faster limit drain the owner reports (d879, m3326) is therefore not
+  explained by output tokens; input/cache tokens and limit accounting were not measured (unverified).
+- The model profile changed twice on 12-08: economy at 17:08 TR (d886) and back to balanced at 00:50 TR
+  12-09 (d894, d895). Subagent Sonnet output rose to 717k on 12-08, the highest of the five days.
+- The Agent model-picker hook (`model_hook.py`, commit `5ce3ad9`, approved d876 at 08:49 TR 12-08) was not
+  active during the day: the delegation log (`~/.claude/cimcime/delegations.db`) has 4 `agent:` picks from
+  09:00 to 01:59 TR (12-08 06:00-22:59Z) against 157 subagents started in that window, then 14 picks in
+  the next hour. So most 12-08 subagents ran on the model the caller passed or the agent file pinned, not
+  on the picker's choice. Exact registration time (02:23 TR 12-09) is unverified: `~/.claude/settings.json`
+  was edited again at 02:53 TR; the first picks after the gap are at 02:17 and 02:22 TR.
+- The Telegram reply-log hook lead is not confirmed: the channel plist's `--settings` still does not
+  carry it (it is registered in `~/.claude/settings.json`), but the message log has outbound rows in every
+  active hour of 12-07 and 12-08, including 32 in 01:00-01:59 TR 12-09, and the hook is their only writer
+  apart from voice notes. Replies were being logged before 02:23 TR.
+
 ## Proposals that need the owner (nothing below was done by this work)
 
 - P1. Paste the foreseeable allow lines from `docs/agents/permission-readiness.md` into the existing

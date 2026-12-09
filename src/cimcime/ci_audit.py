@@ -75,7 +75,7 @@ def list_repos(owner: str, runner: Runner, forks: bool = False) -> list[str]:
 def workflow_states(repo: str, runner: Runner) -> dict[str, str]:
     """{workflow path: state} from the Actions API; a path missing from it is treated as active."""
     rc, out = _gh(runner, ["--paginate", f"repos/{repo}/actions/workflows?per_page=100", "-q",
-                           '.workflows[] | "\(.path) \(.state)"'])
+                           r'.workflows[] | "\(.path) \(.state)"'])
     if rc != 0:
         raise GhError(f"{repo}: listing workflow states failed: {out.strip()[:150]}")
     states = {}

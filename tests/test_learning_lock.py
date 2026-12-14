@@ -20,7 +20,7 @@ def usage_normal(monkeypatch):
 
 @pytest.fixture
 def mid(monkeypatch):
-    set_usage(monkeypatch, 50)
+    set_usage(monkeypatch, 70)
 
 
 def dead_pid() -> int:
@@ -102,7 +102,7 @@ def test_mid_tier_refuses_second_but_keeps_existing_holders(tmp_path, monkeypatc
     me = os.getpid()
     assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
     assert ll.acquire("carmack", me, tmp_path, now=1010)["granted"]  # low tier: two holders
-    set_usage(monkeypatch, 45)
+    set_usage(monkeypatch, 70)
     r = ll.acquire("columbus", me, tmp_path, now=1020)
     assert not r["granted"] and "tier-single" in r["reason"]
     assert set(r["holders"]) == {"leonardo", "carmack"}  # nobody is killed
@@ -144,7 +144,10 @@ def test_migrates_old_single_holder_format(tmp_path):
 @pytest.mark.parametrize("u", [
     {"verdict": "watch", "seven_day": 10},
     {"verdict": "unknown"},
-    {"verdict": "normal", "seven_day": 60},
+    {"verdict": "normal", "seven_day": 85},
+    {"verdict": "normal", "seven_day": 90},
+    {"verdict": "defer", "seven_day": 10},
+    {"verdict": "stop_dev", "seven_day": 10},
 ])
 def test_usage_refusal(tmp_path, monkeypatch, u):
     monkeypatch.setattr(ll, "_usage", lambda d: u)
@@ -158,7 +161,7 @@ def _race(args):
     done.wait(30)  # stay alive: an exited winner would be a dead pid and fair game for takeover
 
 
-@pytest.mark.parametrize("seven_day,wins", [(30, 2), (50, 1)])
+@pytest.mark.parametrize("seven_day,wins", [(50, 2), (70, 1)])
 def test_concurrent_race_slots(tmp_path, monkeypatch, seven_day, wins):
     set_usage(monkeypatch, seven_day)
     ctx = mp.get_context("fork")  # children inherit the usage mock
@@ -186,3 +189,9 @@ def test_cli_exit_codes(tmp_path, capsys, mid):
     out = json.loads(capsys.readouterr().out)
     assert out["holder"] == "leonardo" and list(out["holders"]) == ["leonardo"] and out["tier"] == "single"
     assert run(["learning-lock", "release", "--system", "leonardo", "--pid", me, *base]) == 0
+
+
+@pytest.mark.parametrize("seven_day,tier", [(30, "low"), (59, "low"), (60, "single"), (84, "single"), (85, "closed")])
+def test_tier_boundaries(tmp_path, monkeypatch, seven_day, tier):
+    set_usage(monkeypatch, seven_day)
+    assert ll.status(tmp_path)["tier"] == tier

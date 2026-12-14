@@ -50,7 +50,13 @@ def test_approval_hook_check_reports_installed_or_not(tmp_path):
     assert not missing.ok and not missing.required and "docs/approval-hook.md" in missing.detail
     cfg = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 -I x/approval_hook.py || exit 2"}]}]}}
     (cwd / ".claude" / "settings.json").write_text(json.dumps(cfg))
-    assert approval_hook_check(home=home, cwd=cwd).ok
+    assert approval_hook_check(home=home, cwd=cwd, windows=False).ok
+    # Windows: a Bash-only matcher leaves the PowerShell tool ungated (ADR-0023)
+    bash_only = approval_hook_check(home=home, cwd=cwd, windows=True)
+    assert not bash_only.ok and "PowerShell" in bash_only.detail
+    cfg["hooks"]["PreToolUse"][0]["matcher"] = "Bash|PowerShell"
+    (cwd / ".claude" / "settings.json").write_text(json.dumps(cfg))
+    assert approval_hook_check(home=home, cwd=cwd, windows=True).ok
     cfg["hooks"]["PreToolUse"][0]["matcher"] = "Read"
     (cwd / ".claude" / "settings.json").write_text(json.dumps(cfg))
     assert not approval_hook_check(home=home, cwd=cwd).ok

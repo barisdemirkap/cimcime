@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PreToolUse hook (Bash matcher) that enforces Cimcime's approval_gate (ADR-0001, ADR-0016).
+"""Claude Code PreToolUse hook (Bash and PowerShell matchers) that enforces Cimcime's approval_gate (ADR-0001, ADR-0016, ADR-0023).
 
 This is a guard against model mistakes, not a security boundary. A same-user process can always
 bypass it (see docs/approval-hook.md for the known bypasses).
@@ -397,9 +397,13 @@ def _strip_prefix(words: list[str]) -> list[str]:
 
 
 def _norm(name: str) -> str:
-    base = os.path.basename(name).lower()
-    if base.endswith(".exe"):
+    # Split on both separators: a Windows path such as C:\Program Files\Git\cmd\git.exe must reduce
+    # to `git` on every OS, not only where os.path knows about backslashes.
+    base = re.split(r"[\\/]", name)[-1].lower()
+    if base.endswith((".exe", ".cmd", ".bat", ".com")):
         base = base[:-4]
+    if base == "py":  # the Windows Python launcher
+        return "python"
     m = re.fullmatch(r"(python|pip|ruby|perl|php|node|lua)[\d.\-]*", base)
     return m.group(1) if m else base
 
@@ -513,6 +517,12 @@ def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: i
         return _shell(args, stdin, depth)
     if base in ("ssh",):
         return _ssh(args, stdin, depth)
+    if base in ("powershell", "pwsh"):
+        return _ps_shell(args, stdin, depth)
+    if base == "cmd":
+        return _cmd_shell(args, depth)
+    if base == "wsl":
+        return _wsl(args, stdin, depth)
     if base in _INTERPRETERS:
         v = _interpreter(base, args, stdin, depth)
         if v:
@@ -589,9 +599,11 @@ def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Ve
     return None
 
 
-_SETTINGS_PATH = re.compile(r"\.claude/(settings[^/\s]*\.json|hooks/)|(^|/)approval_hook\.py$")
+# Either separator and any case: Windows paths are case-insensitive and use backslashes.
+_SETTINGS_PATH = re.compile(r"(?i)\.claude[/\\](settings[^/\\\s]*\.json|hooks[/\\])|(^|[/\\])approval_hook\.py$")
 _READONLY_FOR_TAMPER = frozenset(
-    "cat less more head tail grep egrep fgrep rg ls diff cmp jq wc file stat bat python pytest cimcime".split()
+    "cat less more head tail grep egrep fgrep rg ls diff cmp jq wc file stat bat python pytest cimcime "
+    "get-content select-string get-item get-childitem test-path resolve-path get-filehash get-acl".split()
 )
 
 
@@ -918,6 +930,7 @@ _RULES: dict = {
     "sendmail": _mail, "mail": _mail, "mailx": _mail, "mutt": _mail, "msmtp": _mail, "ssmtp": _mail, "swaks": _mail,
     "s-nail": _mail, "osascript": _osascript, "launchctl": _launchctl, "systemctl": _systemctl, "svc.sh": _svc,
     "scp": _remote_copy, "rsync": _remote_copy, "sftp": _remote_copy,
+    "sc": lambda a, s: _sc_exe(a, s), "schtasks": lambda a, s: _schtasks(a, s),
 }
 for _b in _PUBLISH:
     _RULES[_b] = _publish_rule(_b)
@@ -931,6 +944,574 @@ _helm_pub, _helm_cloud = _publish_rule("helm"), _cloud_rule("helm")
 _RULES["helm"] = lambda a, s: _helm_pub(a, s) or _helm_cloud(a, s)
 _uv_pub = _publish_rule("uv")
 _RULES["uv"] = _uv_pub
+
+
+# --------------------------------------------------------------------------- PowerShell (ADR-0023)
+#
+# Claude Code on Windows runs shell commands through a `PowerShell` tool as well as `Bash`. The
+# commands below are split with a PowerShell-aware parser, mapped to what they really run
+# (aliases, the `&` call operator, Start-Process, Invoke-Expression, powershell -Command, cmd /c,
+# wsl) and then judged by the same rules as Bash, plus rules for PowerShell's own cmdlets.
+
+BLOCK = "\x01"  # marks a literal { script block }: its body is parsed and checked where it stands
+_PS_SQ = "'‘’‚‛"  # PowerShell accepts typographic quotes as quotes
+_PS_DQ = '"“”„'
+_PS_DASHES = "–—―"  # ... and en/em dashes as the parameter dash
+_PS_END = " \t\r\n;|&(){}<>"
+
+
+class _PsParser:
+    """Quote-aware PowerShell splitter: statements, pipelines, ( ) $( ) @( ) groups, { } blocks, here-strings."""
+
+    def __init__(self, s: str, i: int = 0, depth: int = 0):
+        if depth > MAX_DEPTH:
+            raise ParseError("nesting too deep")
+        self.s, self.i, self.depth = s, i, depth
+        self.cmds: list[Cmd] = []
+        self.cur = Cmd()
+
+    def end(self) -> None:
+        if self.cur.words or self.cur.redirs:
+            self.cmds.append(self.cur)
+        self.cur = Cmd()
+
+    def run(self, close: str | None = None) -> None:
+        s, n = self.s, len(self.s)
+        while self.i < n:
+            c = s[self.i]
+            nx = s[self.i + 1 : self.i + 2]
+            if c in " \t\r":
+                self.i += 1
+            elif c == "`" and nx in ("\n", "\r"):
+                self.i += 2 if s[self.i + 1 : self.i + 3] != "\r\n" else 3
+            elif c in "\n;":
+                self.i += 1
+                self.end()
+            elif c == "#":
+                j = s.find("\n", self.i)
+                self.i = n if j < 0 else j
+            elif c == "<" and nx == "#":
+                j = s.find("#>", self.i + 2)
+                if j < 0:
+                    raise ParseError("unterminated block comment")
+                self.i = j + 2
+            elif c == "|":
+                self.i += 2 if nx == "|" else 1
+                self.end()
+            elif c == "&":
+                if nx == "&":
+                    self.i += 2
+                    self.end()
+                elif self.cur.words:  # trailing `&`: run the pipeline as a background job
+                    self.i += 1
+                    self.end()
+                else:  # call operator
+                    self.i += 1
+                    self.cur.words.append("&")
+            elif c in "({":
+                self.i += 1
+                self.i = self._group(self.i, ")" if c == "(" else "}")
+                self.cur.words.append(SUB if c == "(" else BLOCK)
+            elif c in ")}":
+                if c != close:
+                    raise ParseError("unbalanced bracket")
+                self.i += 1
+                self.end()
+                return
+            elif c in "<>":
+                self._redirect()
+            else:
+                w = self._word()
+                if (w.isdigit() or w == "*") and self.i < n and s[self.i] == ">":
+                    continue  # stream number such as the 2 in 2>&1, or *>
+                self.cur.words.append(w)
+        if close:
+            raise ParseError("unclosed bracket")
+        self.end()
+
+    def _group(self, start: int, close: str) -> int:
+        p = _PsParser(self.s, start, self.depth + 1)
+        p.run(close)
+        self.cmds.extend(p.cmds)
+        return p.i
+
+    def _redirect(self) -> None:
+        s, n = self.s, len(self.s)
+        while self.i < n and s[self.i] in "<>":
+            self.i += 1
+        if s[self.i : self.i + 1] == "&":  # 2>&1
+            self.i += 1
+            while self.i < n and s[self.i].isdigit():
+                self.i += 1
+            return
+        while self.i < n and s[self.i] in " \t":
+            self.i += 1
+        if self.i < n and s[self.i] not in _PS_END:
+            self.cur.redirs.append(self._word())
+
+    def _word(self) -> str:
+        s, n = self.s, len(self.s)
+        out: list[str] = []
+        while self.i < n:
+            c = s[self.i]
+            nx = s[self.i + 1 : self.i + 2]
+            if c in _PS_END:
+                break
+            if c == "`":
+                if nx in ("\n", "\r"):
+                    break
+                out.append(nx)
+                self.i += 2
+            elif c in _PS_SQ:
+                self._squote(out)
+            elif c in _PS_DQ:
+                self._dquote(out)
+            elif c == "$" and nx == "(":
+                out.append(SUB)
+                self.i = self._group(self.i + 2, ")")
+            elif c == "$" and nx == "{":
+                j = s.find("}", self.i + 2)
+                if j < 0:
+                    raise ParseError("unterminated ${...}")
+                out.append(s[self.i : j + 1])
+                self.i = j + 1
+            elif c == "@" and nx in ("(", "{"):
+                out.append(SUB)
+                self.i = self._group(self.i + 2, ")" if nx == "(" else "}")
+            elif c == "@" and nx and nx in _PS_SQ + _PS_DQ and not out and self._herestring(out):
+                pass
+            else:
+                out.append(c)
+                self.i += 1
+        return "".join(out)
+
+    def _squote(self, out: list[str]) -> None:
+        s, n = self.s, len(self.s)
+        self.i += 1
+        while True:
+            if self.i >= n:
+                raise ParseError("unterminated quote")
+            c = s[self.i]
+            if c in _PS_SQ:
+                if s[self.i + 1 : self.i + 2] in tuple(_PS_SQ) and s[self.i + 1 : self.i + 2]:
+                    out.append("'")  # '' is a literal quote
+                    self.i += 2
+                    continue
+                self.i += 1
+                return
+            out.append(c)
+            self.i += 1
+
+    def _dquote(self, out: list[str]) -> None:
+        s, n = self.s, len(self.s)
+        self.i += 1
+        while True:
+            if self.i >= n:
+                raise ParseError("unterminated quote")
+            c = s[self.i]
+            nx = s[self.i + 1 : self.i + 2]
+            if c in _PS_DQ:
+                if nx and nx in _PS_DQ:
+                    out.append('"')
+                    self.i += 2
+                    continue
+                self.i += 1
+                return
+            if c == "`":
+                out.append(nx)
+                self.i += 2
+            elif c == "$" and nx == "(":
+                out.append(SUB)
+                self.i = self._group(self.i + 2, ")")
+            else:
+                out.append(c)
+                self.i += 1
+
+    def _herestring(self, out: list[str]) -> bool:
+        """@'...'@ or @"..."@: the opening quote must end its line. Returns False if this is not one."""
+        s = self.s
+        m = re.match(r"@([" + _PS_SQ + _PS_DQ + r"])[ \t]*\r?\n", s[self.i :])
+        if not m:
+            return False
+        quote = m.group(1)
+        body_start = self.i + m.end()
+        end = re.search(r"(?m)^[ \t]*[" + re.escape(quote) + r"]@", s[body_start:])
+        if not end:
+            raise ParseError("unterminated here-string")
+        body = s[body_start : body_start + end.start()].rstrip("\r\n")
+        self.i = body_start + end.end()
+        out.append(body)
+        if quote in _PS_DQ:  # expandable: $( ) inside runs
+            k = 0
+            while (j := body.find("$(", k)) >= 0:
+                p = _PsParser(body, j + 2, self.depth + 1)
+                p.run(")")
+                self.cmds.extend(p.cmds)
+                k = p.i
+        return True
+
+
+def check_powershell(command: str) -> Verdict | None:
+    """Return a Verdict if the PowerShell command crosses an approval gate (or cannot be verified), else None."""
+    return _ps_check_text(command, 0)
+
+
+# .NET and COM routes that a command-line parser cannot follow.
+_PS_DYNAMIC = re.compile(
+    r"(?i)scriptblock\]::create|\bnewscriptblock\b|\.invokescript\s*\(|\.addscript\s*\(|\[powershell\]::create|"
+    r"\bprocess\]?(::|\.)start\s*\(|processstartinfo|wscript\.shell|shell\.application|\bshellexecute"
+)
+_PS_NET_WRITE = re.compile(
+    r"(?i)\.upload(string|data|file|values)(async|taskasync)?\s*\(|\.(post|put|patch|delete|send)async\s*\(|"
+    r"net\.mail\b|smtpclient|net\.sockets|tcpclient|udpclient|clientwebsocket|outlook\.application|"
+    r"\.getrequeststream\s*\("
+)
+_PS_FILE_API = re.compile(
+    r"(?i)\[(system\.)?io\.(file|fileinfo|directory|streamwriter)\]|io\.streamwriter|"
+    r"\.(writealltext|writealllines|writeallbytes|appendalltext|appendalllines|moveto|copyto|delete)\s*\("
+)
+
+
+def _ps_check_text(text: str, depth: int) -> Verdict | None:
+    if depth > MAX_DEPTH:
+        return _unverifiable("nesting too deep")
+    if _PS_DYNAMIC.search(text):
+        return _unverifiable("PowerShell builds or starts code at run time (ScriptBlock::Create, Process.Start, WScript.Shell, ...)")
+    if _PS_NET_WRITE.search(text):
+        return _v(ActionType.THIRD_PARTY_COMMUNICATION, "dotnet-network", ".NET/COM code that uploads, posts, mails or opens sockets is outbound communication.")
+    if _SETTINGS_PATH.search(text) and _PS_FILE_API.search(text):
+        return _v(None, "guard-tamper", "This command touches Claude Code settings or the approval hook itself, which the guard protects.")
+    try:
+        p = _PsParser(text, 0, depth)
+        p.run()
+    except ParseError as exc:
+        return _unverifiable(f"PowerShell parse error ({exc})")
+    for c in p.cmds:
+        v = _ps_check_words(list(c.words), c.redirs, c.stdin, depth)
+        if v:
+            return v
+    return None
+
+
+_PS_KEYWORDS = frozenset(
+    "if elseif else foreach for while do until switch try catch finally return throw trap exit break continue "
+    "begin process end dynamicparam param clean -not !".split()
+)
+_PS_DEFINERS = frozenset({"function", "filter", "workflow", "configuration", "class", "enum"})
+_PS_ASSIGN_OPS = frozenset({"=", "+=", "-=", "*=", "/=", "%=", "??="})
+_PS_ASSIGN = re.compile(r"^(?:\[[^\]]*\])*\$[^\s=]*?(?:[+\-*/%]|\?\?)?=(?!=)(.*)$", re.S)
+_PS_ALIASES = {
+    "iwr": "invoke-webrequest", "irm": "invoke-restmethod", "iex": "invoke-expression", "saps": "start-process",
+    "start": "start-process", "icm": "invoke-command", "sajb": "start-job", "sc": "set-content",
+    "ac": "add-content", "gc": "get-content", "type": "get-content", "cat": "get-content", "ri": "remove-item",
+    "rm": "remove-item", "del": "remove-item", "erase": "remove-item", "rd": "remove-item", "rmdir": "remove-item",
+    "mv": "move-item", "move": "move-item", "mi": "move-item", "cp": "copy-item", "copy": "copy-item",
+    "cpi": "copy-item", "ni": "new-item", "rni": "rename-item", "ren": "rename-item", "clc": "clear-content",
+    "spsv": "stop-service", "sasv": "start-service", "echo": "write-output", "write": "write-output",
+    "%": "foreach-object", "foreach": "foreach-object", "?": "where-object", "where": "where-object",
+    "sls": "select-string", "gci": "get-childitem", "dir": "get-childitem", "ls": "get-childitem",
+    "gi": "get-item", "ii": "invoke-item",
+}
+_PS_SERVICE_WRITE = frozenset(
+    "stop-service restart-service start-service set-service new-service remove-service suspend-service "
+    "resume-service register-scheduledtask unregister-scheduledtask disable-scheduledtask enable-scheduledtask "
+    "stop-scheduledtask start-scheduledtask set-scheduledtask".split()
+)
+_PS_CLOUD = re.compile(
+    r"^(?!(get|test|find|show|measure|resolve|select|format|out|compare|search|wait|watch|convertto|convertfrom)-)"
+    r"[a-z]+-(az|ec2|s3|iam|cfn|ecs|eks|rds|ddb|sqs|sns|ssm|kms|efs|elb2?|r53|gce|gcs)[a-z0-9]"
+)
+
+
+def _ps_check_words(words: list[str], redirs: list[str], stdin: list[str], depth: int) -> Verdict | None:
+    if depth > MAX_DEPTH:
+        return _unverifiable("nesting too deep")
+    words = [("-" + w[1:]) if w[:1] in _PS_DASHES else w for w in words if w != "--%"]
+    while words:  # keywords, definitions and assignments lead to the command they run
+        w0 = words[0]
+        if w0.lower() in _PS_KEYWORDS:
+            words = words[1:]
+        elif w0.lower() in _PS_DEFINERS:
+            words = words[2:]
+        elif len(words) > 1 and words[1] in _PS_ASSIGN_OPS and re.match(r"^(\[[^\]]*\])*\$", w0):
+            words = words[2:]
+        elif m := _PS_ASSIGN.match(w0):
+            words = ([m.group(1)] if m.group(1) else []) + words[1:]
+        else:
+            break
+    if not words:
+        return None
+    name = words[0]
+    if name in ("&", "."):
+        if len(words) < 2:
+            return _unverifiable("a call operator with nothing to call")
+        name, words = words[1], words[1:]
+        if name == BLOCK:
+            return None  # `& { ... }`: the block body was parsed and is checked on its own
+        if SUB in name or "$" in name:
+            return _unverifiable("the call operator runs a command named by a variable or expression")
+    elif name[:1] in "$[-!" or SUB in name or BLOCK in name or re.search(r"[\s*?\[{}]", name):
+        # An expression (variable, type, group, quoted string), not a command. Any command inside a
+        # group was parsed and is checked on its own; only a redirect target is left to check.
+        return _tamper("write-output", [], redirs)
+    low = re.split(r"[\\/]", name)[-1].lower()
+    native = low.endswith((".exe", ".cmd", ".bat", ".com"))
+    canon = low if native else _PS_ALIASES.get(low, low)
+    args = words[1:]
+
+    v = None
+    if canon in ("invoke-webrequest", "invoke-restmethod"):
+        v = _ps_http(args)
+    elif canon in ("curl", "wget"):  # Windows PowerShell 5.1: aliases of Invoke-WebRequest; pwsh: the real tools
+        v = _ps_http(args) or _RULES[canon](args, stdin)
+    elif canon == "invoke-expression":
+        return _ps_iex(args, depth)
+    elif canon == "start-process":
+        v = _ps_start_process(args, depth)
+    elif canon.startswith("send-"):
+        v = _v(ActionType.THIRD_PARTY_COMMUNICATION, "ps-send", f"`{canon}` sends a message to real third parties.")
+    elif canon.startswith("publish-"):
+        v = _v(ActionType.PRODUCTION_DEPLOY, "package-publish", f"`{canon}` publishes a module, script or app.")
+    elif canon in _PS_SERVICE_WRITE:
+        v = _ps_service(canon, args)
+    elif _PS_CLOUD.match(canon):
+        gate = ActionType.PRODUCTION_DEPLOY if canon.startswith(("install-", "deploy-")) else ActionType.SPEND_OR_ACCOUNT_CHANGE
+        v = _v(gate, "cloud-cmdlet", f"`{canon}` can deploy to production or spend/modify real cloud resources. Only Get-/Test-style cmdlets are routine.")
+    if v:
+        return v
+    # Native programs and everything else: the shared rules (git, gh, npm, cloud CLIs, tamper, ...).
+    return _check_words([name if native else canon, *args], redirs, stdin, depth + 1)
+
+
+def _ps_name(a: str) -> str | None:
+    """`-Method:Post` -> 'method'; not a parameter -> None."""
+    if len(a) < 2 or a[0] != "-" or a[1] == "-":
+        return None
+    return a[1:].split(":", 1)[0].lower()
+
+
+def _ps_value(args: list[str], i: int) -> tuple[str, int]:
+    if ":" in args[i]:
+        return args[i].split(":", 1)[1], i + 1
+    return (args[i + 1] if i + 1 < len(args) else ""), i + 2
+
+
+def _is(name: str, full: str, min_len: int = 2) -> bool:
+    return len(name) >= min_len and full.startswith(name)
+
+
+_IWR_VALUE_PARAMS = (
+    "uri", "url", "method", "body", "infile", "outfile", "headers", "contenttype", "useragent", "websession",
+    "sessionvariable", "credential", "proxy", "proxycredential", "timeoutsec", "maximumredirection",
+    "maximumretrycount", "retryintervalsec", "transferencoding", "certificate", "certificatethumbprint", "form",
+    "custommethod", "authentication", "token", "sslprotocol", "httpversion", "connectiontimeoutseconds",
+    "operationtimeoutseconds", "responseheadersvariable", "statuscodevariable", "maximumfollowrellink", "unixsocket",
+)
+_READ_METHODS = ("GET", "HEAD", "OPTIONS", "DEFAULT", "TRACE")
+
+
+def _ps_http(args: list[str]) -> Verdict | None:
+    if _COMM_ENDPOINT.search(" ".join(args)):
+        return _v(ActionType.THIRD_PARTY_COMMUNICATION, "http-comm-endpoint", "That endpoint sends messages to real third parties.")
+    if any(re.match(r"^@\w", a) for a in args):
+        return _unverifiable("web request parameters come from a splatted variable")
+    write, urls, i = False, [], 0
+    while i < len(args):
+        name = _ps_name(args[i])
+        if name is None:
+            urls.append(args[i])
+            i += 1
+            continue
+        if _is(name, "method") or _is(name, "custommethod"):
+            val, i = _ps_value(args, i)
+            write |= SUB in val or "$" in val or val.strip("'\"").upper() not in _READ_METHODS
+        elif _is(name, "body", 1) or _is(name, "infile") or _is(name, "form", 3):
+            write = True
+            i = _ps_value(args, i)[1]
+        elif name in ("uri", "url", "ur"):
+            val, i = _ps_value(args, i)
+            urls.append(val)
+        elif any(_is(name, p) for p in _IWR_VALUE_PARAMS):
+            i = _ps_value(args, i)[1]
+        else:
+            i += 1
+    if not write:
+        return None
+    hosts = _hosts(urls)
+    if hosts and all(_LOOPBACK.match(h) for h in hosts):
+        return None
+    return _v(ActionType.THIRD_PARTY_COMMUNICATION, "http-write", "A POST/PUT/PATCH/DELETE (or upload) to a non-local host is outbound communication.")
+
+
+def _ps_iex(args: list[str], depth: int) -> Verdict | None:
+    words = [a for a in args if not (_ps_name(a) and _is(_ps_name(a), "command", 1))]
+    if not words:
+        return _unverifiable("Invoke-Expression evaluates code from the pipeline")
+    text = " ".join(words)
+    if SUB in text or BLOCK in text or "$" in text:
+        return _unverifiable("Invoke-Expression of a value built from a variable or expression")
+    return _ps_check_text(text, depth + 1)
+
+
+_SAPS_VALUE_PARAMS = ("credential", "workingdirectory", "redirectstandarderror", "redirectstandardinput",
+                      "redirectstandardoutput", "windowstyle", "verb", "environment")
+
+
+def _ps_start_process(args: list[str], depth: int) -> Verdict | None:
+    file = argl = None
+    pos: list[str] = []
+    i = 0
+    while i < len(args):
+        name = _ps_name(args[i])
+        if name is None:
+            pos.append(args[i])
+            i += 1
+        elif _is(name, "filepath", 1) or name in ("path", "pspath"):
+            file, i = _ps_value(args, i)
+        elif _is(name, "argumentlist", 1) or name == "args":
+            argl, i = _ps_value(args, i)
+        elif any(_is(name, p) for p in _SAPS_VALUE_PARAMS):
+            i = _ps_value(args, i)[1]
+        else:
+            i += 1
+    if file is None and pos:
+        file = pos.pop(0)
+    if argl is None and pos:
+        argl = pos.pop(0)
+    if not file:
+        return None
+    if SUB in file or BLOCK in file or "$" in file:
+        return _unverifiable("Start-Process runs a program named by a variable or expression")
+    if argl and (SUB in argl or "$" in argl):
+        base = _norm(file)
+        if base in _RULES or base in _SHELLS or base in _INTERPRETERS or base in ("powershell", "pwsh", "cmd", "wsl"):
+            return _unverifiable(f"Start-Process runs {base} with arguments built from a variable or expression")
+        return None
+    extra = [w for w in re.split(r"[,\s]+", argl or "") if w]
+    return _ps_check_words([file, *extra], [], [], depth + 1)
+
+
+def _ps_service(canon: str, args: list[str]) -> Verdict | None:
+    targets = [a for a in args if not a.startswith("-")]
+    if canon in ("start-service", "restart-service", "start-scheduledtask") and targets and all("alfred" in t.lower() for t in targets):
+        return None
+    return _v(ActionType.PRODUCTION_DEPLOY, "windows-service", f"`{canon}` changes a Windows service or scheduled task beyond the standing alfred restart permission.")
+
+
+_SC_READ = frozenset("query queryex qc qdescription qfailure qfailureflag qsidtype qprivs qtriggerinfo qpreferrednode "
+                     "qmanagedaccount qprotection getdisplayname getkeyname enumdepend sdshow showsid /?".split())
+
+
+def _sc_exe(args: list[str], stdin: list[str]) -> Verdict | None:
+    pos = [a for a in args if not a.startswith("\\\\")]  # an optional \\server comes first
+    verb = pos[0].lower() if pos else ""
+    if not verb or verb in _SC_READ:
+        return None
+    if verb == "start" and len(pos) > 1 and "alfred" in pos[1].lower():
+        return None
+    return _v(ActionType.PRODUCTION_DEPLOY, "windows-service", f"`sc {verb}` changes a Windows service beyond the standing alfred restart permission.")
+
+
+def _schtasks(args: list[str], stdin: list[str]) -> Verdict | None:
+    low = [a.lower() for a in args]
+    if not low or "/query" in low or "/?" in low:
+        return None
+    changes = any(a in low for a in ("/create", "/delete", "/change", "/end"))
+    if "/run" in low and not changes and any("alfred" in a for a in low):
+        return None
+    return _v(ActionType.PRODUCTION_DEPLOY, "windows-service", "Creating, changing, ending or running a scheduled task changes a production service.")
+
+
+_PWSH_VALUE_PARAMS = ("executionpolicy", "windowstyle", "workingdirectory", "configurationname", "outputformat",
+                      "inputformat", "settingsfile", "psconsolefile", "custompipename")
+
+
+def _ps_shell(args: list[str], stdin: list[str], depth: int) -> Verdict | None:
+    """powershell.exe / pwsh: judge the command they are given."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        is_opt = len(a) > 1 and (a[0] == "-" or a[0] == "/" and "/" not in a[1:])  # /Command, but not /a/b.ps1
+        name = a[1:].split(":", 1)[0].lower() if is_opt else None
+        if name is None:  # Windows PowerShell runs a bare argument as a command; pwsh as a script file
+            if a == "-":
+                break  # read commands from stdin
+            if a.lower().endswith(".ps1"):
+                return None  # the script body is not inspected (known gap, like `bash script.sh`)
+            return _ps_check_text(" ".join(args[i:]), depth + 1)
+        if name == "c" or _is(name, "command"):
+            rest = args[i + 1 :]
+            if not rest or rest == ["-"]:
+                break
+            return _ps_check_text(" ".join(rest), depth + 1)
+        if name == "ep" or _is(name, "executionpolicy", 2) and name.startswith("ex"):
+            i += 2
+        elif _is(name, "encodedcommand", 1):
+            try:
+                import base64
+
+                text = base64.b64decode(args[i + 1], validate=True).decode("utf-16-le")
+            except (IndexError, ValueError, UnicodeError):
+                return _unverifiable("an -EncodedCommand that does not decode")
+            return _ps_check_text(text, depth + 1)
+        elif name == "f" or _is(name, "file"):
+            if args[i + 1 : i + 2] == ["-"]:
+                break
+            return None  # script file: not inspected (known gap)
+        elif name in ("?", "h", "help", "-help"):
+            return None
+        elif _is(name, "version", 1):
+            if not args[i + 1 : i + 2] or not re.fullmatch(r"[\d.]+", args[i + 1]):
+                return None  # pwsh -Version prints the version
+            i += 2
+        elif any(_is(name, p) for p in _PWSH_VALUE_PARAMS):
+            i += 2
+        else:
+            i += 1
+    for body in stdin:
+        v = _ps_check_text(body, depth + 1)
+        if v:
+            return v
+    if stdin:
+        return None
+    return _unverifiable("PowerShell is reading commands from a pipe or stdin")
+
+
+def _cmd_shell(args: list[str], depth: int) -> Verdict | None:
+    """cmd.exe /c ... : cmd's own syntax is close enough to the Bash parser for chains and quotes."""
+    for i, a in enumerate(args):
+        low = a.lower()
+        if low[:2] in ("/c", "/k", "/r"):
+            rest = ([a[2:]] if len(a) > 2 else []) + args[i + 1 :]
+            text = " ".join(rest).replace("^", "")  # ^ is cmd's escape character
+            return _check_string(text, depth) if text.strip() else None
+        if low == "/?":
+            return None
+    return _unverifiable("cmd is reading commands from a pipe or stdin")
+
+
+_WSL_VALUE_OPTS = frozenset({"-d", "--distribution", "-u", "--user", "--cd", "--shell-type", "--distribution-id"})
+
+
+def _wsl(args: list[str], stdin: list[str], depth: int) -> Verdict | None:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-e", "--exec", "--"):
+            return _check_words(args[i + 1 :], [], stdin, depth + 1)
+        if a in _WSL_VALUE_OPTS:
+            i += 2
+        elif a.startswith("-"):
+            return None  # management: --list, --status, --shutdown, --install, -l, ...
+        else:
+            return _check_string(" ".join(args[i:]), depth)
+    if stdin:
+        for body in stdin:
+            v = _check_string(body, depth)
+            if v:
+                return v
+        return None
+    return _unverifiable("wsl opens a shell that reads from a pipe or stdin")
 
 
 # --------------------------------------------------------------------------- hook entry point
@@ -948,15 +1529,16 @@ def main(argv: list[str] | None = None, stdin=None, stderr=None) -> int:
         payload = json.loads(stdin.read())
         if not isinstance(payload, dict):
             return block(_unverifiable("hook input is not a JSON object"))
-        if payload.get("tool_name") != "Bash":
+        tool = payload.get("tool_name")
+        if tool not in ("Bash", "PowerShell"):
             return 0
         tool_input = payload.get("tool_input")
         command = tool_input.get("command") if isinstance(tool_input, dict) else None
         if not isinstance(command, str):
-            return block(_unverifiable("the Bash tool call has no command string"))
+            return block(_unverifiable(f"the {tool} tool call has no command string"))
         if not command.strip():
             return 0
-        verdict = check(command)
+        verdict = check(command) if tool == "Bash" else check_powershell(command)
     except Exception as exc:  # fail closed on any bug or odd input
         return block(_unverifiable(f"hook error {type(exc).__name__}"))
     if verdict is None:

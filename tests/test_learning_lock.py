@@ -9,9 +9,18 @@ import pytest
 from cimcime import learning_lock as ll
 
 
+def set_usage(monkeypatch, seven_day, verdict="normal"):
+    monkeypatch.setattr(ll, "_usage", lambda d: {"verdict": verdict, "five_hour": 10, "seven_day": seven_day})
+
+
 @pytest.fixture(autouse=True)
 def usage_normal(monkeypatch):
-    monkeypatch.setattr(ll, "_usage", lambda d: {"verdict": "normal", "five_hour": 10, "seven_day": 30})
+    set_usage(monkeypatch, 30)
+
+
+@pytest.fixture
+def mid(monkeypatch):
+    set_usage(monkeypatch, 50)
 
 
 def dead_pid() -> int:
@@ -20,25 +29,26 @@ def dead_pid() -> int:
     return p.pid
 
 
-def test_acquire_release(tmp_path):
+def test_acquire_release(tmp_path, mid):
     me = os.getpid()
     r = ll.acquire("leonardo", me, tmp_path, now=1000)
     assert r["granted"] and r["holder"] == "leonardo"
-    assert not ll.acquire("carmack", me, tmp_path, now=1010)["granted"]
+    r = ll.acquire("carmack", me, tmp_path, now=1010)
+    assert not r["granted"] and "tier-single" in r["reason"] and "carmack" in r["waiters"]
     assert ll.heartbeat("leonardo", me, tmp_path, now=1500)["ok"]
     assert not ll.release("carmack", me, tmp_path)["ok"]
     assert ll.release("leonardo", me, tmp_path)["ok"]
     s = ll.status(tmp_path)
-    assert s["holder"] is None and s["last_holder"] == "leonardo" and s["state"] == "free"
+    assert s["holder"] is None and s["holders"] == {} and s["last_holder"] == "leonardo" and s["state"] == "free"
 
 
-def test_stale_heartbeat_takeover(tmp_path):
+def test_stale_heartbeat_takeover(tmp_path, mid):
     me = os.getpid()
     ll.acquire("leonardo", me, tmp_path, now=1000)
     assert not ll.acquire("carmack", me, tmp_path, now=1000 + ll.STALE_AFTER_S)["granted"]
     r = ll.acquire("carmack", me, tmp_path, now=1000 + ll.STALE_AFTER_S + 1)
     assert r["granted"] and "reclaimed" in r["reason"]
-    assert r["holder"] == "carmack" and r["last_holder"] == "leonardo"
+    assert r["holder"] == "carmack" and r["last_holder"] == "leonardo" and list(r["holders"]) == ["carmack"]
 
 
 def test_dead_pid_takeover(tmp_path):
@@ -47,7 +57,7 @@ def test_dead_pid_takeover(tmp_path):
     assert ll.acquire("carmack", os.getpid(), tmp_path, now=1001)["granted"]
 
 
-def test_round_robin(tmp_path):
+def test_round_robin(tmp_path, mid):
     me = os.getpid()
     assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
     assert not ll.acquire("carmack", me, tmp_path, now=1010)["granted"]  # carmack now waits
@@ -66,12 +76,69 @@ def test_no_waiters_same_system_may_repeat(tmp_path):
     assert ll.acquire("leonardo", me, tmp_path, now=1010)["granted"]
 
 
-def test_waiter_expires_after_one_hour(tmp_path):
+def test_waiter_expires_after_one_hour(tmp_path, mid):
     me = os.getpid()
     ll.acquire("leonardo", me, tmp_path, now=1000)
     ll.acquire("carmack", me, tmp_path, now=1010)
     ll.release("leonardo", me, tmp_path)
     assert ll.acquire("leonardo", me, tmp_path, now=1010 + ll.WAITER_TTL_S + 1)["granted"]
+
+
+def test_two_concurrent_holders_at_low_usage(tmp_path):
+    me = os.getpid()
+    assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
+    r = ll.acquire("carmack", me, tmp_path, now=1010)
+    assert r["granted"] and r["tier"] == "low" and set(r["holders"]) == {"leonardo", "carmack"}
+    r = ll.acquire("columbus", me, tmp_path, now=1020)
+    assert not r["granted"] and "busy" in r["reason"] and "columbus" in r["waiters"]
+    assert ll.heartbeat("carmack", me, tmp_path, now=1100)["ok"]
+    assert ll.release("leonardo", me, tmp_path)["ok"]
+    s = ll.status(tmp_path, now=1101)
+    assert list(s["holders"]) == ["carmack"] and s["last_holder"] == "leonardo"
+    assert ll.acquire("columbus", me, tmp_path, now=1110)["granted"]
+
+
+def test_mid_tier_refuses_second_but_keeps_existing_holders(tmp_path, monkeypatch):
+    me = os.getpid()
+    assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
+    assert ll.acquire("carmack", me, tmp_path, now=1010)["granted"]  # low tier: two holders
+    set_usage(monkeypatch, 45)
+    r = ll.acquire("columbus", me, tmp_path, now=1020)
+    assert not r["granted"] and "tier-single" in r["reason"]
+    assert set(r["holders"]) == {"leonardo", "carmack"}  # nobody is killed
+    assert ll.heartbeat("carmack", me, tmp_path, now=1030)["ok"]
+    ll.release("leonardo", me, tmp_path)
+    assert not ll.acquire("columbus", me, tmp_path, now=1040)["granted"]  # carmack still holds
+    ll.release("carmack", me, tmp_path)
+    assert ll.acquire("columbus", me, tmp_path, now=1050)["granted"]
+
+
+def test_stale_takeover_per_holder(tmp_path):
+    me = os.getpid()
+    ll.acquire("leonardo", me, tmp_path, now=1000)
+    ll.acquire("carmack", dead_pid(), tmp_path, now=1000)
+    s = ll.status(tmp_path, now=1001)
+    assert s["holders"]["leonardo"]["state"] == "held" and s["holders"]["carmack"]["state"] == "stale-pid"
+    r = ll.acquire("columbus", me, tmp_path, now=1001)
+    assert r["granted"] and "reclaimed" in r["reason"] and set(r["holders"]) == {"leonardo", "columbus"}
+    assert r["last_holder"] == "carmack"
+    # leonardo's heartbeat goes stale on its own; columbus (fresh) stays
+    ll.heartbeat("columbus", me, tmp_path, now=1000 + ll.STALE_AFTER_S)
+    r = ll.acquire("carmack", me, tmp_path, now=1001 + ll.STALE_AFTER_S)
+    assert r["granted"] and set(r["holders"]) == {"columbus", "carmack"}
+
+
+def test_migrates_old_single_holder_format(tmp_path):
+    me = os.getpid()
+    (tmp_path / ll.LOCK_FILE).write_text(json.dumps({"holder": "leonardo", "pid": me, "acquired_at": 1000,
+                                                     "heartbeat_at": 1000, "last_holder": "carmack", "waiters": {"carmack": 1005}}))
+    s = ll.status(tmp_path, now=1010)
+    assert list(s["holders"]) == ["leonardo"] and s["holders"]["leonardo"]["pid"] == me
+    assert s["last_holder"] == "carmack" and "carmack" in s["waiters"] and s["holder"] == "leonardo"
+    assert ll.heartbeat("leonardo", me, tmp_path, now=1020)["ok"]
+    assert "holders" in json.loads((tmp_path / ll.LOCK_FILE).read_text())
+    (tmp_path / ll.LOCK_FILE).write_text(json.dumps({"holder": None, "pid": None, "last_holder": "x", "waiters": {}}))
+    assert ll.status(tmp_path)["holders"] == {}
 
 
 @pytest.mark.parametrize("u", [
@@ -91,7 +158,9 @@ def _race(args):
     done.wait(30)  # stay alive: an exited winner would be a dead pid and fair game for takeover
 
 
-def test_concurrent_race_exactly_one_wins(tmp_path):
+@pytest.mark.parametrize("seven_day,wins", [(30, 2), (50, 1)])
+def test_concurrent_race_slots(tmp_path, monkeypatch, seven_day, wins):
+    set_usage(monkeypatch, seven_day)
     ctx = mp.get_context("fork")  # children inherit the usage mock
     q, done = ctx.Queue(), ctx.Event()
     names = [f"sys{i}" for i in range(6)]
@@ -100,10 +169,11 @@ def test_concurrent_race_exactly_one_wins(tmp_path):
     results = [q.get(timeout=30) for _ in names]
     done.set()
     [p.join() for p in procs]
-    assert sum(g for _, g in results) == 1
+    assert sum(g for _, g in results) == wins
+    assert len(ll.status(tmp_path)["holders"]) == wins
 
 
-def test_cli_exit_codes(tmp_path, capsys):
+def test_cli_exit_codes(tmp_path, capsys, mid):
     from cimcime.cli import _local_command as run
 
     me = str(os.getpid())
@@ -111,7 +181,8 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert run(["learning-lock", "acquire", "--system", "leonardo", "--pid", me, *base]) == 0
     assert json.loads(capsys.readouterr().out)["granted"] is True
     assert run(["learning-lock", "acquire", "--system", "carmack", "--pid", me, *base]) == 3
-    assert "busy" in json.loads(capsys.readouterr().out)["reason"]
+    assert "tier-single" in json.loads(capsys.readouterr().out)["reason"]
     assert run(["learning-lock", "status", *base]) == 0
-    assert json.loads(capsys.readouterr().out)["holder"] == "leonardo"
+    out = json.loads(capsys.readouterr().out)
+    assert out["holder"] == "leonardo" and list(out["holders"]) == ["leonardo"] and out["tier"] == "single"
     assert run(["learning-lock", "release", "--system", "leonardo", "--pid", me, *base]) == 0

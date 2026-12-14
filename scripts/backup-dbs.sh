@@ -16,6 +16,7 @@ SQLITE="$(command -v sqlite3 || echo /usr/bin/sqlite3)"
 # label=path  (missing files are skipped; add new databases here)
 DBS=(
   "alfred=$HOME/.config/alfred/alfred.db"
+  "sepet=$HOME/.config/sepet/sepet.db"
   "camondo=$HOME/.local/share/camondo/camondo.db"
   "mercury=$HOME/Projects/mercury/mercury.db"
   "cimcime-messages=$HOME/.claude/channels/telegram/messages.db"

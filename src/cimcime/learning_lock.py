@@ -24,10 +24,10 @@ LOCK_FILE = "learning-lock.json"
 FLOCK_FILE = "learning-lock.lock"
 STALE_AFTER_S = 30 * 60  # no heartbeat for 30 min: any sibling may reclaim (docs/plan sketch)
 WAITER_TTL_S = 60 * 60  # a waiter entry expires after 1 h
-# Shared 7-day ceiling for learning batches (Leonardo's plan, Carmack plan section 4). Owner work keeps the rest.
-LEARNING_CEILING_PCT = 60
-# Tiers (decision 987): 7-day below LOW_USAGE_PCT allows MAX_CONCURRENT holders, up to the ceiling one holder.
-LOW_USAGE_PCT = 40
+# Shared 7-day ceiling for learning batches (owner tg 3910/3912: 60/85). Matches usage_guard WATCH_PCT; owner work keeps the rest.
+LEARNING_CEILING_PCT = 85
+# Tiers (decision 987, final 60/85 per tg 3910/3912): 7-day below LOW_USAGE_PCT allows MAX_CONCURRENT holders, up to the ceiling one holder.
+LOW_USAGE_PCT = 60
 MAX_CONCURRENT = 2
 
 

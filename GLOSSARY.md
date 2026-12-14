@@ -163,4 +163,4 @@ The **learning lock** (`cimcime learning-lock`, ADR-0025) lets one sibling syste
 Columbus) run a background learning batch at a time. Granted only when the lock is free or **stale**
 (no heartbeat for 30 minutes, or dead pid), the **round-robin** rule allows it (the last holder does
 not win twice while another system **waits**), and usage verdict is `normal` with the 7-day window
-under the 60% **learning ceiling**.
+under the 85% **learning ceiling** (below 60% two systems may learn at once; 60-85% one at a time).

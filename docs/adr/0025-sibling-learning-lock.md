@@ -22,8 +22,7 @@ then learning. Design source: Carmack `docs/plan/01-system-plan.md`, section 4.
 - Round-robin: a refused attempt (busy or round-robin) records the system as a waiter; entries expire
   after 1 hour. The last holder does not win twice in a row while another live waiter exists.
 - Usage: only on `usage_guard.check()` verdict `normal` (watch, defer, stop_dev, unknown all refuse) and
-  7-day usage below `LEARNING_CEILING_PCT = 60`. The 60% is the shared ceiling from the plan; no 60%
-  constant existed in code before, so it is new here and named in one place.
+  7-day usage below `LEARNING_CEILING_PCT` (final value 85, see the 2026-12-15 final amendment; first written as 60).
 - Holders heartbeat at least every 5 minutes and release at batch end.
 - CLI prints JSON; exit 0 when granted, 3 when busy or refused (reason in the JSON). `--pid` defaults to
   the caller's parent process.
@@ -55,3 +54,16 @@ single-holder JSON is migrated on read. Each holder has its own pid, heartbeat a
   `waiters` and `last_holder`. The legacy `holder`, `pid`, `heartbeat_at` and `state` fields mirror the
   first holder, so the CLI (acquire/heartbeat/release/status, `--system`, `--pid`, exit codes 0/3) is
   backward compatible.
+
+## Amendment 2026-12-15: final thresholds 60/85 (owner Telegram 3910 + 3912)
+
+The owner's final rule replaces the 40/60 tiers above (PR #235): `LOW_USAGE_PCT = 60`,
+`LEARNING_CEILING_PCT = 85` (equal to the usage guard's `watch` threshold).
+
+| Verdict and 7-day usage | Rule |
+|---|---|
+| `normal`, seven_day < 60 | concurrent: up to `MAX_CONCURRENT = 2` holders |
+| `normal`, 60 <= seven_day < 85 | one at a time (`tier-single`): a second system is refused and recorded as waiter; an existing extra holder is kept |
+| seven_day >= 85, or verdict `watch`, `defer`, `stop_dev`, `unknown` | closed: refuse, no waiter recorded |
+
+The usage verdict is checked first, so `watch` (peak >= 85) is closed regardless of the 7-day figure.

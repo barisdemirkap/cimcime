@@ -176,7 +176,7 @@ def heartbeat(system: str, pid: int, directory: Path | None = None, now: float |
             return {"ok": False, "reason": f"not a holder ({system}); holders: {', '.join(d['holders']) or 'none'}", **_view(d, now)}
         h["heartbeat_at"] = now
         _save(directory, d)
-        return {"ok": True, "reason": "heartbeat", **_view(d, now)}
+        return {"ok": True, "reason": "heartbeat", **_view(d, now, _tier(directory)[0])}
 
 
 def release(system: str, pid: int, directory: Path | None = None, now: float | None = None) -> dict:
@@ -189,7 +189,7 @@ def release(system: str, pid: int, directory: Path | None = None, now: float | N
         del d["holders"][system]
         d["last_holder"] = system
         _save(directory, d)
-        return {"ok": True, "reason": "released", **_view(d, now)}
+        return {"ok": True, "reason": "released", **_view(d, now, _tier(directory)[0])}
 
 
 def status(directory: Path | None = None, now: float | None = None) -> dict:
@@ -204,7 +204,8 @@ def run(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="cimcime learning-lock", description="Learning batches across sibling systems: 1 holder, or 2 at low usage (ADR-0025)")
     p.add_argument("action", choices=["acquire", "heartbeat", "release", "status"])
     p.add_argument("--system", help="holder name, e.g. leonardo, carmack, columbus")
-    p.add_argument("--pid", type=int, default=None, help="default: the parent process (the caller)")
+    p.add_argument("--pid", type=int, default=None,
+                   help="required for acquire/heartbeat/release: the long-lived caller's pid (a default parent would be a short-lived `uv run` process)")
     p.add_argument("--state-dir", type=Path, default=None)
     a = p.parse_args(argv)
     if a.action == "status":
@@ -212,7 +213,9 @@ def run(argv: list[str]) -> int:
         return 0
     if not a.system:
         p.error("--system is required")
-    pid = a.pid if a.pid is not None else os.getppid()
+    if a.pid is None:
+        p.error("--pid is required for acquire, heartbeat and release (pass the long-lived caller's pid)")
+    pid = a.pid
     res = {"acquire": acquire, "heartbeat": heartbeat, "release": release}[a.action](a.system, pid, a.state_dir)
     print(json.dumps(res))
     return 0 if res.get("granted", res.get("ok")) else 3

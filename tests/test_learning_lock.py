@@ -188,7 +188,20 @@ def test_cli_exit_codes(tmp_path, capsys, mid):
     assert run(["learning-lock", "status", *base]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["holder"] == "leonardo" and list(out["holders"]) == ["leonardo"] and out["tier"] == "single"
+    assert run(["learning-lock", "heartbeat", "--system", "leonardo", "--pid", me, *base]) == 0
+    assert json.loads(capsys.readouterr().out)["tier"] == "single"
     assert run(["learning-lock", "release", "--system", "leonardo", "--pid", me, *base]) == 0
+    assert json.loads(capsys.readouterr().out)["tier"] == "single"
+
+
+@pytest.mark.parametrize("action", ["acquire", "heartbeat", "release"])
+def test_cli_pid_required(tmp_path, capsys, action):
+    from cimcime.cli import _local_command as run
+
+    with pytest.raises(SystemExit) as e:
+        run(["learning-lock", action, "--system", "leonardo", "--state-dir", str(tmp_path)])
+    assert e.value.code == 2
+    assert "--pid is required" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("seven_day,tier", [(30, "low"), (59, "low"), (60, "single"), (84, "single"), (85, "closed")])

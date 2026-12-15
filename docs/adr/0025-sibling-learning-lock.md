@@ -24,8 +24,9 @@ then learning. Design source: Carmack `docs/plan/01-system-plan.md`, section 4.
 - Usage: only on `usage_guard.check()` verdict `normal` (watch, defer, stop_dev, unknown all refuse) and
   7-day usage below `LEARNING_CEILING_PCT` (final value 85, see the 2026-12-15 final amendment; first written as 60).
 - Holders heartbeat at least every 5 minutes and release at batch end.
-- CLI prints JSON; exit 0 when granted, 3 when busy or refused (reason in the JSON). `--pid` defaults to
-  the caller's parent process.
+- CLI prints JSON; exit 0 when granted, 3 when busy or refused (reason in the JSON). `--pid` is required for
+  acquire, heartbeat and release (a parent-process default is a short-lived `uv run` process, so the lock
+  went stale at once). Heartbeat and release replies include the current `tier`.
 
 ## Consequences
 

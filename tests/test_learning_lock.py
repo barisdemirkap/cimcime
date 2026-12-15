@@ -208,3 +208,72 @@ def test_cli_pid_required(tmp_path, capsys, action):
 def test_tier_boundaries(tmp_path, monkeypatch, seven_day, tier):
     set_usage(monkeypatch, seven_day)
     assert ll.status(tmp_path)["tier"] == tier
+
+
+# ---- arms: parallel categories of one learner (ADR-0025 arms amendment)
+
+
+def test_holder_key_and_learner_of():
+    assert ll.holder_key("leonardo") == "leonardo"
+    assert ll.holder_key("leonardo", "practice-strategy") == "leonardo:practice-strategy"
+    assert ll.learner_of("leonardo:practice-strategy") == "leonardo" and ll.learner_of("carmack") == "carmack"
+    for bad in [("leo:x", None), ("leonardo", "a:b")]:
+        with pytest.raises(ValueError):
+            ll.holder_key(*bad)
+
+
+def test_two_arms_of_one_learner_take_two_slots_at_low_usage(tmp_path):
+    me = os.getpid()
+    assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
+    r = ll.acquire(ll.holder_key("leonardo", "practice-strategy"), me, tmp_path, now=1001)
+    assert r["granted"] and set(r["holders"]) == {"leonardo", "leonardo:practice-strategy"}
+    # both slots are taken: Carmack is refused (tier cap) and the arms keep running
+    r = ll.acquire("carmack", me, tmp_path, now=1002)
+    assert not r["granted"] and "busy" in r["reason"]
+
+
+def test_second_arm_counts_against_the_tier_in_the_single_band(tmp_path, mid):
+    me = os.getpid()
+    assert ll.acquire("leonardo", me, tmp_path, now=1000)["granted"]
+    r = ll.acquire("leonardo:practice-strategy", me, tmp_path, now=1001)
+    assert not r["granted"] and "tier-single" in r["reason"]
+
+
+def test_third_arm_of_one_learner_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(ll, "MAX_CONCURRENT", 3)
+    me = os.getpid()
+    assert ll.acquire("leonardo:a", me, tmp_path, now=1000)["granted"]
+    assert ll.acquire("leonardo:b", me, tmp_path, now=1001)["granted"]
+    r = ll.acquire("leonardo:c", me, tmp_path, now=1002)
+    assert not r["granted"] and "arm-limit" in r["reason"]
+    assert ll.acquire("carmack", me, tmp_path, now=1003)["granted"]  # other learners are not limited by Leonardo's arms
+
+
+def test_arm_heartbeat_and_release_are_per_arm(tmp_path):
+    me = os.getpid()
+    ll.acquire("leonardo", me, tmp_path, now=1000)
+    ll.acquire("leonardo:ps", me, tmp_path, now=1001)
+    assert ll.heartbeat("leonardo:ps", me, tmp_path, now=1100)["ok"]
+    assert ll.release("leonardo:ps", me, tmp_path)["ok"]
+    assert list(ll.status(tmp_path)["holders"]) == ["leonardo"]
+
+
+def test_arm_waiter_does_not_block_its_own_learner(tmp_path):
+    me = os.getpid()
+    ll.acquire("leonardo", me, tmp_path, now=1000)
+    ll.acquire("carmack", me, tmp_path, now=1001)
+    ll.release("leonardo", me, tmp_path)
+    ll.acquire("leonardo:ps", me, tmp_path, now=1003)
+    ll.release("leonardo:ps", me, tmp_path)
+    ll.acquire("leonardo:ps", me, tmp_path, now=1004)  # sibling arm of the last holder's learner is not its own waiter
+    assert "leonardo:ps" in ll.status(tmp_path)["holders"]
+
+
+def test_cli_arm_flag(tmp_path, capsys):
+    me = str(os.getpid())
+    base = ["--state-dir", str(tmp_path), "--pid", me]
+    assert ll.run(["acquire", "--system", "leonardo", "--arm", "practice-strategy", *base]) == 0
+    assert "leonardo:practice-strategy" in json.loads(capsys.readouterr().out)["holders"]
+    assert ll.run(["release", "--system", "leonardo", "--arm", "practice-strategy", *base]) == 0
+    with pytest.raises(SystemExit):
+        ll.run(["acquire", "--system", "leonardo:x", *base])

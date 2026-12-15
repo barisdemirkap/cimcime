@@ -29,6 +29,24 @@ LEARNING_CEILING_PCT = 85
 # Tiers (decision 987, final 60/85 per tg 3910/3912): 7-day below LOW_USAGE_PCT allows MAX_CONCURRENT holders, up to the ceiling one holder.
 LOW_USAGE_PCT = 60
 MAX_CONCURRENT = 2
+# A learner may run parallel category "arms" (ADR-0025 amendment): holder key "<learner>:<arm>", each arm takes its own
+# slot under the tier rules; at most MAX_ARMS_PER_LEARNER holders per learner (the plain "<learner>" holder counts as one).
+MAX_ARMS_PER_LEARNER = 2
+
+
+def holder_key(system: str, arm: str | None = None) -> str:
+    """Holder name for a learner and optional arm: "leonardo" or "leonardo:practice-strategy"."""
+    if ":" in system:
+        raise ValueError(f"system name must not contain ':' ({system!r}); pass the arm separately")
+    if arm is None or arm == "":
+        return system
+    if ":" in arm or not arm.strip():
+        raise ValueError(f"invalid arm name {arm!r}")
+    return f"{system}:{arm}"
+
+
+def learner_of(key: str) -> str:
+    return key.split(":", 1)[0]
 
 
 def _path(directory: Path | None) -> Path:
@@ -147,6 +165,11 @@ def acquire(system: str, pid: int, directory: Path | None = None, now: float | N
             _save(directory, d)
             return {"granted": False, "reason": f"busy: {system} already holds with pid {d['holders'][system].get('pid')}",
                     **_view(d, now, tier)}
+        if sum(1 for k in d["holders"] if learner_of(k) == learner_of(system)) >= MAX_ARMS_PER_LEARNER:
+            d["waiters"][system] = now
+            _save(directory, d)
+            return {"granted": False, "reason": f"arm-limit: {learner_of(system)} already runs {MAX_ARMS_PER_LEARNER} arms ({', '.join(sorted(k for k in d['holders'] if learner_of(k) == learner_of(system)))})",
+                    **_view(d, now, tier)}
         if len(d["holders"]) >= cap:
             d["waiters"][system] = now
             _save(directory, d)
@@ -154,7 +177,7 @@ def acquire(system: str, pid: int, directory: Path | None = None, now: float | N
             reason = (f"tier-single: 7-day usage is in the {LOW_USAGE_PCT}-{LEARNING_CEILING_PCT}% band, one holder only (held by {names})"
                       if tier == "single" else f"busy: held by {names}")
             return {"granted": False, "reason": reason, **_view(d, now, tier)}
-        others = [k for k in d["waiters"] if k != system]
+        others = [k for k in d["waiters"] if learner_of(k) != learner_of(system)]
         if others and d["last_holder"] == system:
             d["waiters"][system] = now
             _save(directory, d)
@@ -204,6 +227,8 @@ def run(argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="cimcime learning-lock", description="Learning batches across sibling systems: 1 holder, or 2 at low usage (ADR-0025)")
     p.add_argument("action", choices=["acquire", "heartbeat", "release", "status"])
     p.add_argument("--system", help="holder name, e.g. leonardo, carmack, columbus")
+    p.add_argument("--arm", default=None,
+                   help="optional parallel arm of the same learner (e.g. practice-strategy); holder becomes <system>:<arm>, counted against the same tiers; max 2 arms per learner")
     p.add_argument("--pid", type=int, default=None,
                    help="required for acquire/heartbeat/release: the long-lived caller's pid (a default parent would be a short-lived `uv run` process)")
     p.add_argument("--state-dir", type=Path, default=None)
@@ -216,6 +241,10 @@ def run(argv: list[str]) -> int:
     if a.pid is None:
         p.error("--pid is required for acquire, heartbeat and release (pass the long-lived caller's pid)")
     pid = a.pid
-    res = {"acquire": acquire, "heartbeat": heartbeat, "release": release}[a.action](a.system, pid, a.state_dir)
+    try:
+        key = holder_key(a.system, a.arm)
+    except ValueError as e:
+        p.error(str(e))
+    res = {"acquire": acquire, "heartbeat": heartbeat, "release": release}[a.action](key, pid, a.state_dir)
     print(json.dumps(res))
     return 0 if res.get("granted", res.get("ok")) else 3

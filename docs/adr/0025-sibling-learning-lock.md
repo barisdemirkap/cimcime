@@ -68,3 +68,21 @@ The owner's final rule replaces the 40/60 tiers above (PR #235): `LOW_USAGE_PCT 
 | seven_day >= 85, or verdict `watch`, `defer`, `stop_dev`, `unknown` | closed: refuse, no waiter recorded |
 
 The usage verdict is checked first, so `watch` (peak >= 85) is closed regardless of the 7-day figure.
+
+## Amendment 2026-12-15: parallel arms within one learner (decision log 989)
+
+A learner may run parallel category "arms" (for example Leonardo's practice-strategy category next to its
+main category). This replaces the ad hoc holder name `leonardo-ps` that Leonardo used on 2026-12-15.
+
+- A holder is named `<learner>:<arm>`; the plain `<learner>` holder is the learner's first arm. CLI:
+  `cimcime learning-lock acquire --system leonardo --arm practice-strategy --pid N` (same for `heartbeat` and
+  `release`). `--system` must not contain `:`; the learner name is the part before the first `:`.
+- Each arm needs its own lock slot under the tier rules above (concurrent below 60% 7-day usage, one holder in
+  the 60-85% band, closed at 85% or above). An arm is just a holder, so it has its own pid, heartbeat and
+  stale handling.
+- At most `MAX_ARMS_PER_LEARNER = 2` arms per learner; a third is refused with reason `arm-limit`. Other
+  learners are not affected by that limit.
+- Round-robin treats a learner's arms as one learner: an arm's own sibling never counts as a waiting rival.
+- Within one arm (or a learner without arms) a learner may run up to 8 concurrent topic agents. This is a
+  working limit for the driver, not enforced by the lock, which only counts arms.
+- Note: the learning concurrency ADR is 0025. ADR-0007 is about unfetchable topics and is unrelated.

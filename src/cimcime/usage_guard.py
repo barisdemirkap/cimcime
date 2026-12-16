@@ -10,9 +10,37 @@ MAX_AGE_S = 15 * 60
 # Thresholds (percent used). Owner msg 2317 (2026-12-03): watch 80 -> 85, defer/stop_dev 90 -> 95.
 WATCH_PCT = 85
 DEFER_PCT = 95
+# Learning siblings (Carmack, Leonardo, Columbus) read their start decision from here, never from their own
+# constants (Carmack retro P7, 2026-12-16). Ceiling = WATCH_PCT; tiers per decision 987 / tg 3910/3912.
+LEARNING_CEILING_PCT = WATCH_PCT
+LOW_USAGE_PCT = 60
+
+
+def learning(verdict: dict) -> dict:
+    """The learning decision for a usage verdict: learning_allowed, learning_ceiling_pct, concurrency_tier
+    (low = up to two holders, single = one, closed = none) and learning_reason."""
+    out = {"learning_ceiling_pct": LEARNING_CEILING_PCT}
+    if verdict.get("verdict") != "normal":
+        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
+                "learning_reason": f"usage verdict is {verdict.get('verdict')}, learning starts only on normal"}
+    seven = verdict.get("seven_day")
+    if not isinstance(seven, (int, float)):
+        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
+                "learning_reason": "7-day usage is unknown"}
+    if seven >= LEARNING_CEILING_PCT:
+        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
+                "learning_reason": f"7-day usage {seven}% is at or above the {LEARNING_CEILING_PCT}% learning ceiling"}
+    tier = "single" if seven >= LOW_USAGE_PCT else "low"
+    return {**out, "learning_allowed": True, "concurrency_tier": tier, "learning_reason": f"usage normal, tier {tier}"}
 
 
 def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
+    """Usage verdict plus the learning decision (`learning`)."""
+    out = _verdict(state_dir, now)
+    return {**out, **learning(out)}
+
+
+def _verdict(state_dir: Path, now: float | None) -> dict:
     now = time.time() if now is None else now
     best: dict | None = None
     try:

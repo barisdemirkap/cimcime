@@ -24,10 +24,10 @@ LOCK_FILE = "learning-lock.json"
 FLOCK_FILE = "learning-lock.lock"
 STALE_AFTER_S = 30 * 60  # no heartbeat for 30 min: any sibling may reclaim (docs/plan sketch)
 WAITER_TTL_S = 60 * 60  # a waiter entry expires after 1 h
-# Shared 7-day ceiling for learning batches (owner tg 3910/3912: 60/85). Matches usage_guard WATCH_PCT; owner work keeps the rest.
-LEARNING_CEILING_PCT = 85
-# Tiers (decision 987, final 60/85 per tg 3910/3912): 7-day below LOW_USAGE_PCT allows MAX_CONCURRENT holders, up to the ceiling one holder.
-LOW_USAGE_PCT = 60
+# Shared 7-day ceiling and tiers live in usage_guard (one threshold model, Carmack retro P7 2026-12-16):
+# below LOW_USAGE_PCT MAX_CONCURRENT holders, up to the ceiling one holder (decision 987, tg 3910/3912).
+LEARNING_CEILING_PCT = usage_guard.LEARNING_CEILING_PCT
+LOW_USAGE_PCT = usage_guard.LOW_USAGE_PCT
 MAX_CONCURRENT = 2
 # A learner may run parallel category "arms" (ADR-0025 amendment): holder key "<learner>:<arm>", each arm takes its own
 # slot under the tier rules; at most MAX_ARMS_PER_LEARNER holders per learner (the plain "<learner>" holder counts as one).
@@ -108,15 +108,8 @@ def _usage(directory: Path | None) -> dict:
 
 def _tier(directory: Path | None) -> tuple[str, str | None]:
     """(tier, refusal reason). Tier: low (2 holders), single (1 holder), closed (none)."""
-    u = _usage(directory)
-    if u.get("verdict") != "normal":
-        return "closed", f"usage verdict is {u.get('verdict')}, learning starts only on normal"
-    seven = u.get("seven_day", 0)
-    if seven >= LEARNING_CEILING_PCT:
-        return "closed", f"7-day usage {seven}% is at or above the {LEARNING_CEILING_PCT}% learning ceiling"
-    if seven >= LOW_USAGE_PCT:
-        return "single", None
-    return "low", None
+    d = usage_guard.learning(_usage(directory))
+    return d["concurrency_tier"], None if d["learning_allowed"] else d["learning_reason"]
 
 
 def _holder_state(h: dict, now: float) -> str:

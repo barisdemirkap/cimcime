@@ -101,3 +101,32 @@ def test_usage_json_age_uses_capture_time(tmp_path):
     _w(tmp_path, "usage.json", {"checked_at": 10000, "data_age_s": 900, "percent": {"five_hour": 12, "seven_day": 63}})
     r = check(tmp_path, now=10001)
     assert r["verdict"] == "unknown" and r["age_s"] == 901
+
+
+def test_learning_fields_single_threshold_model(tmp_path):
+    """Carmack retro P7 (2026-12-16): usage-check is the one source of the learning decision. Siblings read
+    learning_allowed / learning_ceiling_pct / concurrency_tier instead of keeping their own % constants."""
+    from cimcime.usage_guard import LEARNING_CEILING_PCT, WATCH_PCT
+
+    assert LEARNING_CEILING_PCT == WATCH_PCT
+
+    def r(five, seven):
+        _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": five, "seven_day": seven}})
+        return check(tmp_path, now=1100)
+
+    low = r(10, 59)
+    assert low["learning_allowed"] is True and low["concurrency_tier"] == "low"
+    assert low["learning_ceiling_pct"] == 85
+    assert r(10, 60)["concurrency_tier"] == "single" and r(10, 84)["learning_allowed"] is True
+    for five, seven in ((10, 85), (85, 10), (96, 10), (10, 96)):
+        out = r(five, seven)
+        assert out["learning_allowed"] is False and out["concurrency_tier"] == "closed", (five, seven)
+        assert out["learning_reason"]
+
+
+def test_learning_closed_when_unknown(tmp_path):
+    out = check(tmp_path, now=1)
+    assert out["learning_allowed"] is False and out["concurrency_tier"] == "closed"
+    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 1, "seven_day": 1}})
+    stale = check(tmp_path, now=1000 + 3600)
+    assert stale["verdict"] == "unknown" and stale["learning_allowed"] is False

@@ -86,3 +86,10 @@ main category). This replaces the ad hoc holder name `leonardo-ps` that Leonardo
 - Within one arm (or a learner without arms) a learner may run up to 8 concurrent topic agents. This is a
   working limit for the driver, not enforced by the lock, which only counts arms.
 - Note: the learning concurrency ADR is 0025. ADR-0007 is about unfetchable topics and is unrelated.
+
+## Amendment 2026-12-16: one threshold model (Carmack retro P7)
+
+`usage_guard` owns `LEARNING_CEILING_PCT` (= `WATCH_PCT`, 85) and `LOW_USAGE_PCT` (60). `cimcime usage-check`
+now also prints `learning_allowed`, `learning_ceiling_pct`, `concurrency_tier` (`low` | `single` | `closed`)
+and `learning_reason`; the learning lock's tier and every sibling driver read these fields instead of
+keeping their own percent constants.

@@ -93,3 +93,12 @@ main category). This replaces the ad hoc holder name `leonardo-ps` that Leonardo
 now also prints `learning_allowed`, `learning_ceiling_pct`, `concurrency_tier` (`low` | `single` | `closed`)
 and `learning_reason`; the learning lock's tier and every sibling driver read these fields instead of
 keeping their own percent constants.
+
+## Amendment 2026-12-16: Leonardo has no learning ceiling (decision 1131)
+
+Owner decision 1131: only Leonardo and Cimcime use usage resources, so Leonardo has no learning ceiling and stops
+only when the `usage-check` verdict is `defer`, `stop_dev` or `unknown`. `usage_guard.CEILING_EXEMPT_LEARNERS`
+(`{"leonardo"}`) names the exempt learners; the lock resolves the learner of a holder key (`leonardo` and
+`leonardo:<arm>` alike) and, for an exempt learner, skips the 85% ceiling (verdict `normal` or `watch` is granted at any
+7-day value; above 60% the tier stays `single`). Every other learner keeps the ceiling described above, so
+"the ceiling applies to all learners" no longer holds for Leonardo. `cimcime usage-check` output is unchanged.

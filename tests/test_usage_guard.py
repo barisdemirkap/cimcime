@@ -130,3 +130,14 @@ def test_learning_closed_when_unknown(tmp_path):
     _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 1, "seven_day": 1}})
     stale = check(tmp_path, now=1000 + 3600)
     assert stale["verdict"] == "unknown" and stale["learning_allowed"] is False
+
+
+def test_learning_ceiling_exempt_learner():
+    """Decision 1131: Leonardo has no learning ceiling; refused only on defer/stop_dev/unknown."""
+    from cimcime.usage_guard import learning as g
+    assert g({"verdict": "watch", "seven_day": 90}, "leonardo")["learning_allowed"] is True
+    assert g({"verdict": "normal", "seven_day": 90}, "leonardo")["concurrency_tier"] == "single"
+    assert g({"verdict": "normal", "seven_day": 90}, "carmack")["learning_allowed"] is False
+    assert g({"verdict": "normal", "seven_day": 90})["learning_allowed"] is False
+    for v in ("defer", "stop_dev", "unknown"):
+        assert g({"verdict": v, "seven_day": 10}, "leonardo")["learning_allowed"] is False

@@ -151,7 +151,7 @@ def test_migrates_old_single_holder_format(tmp_path):
 ])
 def test_usage_refusal(tmp_path, monkeypatch, u):
     monkeypatch.setattr(ll, "_usage", lambda d: u)
-    r = ll.acquire("leonardo", os.getpid(), tmp_path, now=1000)
+    r = ll.acquire("carmack", os.getpid(), tmp_path, now=1000)
     assert not r["granted"] and r["holder"] is None
 
 
@@ -277,3 +277,27 @@ def test_cli_arm_flag(tmp_path, capsys):
     assert ll.run(["release", "--system", "leonardo", "--arm", "practice-strategy", *base]) == 0
     with pytest.raises(SystemExit):
         ll.run(["acquire", "--system", "leonardo:x", *base])
+
+
+@pytest.mark.parametrize("verdict", ["normal", "watch"])
+def test_leonardo_has_no_ceiling(tmp_path, monkeypatch, verdict):
+    """Decision 1131: Leonardo is granted above the 85% learning ceiling."""
+    set_usage(monkeypatch, 90, verdict)
+    for system in ("leonardo", "leonardo:practice-strategy"):
+        r = ll.acquire(system, os.getpid(), tmp_path, now=1000)
+        assert r["granted"], r["reason"]
+        ll.release(system, os.getpid(), tmp_path, now=1001)
+
+
+@pytest.mark.parametrize("verdict", ["defer", "stop_dev", "unknown"])
+def test_leonardo_refused_on_defer_stop_unknown(tmp_path, monkeypatch, verdict):
+    set_usage(monkeypatch, 10, verdict)
+    r = ll.acquire("leonardo", os.getpid(), tmp_path, now=1000)
+    assert not r["granted"] and r["holder"] is None
+
+
+def test_other_learners_keep_the_ceiling(tmp_path, monkeypatch):
+    set_usage(monkeypatch, 90)
+    for system in ("carmack", "columbus"):
+        r = ll.acquire(system, os.getpid(), tmp_path, now=1000)
+        assert not r["granted"] and "ceiling" in r["reason"]

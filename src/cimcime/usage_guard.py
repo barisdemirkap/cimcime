@@ -14,12 +14,25 @@ DEFER_PCT = 95
 # constants (Carmack retro P7, 2026-12-16). Ceiling = WATCH_PCT; tiers per decision 987 / tg 3910/3912.
 LEARNING_CEILING_PCT = WATCH_PCT
 LOW_USAGE_PCT = 60
+# Learners exempt from the 7-day learning ceiling (owner decision 1131, 2026-12-16): Leonardo has no learning ceiling
+# (only Leonardo and Cimcime use usage resources) and stops only on defer/stop_dev/unknown. Everyone else keeps it.
+CEILING_EXEMPT_LEARNERS = frozenset({"leonardo"})
 
 
-def learning(verdict: dict) -> dict:
+def learning(verdict: dict, learner: str | None = None) -> dict:
     """The learning decision for a usage verdict: learning_allowed, learning_ceiling_pct, concurrency_tier
-    (low = up to two holders, single = one, closed = none) and learning_reason."""
+    (low = up to two holders, single = one, closed = none) and learning_reason. A learner in
+    CEILING_EXEMPT_LEARNERS skips the ceiling and is refused only on defer/stop_dev/unknown (decision 1131)."""
     out = {"learning_ceiling_pct": LEARNING_CEILING_PCT}
+    if learner in CEILING_EXEMPT_LEARNERS:
+        v = verdict.get("verdict")
+        if v not in ("normal", "watch"):
+            return {**out, "learning_allowed": False, "concurrency_tier": "closed",
+                    "learning_reason": f"usage verdict is {v}, {learner} stops on defer/stop_dev/unknown"}
+        seven = verdict.get("seven_day")
+        tier = "low" if isinstance(seven, (int, float)) and seven < LOW_USAGE_PCT else "single"
+        return {**out, "learning_allowed": True, "concurrency_tier": tier,
+                "learning_reason": f"usage {v}, {learner} has no learning ceiling (decision 1131), tier {tier}"}
     if verdict.get("verdict") != "normal":
         return {**out, "learning_allowed": False, "concurrency_tier": "closed",
                 "learning_reason": f"usage verdict is {verdict.get('verdict')}, learning starts only on normal"}

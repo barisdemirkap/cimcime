@@ -1,6 +1,6 @@
 # Parked agents
 
-These 12 agents (the 11 category agents in `CATEGORY_SLUGS` plus `topic-agent`) belong to the
+These 13 agents (the 12 category agents in `CATEGORY_SLUGS` plus `topic-agent`) belong to the
 Learning Phase loop. They were unused, and Claude Code lists every file in `.claude/agents/` in
 each turn (about 830-950 tokens per turn), so they were moved here. Claude Code does not scan this
 directory, so they are not loaded.

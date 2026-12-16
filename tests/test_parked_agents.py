@@ -9,10 +9,10 @@ REPO = Path(__file__).parent.parent
 
 def test_parkable_set_is_the_category_slugs_plus_topic_agent():
     assert PARKABLE_AGENTS == set(CATEGORY_SLUGS.values()) | {"topic-agent"}
-    assert len(PARKABLE_AGENTS) == 12
+    assert len(PARKABLE_AGENTS) == 13
 
 
-def test_all_twelve_are_parked_and_none_left_in_agents():
+def test_all_thirteen_are_parked_and_none_left_in_agents():
     assert set(parked_agents()) == PARKABLE_AGENTS
     for name in PARKABLE_AGENTS:
         assert not (REPO / ".claude" / "agents" / f"{name}.md").exists()

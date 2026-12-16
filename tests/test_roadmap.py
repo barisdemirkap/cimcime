@@ -115,3 +115,12 @@ def test_ui_extension_doc_yields_eight_topics_in_its_own_category():
     entries = topic_entries(EXTENSION_RESEARCH_DOC_PATHS[1])
     assert len(entries) == 8
     assert {e.category for e in entries} == {"ui-product-development"}
+
+
+def test_venture_extension_doc_yields_eight_topics_in_its_own_category():
+    from cimcime.roadmap import EXTENSION_RESEARCH_DOC_PATHS
+
+    entries = topic_entries(EXTENSION_RESEARCH_DOC_PATHS[2])
+    assert len(entries) == 8
+    assert {e.category for e in entries} == {"venture-building-gtm"}
+    assert all(e.resources for e in entries)

@@ -22,6 +22,8 @@ CATEGORY_SLUGS: dict[str, str] = {
     # lives in its own research doc (EXTENSION_RESEARCH_DOC_PATHS).
     "IoT & Electronics": "iot-electronics",
     "UI & Product Development": "ui-product-development",
+    # User-requested extension (2026-12-16): build a business and turn it into revenue (FarmWatch).
+    "Venture Building & GTM": "venture-building-gtm",
 }
 
 DEFAULT_RESEARCH_DOC_PATH = (
@@ -31,6 +33,7 @@ DEFAULT_RESEARCH_DOC_PATH = (
 EXTENSION_RESEARCH_DOC_PATHS: tuple[Path, ...] = (
     Path(__file__).parent.parent.parent / "docs" / "research" / "iot-electronics-roadmap.md",
     Path(__file__).parent.parent.parent / "docs" / "research" / "ui-product-roadmap.md",
+    Path(__file__).parent.parent.parent / "docs" / "research" / "venture-building-gtm-roadmap.md",
 )
 
 # Learning-phase agents parked out of .claude/agents/ (they cost tokens every turn while unused).

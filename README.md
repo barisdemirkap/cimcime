@@ -134,6 +134,7 @@ See [docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) for known issues and hardening st
 - `.claude/agents/`, `.claude/skills/` agents and skills
 - `docs/adr/` every architecture decision; `GLOSSARY.md` the vocabulary
 - `docs/topics/`, `docs/research/` study notes (derived from roadmap.sh, with source links)
+- `docs/design-delivery.md`, `docs/design-system/`, `docs/client-preferences/`, `scripts/design_delivery/` design-delivery process: gate, automated design checks (AU1-AU7), build acceptance, token set, client-preference template
 - `tests/` run with `uv run pytest -q`
 
 ## Contributing and license

@@ -1,0 +1,31 @@
+{
+  "client": "example-client",
+  "version": 1,
+  "text_source": "docs/client-preferences/example-client.md is the readable file; keep both in step",
+  "default_locale": "de",
+  "locales": ["de", "en"],
+  "themes": ["light", "dark"],
+  "palette": {
+    "forbid_bg": {"max_L": 0.08, "max_chroma": 0.02},
+    "dark_bg_hue": [240, 280],
+    "dark_bg_hue_note": "OKLCH hue of navy and blue is about 261. A teal range (200-235) would reject navy."
+  },
+  "fonts": ["IBM Plex Sans"],
+  "fonts_note": "IBM Plex Sans is an open-licence face used here as an example. Name the client's face and confirm it before the list is final.",
+  "surfaces": {"favicon": "favicon.png", "app-icon": "app-icon.png", "manifest": "manifest.json"},
+  "public_screens": ["home*", "pricing*", "contact*", "login*"],
+  "forbidden_terms": {
+    "public": ["MQTT", "Raspberry Pi", "air.humidity", "flow.count", "celsius", "node-"],
+    "note": "Internal vocabulary that must not reach a public page. Private extra terms go in a file outside the repo, passed with --extra-terms."
+  },
+  "pricing": {
+    "from_label": "starting from",
+    "currency_by_region": {"DE": "EUR", "UK": "GBP", "other": "USD"}
+  },
+  "items": [
+    {"id": "P-outline", "text": "Header utility buttons (theme, language, sign-out, refresh, account) have an outline in the active accent colour; no grey outline", "check": "AU4"},
+    {"id": "P-views", "text": "Lists of devices offer a card view and a flat list view", "check": "critic"},
+    {"id": "P-default-locale", "text": "German is the default locale and English stays available", "check": "AU1"},
+    {"id": "P-public-terms", "text": "No internal vocabulary on public pages", "check": "AU5"}
+  ]
+}

@@ -105,6 +105,9 @@ How Cimcime uses them:
 5. One revision round by the worker on the must-fix items (and agreed should-fix), then a final
    screenshot check. No second loop without the owner.
 
+Leonardo deliveries (leonardo repo) are gated before they reach the owner; Cimcime's relay step is in
+`docs/agents/leo-delivery-relay.md`.
+
 Dispatch note: the Agent model hook needs a tag in the description or an explicit model; the critic's
 frontmatter pins `sonnet`, so dispatch it with `[pinned]` or pass the model.
 

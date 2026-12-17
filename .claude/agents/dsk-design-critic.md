@@ -25,3 +25,14 @@ A finding you missed earlier is still reported; say "present since r<N>".
 ## Output
 Write `designs/<app>/feedback-r<N>.md` in the skill's format (you may write only this file) and reply with the
 summary block from it.
+
+## Leo deliveries (leonardo repo, `deliveries/<id>/`)
+When the input is a Leonardo delivery, the output rules above do not apply. Read `docs/critic-checklist.md`
+in the leonardo repo first and follow it verbatim:
+- Reply with the line `Critic: dsk-design-critic (<model>)`.
+- One table row per E-item (E1 to E18) and per owner-preference id (`B<n>`, `C<n>`) of
+  `self-check/requests.md`: `| <id> | PASS | <screen or file seen> |`. Value is `PASS`, `FAIL` or `NOT SEEN`.
+  NOT SEEN blocks; look at the screens before marking it.
+- Final line `OPEN MUST-FIX: <n>`. Every FAIL and NOT SEEN counts as must-fix, whatever your own scale says.
+- Do not write any file. The orchestrator saves your reply unedited as `deliveries/<id>/review/critic-r<N>.md`.
+  Never name it or point to `feedback-r<N>.md`: that name is owner feedback (ADR-0009).

@@ -27,3 +27,15 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## axe-core (not vendored)
+
+`scripts/design_delivery/trial/a11y_check.py` can inject axe-core (MPL-2.0, https://github.com/dequelabs/axe-core) into
+pages for the accessibility check. No axe-core code is copied into this repository. Install it yourself
+(`npm install axe-core`) and pass `--axe node_modules/axe-core/axe.min.js` or set `AXE_JS`. Playwright (Apache-2.0) is
+likewise an optional, separately installed dependency of the browser-based checks.
+
+## IBM Plex Sans (named, not shipped)
+
+`docs/design-system/tokens.css` and the example client file name IBM Plex Sans (SIL OFL 1.1) as an example typeface.
+No font file is included.

@@ -78,6 +78,7 @@ def test_reply_log_hook_check(tmp_path):
 
 def test_model_hook_check(tmp_path):
     import json
+    from pathlib import Path
     from cimcime.doctor import model_hook_check
 
     home, cwd = tmp_path / "h", tmp_path / "c"
@@ -86,12 +87,29 @@ def test_model_hook_check(tmp_path):
     cfg = {"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": 'python3 -I "$CLAUDE_PROJECT_DIR/src/cimcime/model_hook.py"'}]}]}}
     f = cwd / ".claude" / "settings.local.json"
     f.write_text(json.dumps(cfg))
+    broken = model_hook_check(home=home, cwd=cwd)  # registered, but there is no such file
+    assert not broken.ok and "does not start with PATH=/usr/bin:/bin" in broken.detail
+    (cwd / "src").symlink_to(Path(__file__).resolve().parent.parent / "src")
     assert model_hook_check(home=home, cwd=cwd).ok
     cfg["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
     f.write_text(json.dumps(cfg))
     assert not model_hook_check(home=home, cwd=cwd).ok
     f.write_text("{not json")
     assert not model_hook_check(home=home, cwd=cwd).ok
+
+
+def test_model_hook_check_reports_recent_failures(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cimcime.doctor import model_hook_recent_failure
+    from cimcime.memory import hook_results
+    from cimcime.model_hook import report_failure
+
+    assert model_hook_recent_failure() is None
+    report_failure("no Python 3.11")
+    assert hook_results() == []  # the compaction check reads its last row there
+    now = datetime.now(timezone.utc)
+    assert model_hook_recent_failure(now + timedelta(days=2)) is None
+    assert model_hook_recent_failure(now) == "it failed 1 time(s) in the last 24 hours, last: no Python 3.11"
 
 
 def test_owner_example_registers_model_hook():

@@ -549,6 +549,10 @@ def _local_command(argv: list[str]) -> int | None:
             return 1
         print(json.dumps({"ok": True, "unparked": moved, "note": "restart the session to load them"}))
         return 0
+    if argv[0] == "jobs":
+        from cimcime import job_log
+
+        return job_log.run(argv[1:])
     if argv[0] == "worker-meter":
         from cimcime import worker_meter
 
@@ -629,9 +633,11 @@ def _local_command(argv: list[str]) -> int | None:
         mp.add_argument("--built-by", default=None, help="model that built the work under review; result differs")
         mp.add_argument("-q", "--quiet", action="store_true",
                         help='print only {"model": ...} when not refused (a refusal still prints everything)')
+        mp.add_argument("--written", action="store_true",
+                        help="the job's output is a written result (no build, test or render): needed for fable")
         a = mp.parse_args(argv[1:])
         try:
-            out, refused = pick_model(a.kind, a.complexity, a.risk, a.verdict, a.built_by, a.quiet)
+            out, refused = pick_model(a.kind, a.complexity, a.risk, a.verdict, a.built_by, a.quiet, written=a.written)
         except ValueError as e:
             print(json.dumps({"error": str(e), "verdict": e.args[1] if len(e.args) > 1 else None}))
             return 2
@@ -852,7 +858,7 @@ _MEMORY_COMMANDS = {"memory-index", "memory-search", "memory-snapshot", "memory-
 _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
-    "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
+    "handoff", "worker-meter", "jobs", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
     "learning-lock",
 }
@@ -1061,7 +1067,8 @@ def validate_args(argv: list[str]) -> tuple[str, str]:
 
 
 def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: str | None = None,
-               built_by: str | None = None, quiet: bool = False, agent: str | None = None) -> tuple[dict, bool]:
+               built_by: str | None = None, quiet: bool = False, agent: str | None = None,
+               written: bool = False) -> tuple[dict, bool]:
     """The model-select logic (also used by model_hook): returns (output dict, refused). Logs the pick.
     The active profile (config.active_profile) shapes the pick; agent is the dispatched agent's name (pins).
     Raises ValueError(message, verdict) for an unknown kind or bad argument."""
@@ -1093,7 +1100,7 @@ def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: s
     try:
         r = select_model(kind, complexity, risk, verdict, built_by=built_by,
                          worker_cap_reached=bool(cap and cap.get("reached")), fable_enabled=fable_on,
-                         profile=profile, agent=agent)
+                         profile=profile, agent=agent, written=written)
     except ValueError as e:
         raise ValueError(str(e), verdict) from e
     worker_meter.log_pick(kind, complexity, risk, verdict, r.model, r.refused, built_by=built_by)

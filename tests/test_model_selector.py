@@ -29,7 +29,8 @@ def test_heavy_kinds_opus(kind):
 
 
 def test_fable_only_very_high_and_normal():
-    assert sel("security", "very_high").model == "fable"
+    assert select_model("security", "very_high", "low", "normal", written=True).model == "fable"
+    assert sel("security", "very_high").model == "opus"  # not declared written
     assert sel("security", "high").model == "opus"
     assert sel("security", "very_high", verdict="watch").model != "fable"
     assert sel("security", "very_high", verdict="unknown").model != "fable"
@@ -161,7 +162,7 @@ def test_reason_always_present():
 def test_cli_model_select(capsys):
     from cimcime.cli import _local_command as main
 
-    assert main(["model-select", "architecture", "--complexity", "very_high", "--verdict", "normal"]) == 0
+    assert main(["model-select", "architecture", "--complexity", "very_high", "--verdict", "normal", "--written"]) == 0
     assert '"model": "fable"' in capsys.readouterr().out
     assert main(["model-select", "edit", "--complexity", "high", "--verdict", "defer"]) == 1
 
@@ -205,7 +206,7 @@ def test_cli_model_select_defaults_to_live_verdict(capsys, monkeypatch):
 @pytest.mark.parametrize("pinned,normal,watch", [("fable", "fable", "opus"), ("opus", "opus", "sonnet"),
                                                  ("sonnet", "sonnet", "haiku"), ("haiku", "haiku", "haiku")])
 def test_pinned_models_step_down_at_watch(pinned, normal, watch):
-    assert select_model(f"pinned:{pinned}", "med", "low", "normal").model == normal
+    assert select_model(f"pinned:{pinned}", "med", "low", "normal", written=True).model == normal
     assert select_model(f"pinned:{pinned}", "med", "low", "watch").model == watch
     assert select_model(f"pinned:{pinned}", "med", "low", "unknown").model == watch
     assert select_model(f"pinned:{pinned}", "low", "low", "defer").model == "haiku"
@@ -221,11 +222,52 @@ def test_unpinned_kinds_step_down_at_watch():
 # Owner m2338: architecture, data/model structure, complex problems and reviews of Cimcime's own work -> Fable.
 @pytest.mark.parametrize("kind", ["architecture", "design", "data_model", "complex_problem", "self_review"])
 def test_fable_kinds(kind):
-    assert select_model(kind, "med", "low", "normal").model == "fable"
+    assert select_model(kind, "med", "low", "normal", written=True).model == "fable"
     watch = select_model(kind, "med", "low", "watch")
     # self_review: Cimcime (opus) built the work, so opus cannot review it; below opus is not allowed.
     assert watch.refused if kind == "self_review" else watch.model == "opus"
     assert select_model(kind, "med", "low", "defer").refused
+
+
+# --- Fable only for a written result (owner 2026-12-22) ----------------------------------------------------
+
+@pytest.mark.parametrize("kind", ["architecture", "design", "data_model", "complex_problem", "pinned:fable"])
+def test_fable_needs_the_written_declaration(kind):
+    s = select_model(kind, "med", "low", "normal")
+    assert s.model == "opus" and not s.refused and "not declared `written`" in s.reason and "split" in s.reason
+
+
+@pytest.mark.parametrize("kind", ["decision", "self_review"])
+def test_kinds_that_name_a_written_result_need_no_declaration(kind):
+    assert select_model(kind, "med", "low", "normal").model == "fable"
+
+
+def test_a_review_of_opus_work_still_reaches_fable():
+    # built_by means the job is a review: its output is a written verdict
+    for kind in ("review", "security", "architecture"):
+        assert select_model(kind, "med", "low", "normal", built_by="opus").model == "fable"
+
+
+def test_written_changes_only_the_way_to_fable():
+    import itertools
+
+    from cimcime.model_selector import COMPLEXITY, KIND_TIER, RISK, VERDICTS
+    kinds = list(KIND_TIER) + ["decision", "design", "self_review", "pinned:fable", "pinned:sonnet"]
+    for kind, c, r, v, b in itertools.product(kinds, COMPLEXITY, RISK, VERDICTS, [None, "opus", "sonnet"]):
+        plain = select_model(kind, c, r, v, built_by=b)
+        declared = select_model(kind, c, r, v, built_by=b, written=True)
+        assert declared == plain or (declared.model == "fable" and plain.model == "opus"), (kind, c, r, v, b)
+        assert select_model(kind, c, r, v, built_by=b, written=True, fable_enabled=False).model != "fable"
+
+
+def test_cli_written_flag(capsys):
+    import json
+
+    from cimcime.cli import _local_command as main
+    assert main(["model-select", "design", "--verdict", "normal"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "opus"
+    assert main(["model-select", "design", "--verdict", "normal", "--written"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "fable"
 
 
 # --- Fable on/off switch (owner m3198, token optimization) ------------------------------------------------

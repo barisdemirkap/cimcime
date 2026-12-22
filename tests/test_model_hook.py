@@ -11,8 +11,8 @@ from cimcime.model_selector import select_model
 def verdict(monkeypatch):
     state = {"v": "normal", "resets": None}
 
-    def fake_pick(kind, complexity="med", risk="low", verdict=None, built_by=None, quiet=False):
-        r = select_model(kind, complexity, risk, state["v"])
+    def fake_pick(kind, complexity="med", risk="low", verdict=None, built_by=None, quiet=False, written=False):
+        r = select_model(kind, complexity, risk, state["v"], written=written)
         out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": state["v"]}
         if r.refused and state["resets"]:
             out["resets_at"] = state["resets"]
@@ -83,9 +83,55 @@ def test_explicit_fable_becomes_opus_when_fable_off(verdict, monkeypatch):
     assert spec["updatedInput"] == {"description": "Fix the parser", "model": "opus", "prompt": "p"}
 
 
-def test_explicit_fable_passes_when_fable_on(verdict, monkeypatch):
+@pytest.mark.parametrize("model", ["fable", "claude-fable-5-2"])
+def test_untagged_fable_is_told_to_declare_or_split(verdict, monkeypatch, model):
     monkeypatch.setenv("CIMCIME_FABLE", "on")
-    assert _decide(description="Fix the parser", model="fable", prompt="p") is None
+    spec = _spec(_decide(description="Fix the parser", model=model, prompt="p"))
+    assert spec["permissionDecision"] == "deny"
+    for hint in ("written]", "[self_review", "split it", "model: opus"):
+        assert hint in spec["permissionDecisionReason"]
+
+
+# --- `written`: Fable only for decision-only jobs (owner 2026-12-22) -------------------------------------
+
+def test_written_is_the_optional_last_word():
+    assert model_hook.parse_tag("[design high low written] x") == ("design", "high", "low")
+    assert model_hook.parse_tag("[design written] x") == ("design", "med", "low")
+    assert model_hook.is_written("[design written] x") and model_hook.is_written("[pinned:fable high low written] x")
+    for text in ("[design high low] written", "[written] x", "written", None):
+        assert not model_hook.is_written(text)
+    for bad in ("[design written high] x", "[design high low written written] x", "[design high low writen] x"):
+        with pytest.raises(ValueError):
+            model_hook.parse_tag(bad)
+
+
+def test_fable_kind_without_the_word_gets_opus_and_an_unchanged_prompt(verdict):
+    for tag in ("[design high low]", "[complex_problem high low]", "[architecture]", "[pinned:fable]"):
+        spec = _spec(_decide(description=f"{tag} x", prompt="p"))
+        assert spec["permissionDecision"] == "allow"
+        assert spec["updatedInput"] == {"description": f"{tag} x", "prompt": "p", "model": "opus"}
+
+
+def test_declared_fable_job_is_held_to_it_in_the_prompt(verdict):
+    for tag in ("[design high low written]", "[decision]", "[self_review high high]"):
+        updated = _spec(_decide(description=f"{tag} x", prompt="p"))["updatedInput"]
+        assert updated["model"] == "fable" and updated["prompt"].startswith("p\n\n[model hook]")
+        assert "Do not build" in updated["prompt"] and "Budget: 2.5M raw tokens, about 25 tool calls" in updated["prompt"]
+
+
+def test_broken_budget_setting_does_not_block_a_fable_dispatch(verdict, monkeypatch):
+    from cimcime import job_log
+
+    monkeypatch.setattr(job_log, "fable_budget", lambda: 1 / 0)
+    updated = _spec(_decide(description="[decision] x", prompt="p"))["updatedInput"]
+    assert updated["model"] == "fable" and "Do not build" in updated["prompt"] and "Budget" not in updated["prompt"]
+
+
+def test_dispatch_never_opens_the_job_log(verdict, monkeypatch):
+    from cimcime import job_log
+
+    monkeypatch.setattr(job_log, "connect", lambda *a: pytest.fail("the hook must not touch the job log"))
+    assert _spec(_decide(description="[decision] x", prompt="p"))["permissionDecision"] == "allow"
 
 
 def test_explicit_sonnet_passes_when_fable_off(verdict, monkeypatch):

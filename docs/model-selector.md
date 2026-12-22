@@ -2,7 +2,7 @@
 
 Picks a model alias (`haiku`, `sonnet`, `opus`, `fable`) plus a reason string for a task.
 Code: `src/cimcime/model_selector.py` (pure, stdlib only, no Cimcime imports, so Medici's
-router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V] [--built-by M]`
+router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V] [--built-by M] [--written]`
 (prints JSON; exit 1 when refused, exit 2 with `{"error": ...}` on invalid input; verdict defaults to the live
 `usage-check` verdict, and to `unknown` when that is missing or unrecognised).
 
@@ -27,6 +27,7 @@ shows up as `agent/claude-opus-5-6` with no change.
 - verdict: normal, watch, defer, stop_dev, unknown. Invalid values raise ValueError.
 - built_by (optional): the model that built the work under review. `self_review` defaults it to opus,
   because the Cimcime session runs on Opus (owner m2334).
+- written (optional): the job's output is a written result. Needed for fable, see "Fable only for a written result".
 
 ## Output
 `Selection(model, reason, refused)`. `model` is None when refused.
@@ -43,13 +44,13 @@ refused (a refusal still prints the whole object). Every CLI call appends one li
 2. Pinned kinds: stop_dev refuses anything but complexity low (e.g. the translator); defer/stop_dev refuse
    high/very_high and cap the rest at haiku; normal uses the pinned model; watch/unknown step down one tier
    (fable -> opus -> sonnet -> haiku).
-3. Fable kinds: normal -> fable; watch/unknown -> opus (never lower); defer/stop_dev -> refused.
+3. Fable kinds: normal -> fable if the job is a written result (next section), else opus; watch/unknown -> opus (never lower); defer/stop_dev -> refused.
 4. stop_dev (owner msg 975, no new dev agents): every table kind except translation/lookup/formatting is refused.
 5. defer/stop_dev: complexity high/very_high is refused; low/med is capped at haiku.
 6. Base tier by kind: haiku for translation/lookup/formatting, sonnet for edit/tests, opus for planning/review/security.
 7. Bump one tier (cap opus) if complexity is high/very_high or risk is high. Applied once.
 8. watch or unknown: downgrade one tier (floor haiku); fable never. The reason says which verdict.
-9. normal, complexity very_high, tier already opus: fable.
+9. normal, complexity very_high, tier already opus: fable if the job is a written result, else opus.
 10. Reviewer is not the builder: if the result equals built_by, move to the adjacent tier (up first when normal,
     down first otherwise), never to fable outside normal and never below opus for Fable kinds; if no tier
     is left, refused. So self_review at watch is refused (opus built it, below opus is not allowed): queue it.
@@ -62,28 +63,71 @@ refused (a refusal still prints the whole object). Every CLI call appends one li
     off with a warning on stderr. Malformed transcript lines are skipped (`worker_cap.skipped`); if metering fails
     outright the cap is unknown (`used`/`reached` null, `error` set, warning on stderr) and nothing is refused.
 
-Examples: architecture/any/normal -> fable; same under watch -> opus; security/very_high/watch -> sonnet;
+Examples: architecture/any/normal -> opus, declared written -> fable; both under watch -> opus; security/very_high/watch -> sonnet;
 edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus -> fable; edit/stop_dev -> refused.
 
+## Fable only for a written result (owner 2026-12-22)
+
+Fable is for the short critical part of a job, a written decision; Opus or Sonnet build and test. The night of
+2026-12-22 (8 Fable jobs, 55.9M raw tokens) showed why:
+
+| Kind | Jobs | Raw tokens each | What the job did |
+|---|---|---|---|
+| architecture | 4 | 1.2M, 1.9M, 2.2M, 2.4M | read, then wrote one note |
+| architecture | 1 | 6.8M | wrote developer agents and skills |
+| complex_problem | 2 | 9.1M, 10.6M | design plus building, or checking claims and starting a pack |
+| design | 1 | 21.8M | design plus rendering and critic rounds |
+
+The hook sees only the title and the prompt, and guessing from prose is easy to get wrong, so the caller says it:
+**`written` as the last word of the tag**, `[architecture high high written] Title` (CLI: `--written`).
+
+- Without the word, a pick that would be fable is opus. Forgetting it may cost some quality on one job, never a large bill.
+  So `design` and `complex_problem` (3 of 3 were mixed) default to opus, with Fable on request; the same rule
+  covers `architecture`, `data_model`, `pinned:fable` and very_high planning/security.
+- `decision`, `review` and `self_review` name a written result by themselves and need no word; a pick with
+  `built_by` is a review too.
+- An untagged Agent call with `model: fable` is denied with the choices: declare it, split it, or use opus. It is
+  not silently turned into opus, because it can be the review of opus-built work. Use `[self_review c r]` for that.
+- The hook adds a short paragraph to the prompt of every Fable job: written result only, no build, test run,
+  render or wait; leave that work as a list for another job; and the token budget as a number of tool calls. A
+  wrong declaration therefore ends in a handoff, not in a 20M job. This is an instruction to the agent, not a lock.
+
+**Budget.** 2.5M raw tokens per Fable job (`[models] fable_job_budget`, env `CIMCIME_FABLE_JOB_BUDGET`, 0 = off).
+Passing it gives a WARNING line in `cimcime status` and `cimcime jobs`, and `over_budget: true` when the outcome is
+recorded. Nothing watches a running job: the warning appears the next time one of these commands runs, during
+the job at the earliest, and it never stops the job.
+
+## Job log (`cimcime jobs`)
+
+One row per dispatched subagent, from the transcripts Claude Code already writes: kind, complexity, risk, model
+actually used, raw tokens (cached re-reads and other), tool calls, peak context, duration, state, outcome.
+Stored in `<state dir>/jobs.db` (`CIMCIME_JOB_LOG` overrides) with the job title and no prompt or message text.
+
+    cimcime jobs [--days 7] [--json]               by kind and model, first-check success, warnings
+    cimcime jobs list [--kind K] [--model M]       one line per job
+    cimcime jobs outcome <agent id> accepted|reworked|failed
+
+- `outcome` is the result of the **first** independent check: accepted as delivered, reworked (needed fixes) or
+  failed (thrown away or redone). A later pass does not change it; `--force` corrects a typing mistake.
+- No recorded outcome is `unknown`. It is shown in its own column and is never part of the success rate.
+- A kind gets a warning when under 80% of its known outcomes are accepted, from 5 known outcomes on.
+- The log is updated when `cimcime jobs` or `cimcime status` runs, reading only changed transcripts (the first run
+  reads all of them). The Agent hook never opens it, so a broken log cannot stop a dispatch.
+- Only subagents of this project directory are counted: not the main session, `claude -p` runs or siblings. Jobs
+  dispatched without a tag are `untagged`. The duration of a job that was resumed includes the pause.
+
+Comparing Fable and Opus on the same decisions: `docs/agents/fable-ab-test.md` (prepared, not run).
+
 ## Limits
-- Static table; no cost, latency, or past-outcome feedback.
+- The picker is a static table: the job log informs people, it does not change picks by itself.
 - Watch downgrade is deliberately blunt: a high-risk security task under watch gets sonnet.
-- Fable is only reachable via opus-tier work; a very_high lookup gets sonnet, not fable.
+- Fable is only reachable via opus-tier work declared as a written result; a very_high lookup gets sonnet, not fable.
 - It recommends; callers enforce. Aliases are not mapped to concrete model IDs.
 - Board reviews do not call the CLI per dispatch: `cimcime council start` calls `select_model` once per dispatch (kind `pinned:<model>`) and once for the review as a whole (kind `review`, complexity `high`), ADR-0024.
 
-## Fable trial table (fill per task pair, same task run on opus vs fable)
-| Task | Model | Quality (1-5, blind) | Usage (% of 5h window) | Time (min) |
-|---|---|---|---|---|
-| T1 | opus | | | |
-| T1 | fable | | | |
-| T2 | opus | | | |
-| T2 | fable | | | |
-| Verdict | keep / widen / narrow fable rule | | | |
-
 ## Decisions (owner m2278)
 
-Kind `decision` (and the other Fable kinds) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
+Kind `decision` (and the other Fable kinds, when declared `written`) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
 
 ## Fable on/off (owner m3198)
 `[models] fable = false` in cimcime.toml (env `CIMCIME_FABLE=on|off` overrides; absent = on, unreadable = off

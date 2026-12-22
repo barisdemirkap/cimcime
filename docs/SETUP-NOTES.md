@@ -25,6 +25,13 @@ when it cannot run: [model-selector.md](model-selector.md). `cimcime doctor` tri
 ## Your data
 `cimcime export-data` and `cimcime delete-data` export or erase the private message/decision logs.
 
+## Downloading files through Chrome
+Chrome silently blocks a second automatic download from the same tab: the site says "Thanks for downloading", but no file
+arrives (2026-12-22). Open a new tab for each file, press Download with a real mouse click (a click made by JavaScript did
+nothing), then check on disk that the file exists, with its size and SHA-256, before saying it is there. A file moved out of
+`~/Downloads` shows as "deleted" in Chrome's list, so copy it, or tell the user first. Every download still needs the
+user's permission.
+
 ## Usage limits
 Use `cimcime usage-check` rather than any cached number; stale data (older than 15 minutes) is reported as `unknown`, and large jobs should wait for a fresh reading.
 

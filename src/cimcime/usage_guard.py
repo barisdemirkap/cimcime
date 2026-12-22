@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime
 from pathlib import Path
 
 STATE_DIR = Path.home() / ".local" / "state" / "cimcime"
@@ -17,40 +18,74 @@ LOW_USAGE_PCT = 60
 # Learners exempt from the 7-day learning ceiling (owner decision 1131, 2026-12-16): Leonardo has no learning ceiling
 # (only Leonardo and Cimcime use usage resources) and stops only on defer/stop_dev/unknown. Everyone else keeps it.
 CEILING_EXEMPT_LEARNERS = frozenset({"leonardo"})
+# Temporary exemption (queue 613, owner 2026-12-22: use the full weekly limit within three days): these learners may
+# learn above the ceiling, up to the DEFER_PCT stop, strictly before this time (04:00 Europe/Istanbul). It ends by
+# itself; an expiry that is missing, malformed or without a UTC offset means no exemption.
+TEMP_EXEMPT_LEARNERS = frozenset({"carmack", "columbus", "medici"})
+TEMP_EXEMPT_UNTIL: str | None = "2026-12-25T04:00:00+03:00"
 
 
-def learning(verdict: dict, learner: str | None = None) -> dict:
-    """The learning decision for a usage verdict: learning_allowed, learning_ceiling_pct, concurrency_tier
-    (low = up to two holders, single = one, closed = none) and learning_reason. A learner in
-    CEILING_EXEMPT_LEARNERS skips the ceiling and is refused only on defer/stop_dev/unknown (decision 1131)."""
-    out = {"learning_ceiling_pct": LEARNING_CEILING_PCT}
+def _expiry_ts(value: object) -> float | None:
+    """Epoch seconds of an ISO time with a UTC offset; None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value)
+        return t.timestamp() if t.utcoffset() is not None else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def _ceiling(learner: str | None, now: float) -> tuple[int, str, bool]:
+    """(percent at which learning stops, why, exempt from the normal ceiling) for a learner at `now`."""
     if learner in CEILING_EXEMPT_LEARNERS:
-        v = verdict.get("verdict")
-        if v not in ("normal", "watch"):
-            return {**out, "learning_allowed": False, "concurrency_tier": "closed",
-                    "learning_reason": f"usage verdict is {v}, {learner} stops on defer/stop_dev/unknown"}
-        seven = verdict.get("seven_day")
-        tier = "low" if isinstance(seven, (int, float)) and seven < LOW_USAGE_PCT else "single"
-        return {**out, "learning_allowed": True, "concurrency_tier": tier,
-                "learning_reason": f"usage {v}, {learner} has no learning ceiling (decision 1131), tier {tier}"}
-    if verdict.get("verdict") != "normal":
-        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
-                "learning_reason": f"usage verdict is {verdict.get('verdict')}, learning starts only on normal"}
+        return DEFER_PCT, f"{learner} has no learning ceiling (decision 1131), only the {DEFER_PCT}% stop", True
+    if learner in TEMP_EXEMPT_LEARNERS:
+        until = _expiry_ts(TEMP_EXEMPT_UNTIL)
+        if until is None:
+            return LEARNING_CEILING_PCT, f"normal ceiling: temporary exemption of {learner} has no valid expiry", False
+        if now < until:
+            return DEFER_PCT, f"{learner} is exempt from the {LEARNING_CEILING_PCT}% ceiling until {TEMP_EXEMPT_UNTIL} (queue 613)", True
+        return LEARNING_CEILING_PCT, f"normal ceiling: temporary exemption of {learner} ended {TEMP_EXEMPT_UNTIL}", False
+    who = learner or "a caller that names no learner"
+    return LEARNING_CEILING_PCT, f"normal ceiling: no exemption for {who}", False
+
+
+def learning(verdict: dict, learner: str | None = None, now: float | None = None) -> dict:
+    """The learning decision for a usage verdict: learning_allowed, learning_ceiling_pct and
+    learning_ceiling_reason (which ceiling applies to this learner and why), concurrency_tier (low = up to two
+    holders, single = one, closed = none) and learning_reason. An exempt learner (CEILING_EXEMPT_LEARNERS, or
+    TEMP_EXEMPT_LEARNERS before TEMP_EXEMPT_UNTIL) is refused only on defer/stop_dev/unknown."""
+    pct, why, exempt = _ceiling(learner, time.time() if now is None else now)
+    out = {"learning_ceiling_pct": pct, "learning_ceiling_reason": why}
+
+    def closed(reason: str) -> dict:
+        return {**out, "learning_allowed": False, "concurrency_tier": "closed", "learning_reason": reason}
+
+    v = verdict.get("verdict")
     seven = verdict.get("seven_day")
+    if exempt:
+        if v not in ("normal", "watch"):
+            return closed(f"usage verdict is {v}, {learner} stops on defer/stop_dev/unknown")
+        if not isinstance(seven, (int, float)):
+            return closed("7-day usage is unknown")
+        tier = "low" if seven < LOW_USAGE_PCT else "single"
+        return {**out, "learning_allowed": True, "concurrency_tier": tier,
+                "learning_reason": f"usage {v}, {why}, tier {tier}"}
+    if v != "normal":
+        return closed(f"usage verdict is {v}, learning starts only on normal")
     if not isinstance(seven, (int, float)):
-        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
-                "learning_reason": "7-day usage is unknown"}
+        return closed("7-day usage is unknown")
     if seven >= LEARNING_CEILING_PCT:
-        return {**out, "learning_allowed": False, "concurrency_tier": "closed",
-                "learning_reason": f"7-day usage {seven}% is at or above the {LEARNING_CEILING_PCT}% learning ceiling"}
+        return closed(f"7-day usage {seven}% is at or above the {LEARNING_CEILING_PCT}% learning ceiling")
     tier = "single" if seven >= LOW_USAGE_PCT else "low"
     return {**out, "learning_allowed": True, "concurrency_tier": tier, "learning_reason": f"usage normal, tier {tier}"}
 
 
-def check(state_dir: Path = STATE_DIR, now: float | None = None) -> dict:
-    """Usage verdict plus the learning decision (`learning`)."""
+def check(state_dir: Path = STATE_DIR, now: float | None = None, *, learner: str | None = None) -> dict:
+    """Usage verdict plus the learning decision (`learning`) for `learner`."""
     out = _verdict(state_dir, now)
-    return {**out, **learning(out)}
+    return {**out, **learning(out, learner, now)}
 
 
 def _verdict(state_dir: Path, now: float | None) -> dict:

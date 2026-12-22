@@ -106,10 +106,10 @@ def _usage(directory: Path | None) -> dict:
     return usage_guard.check(directory or state_dir())
 
 
-def _tier(directory: Path | None, system: str | None = None) -> tuple[str, str | None]:
+def _tier(directory: Path | None, system: str | None = None, now: float | None = None) -> tuple[str, str | None]:
     """(tier, refusal reason). Tier: low (2 holders), single (1 holder), closed (none).
-    `system` is a holder key; its learner may be ceiling-exempt (usage_guard.CEILING_EXEMPT_LEARNERS, decision 1131)."""
-    d = usage_guard.learning(_usage(directory), learner_of(system) if system else None)
+    `system` is a holder key; its learner may be ceiling-exempt, always or until an expiry (usage_guard._ceiling)."""
+    d = usage_guard.learning(_usage(directory), learner_of(system) if system else None, now)
     return d["concurrency_tier"], None if d["learning_allowed"] else d["learning_reason"]
 
 
@@ -136,7 +136,7 @@ def acquire(system: str, pid: int, directory: Path | None = None, now: float | N
     with _locked(directory):
         d = _load(directory)
         d["waiters"] = {k: v for k, v in d["waiters"].items() if now - v <= WAITER_TTL_S}
-        tier, refusal = _tier(directory, system)
+        tier, refusal = _tier(directory, system, now)
         mine = d["holders"].get(system)
         if mine and mine.get("pid") == pid and _holder_state(mine, now) == "held":
             mine["heartbeat_at"] = now
@@ -168,7 +168,7 @@ def acquire(system: str, pid: int, directory: Path | None = None, now: float | N
             d["waiters"][system] = now
             _save(directory, d)
             names = ", ".join(sorted(d["holders"]))
-            reason = (f"tier-single: 7-day usage is in the {LOW_USAGE_PCT}-{LEARNING_CEILING_PCT}% band, one holder only (held by {names})"
+            reason = (f"tier-single: 7-day usage is {LOW_USAGE_PCT}% or more, one holder only (held by {names})"
                       if tier == "single" else f"busy: held by {names}")
             return {"granted": False, "reason": reason, **_view(d, now, tier)}
         others = [k for k in d["waiters"] if learner_of(k) != learner_of(system)]
@@ -193,7 +193,7 @@ def heartbeat(system: str, pid: int, directory: Path | None = None, now: float |
             return {"ok": False, "reason": f"not a holder ({system}); holders: {', '.join(d['holders']) or 'none'}", **_view(d, now)}
         h["heartbeat_at"] = now
         _save(directory, d)
-        return {"ok": True, "reason": "heartbeat", **_view(d, now, _tier(directory, system)[0])}
+        return {"ok": True, "reason": "heartbeat", **_view(d, now, _tier(directory, system, now)[0])}
 
 
 def release(system: str, pid: int, directory: Path | None = None, now: float | None = None) -> dict:
@@ -206,7 +206,7 @@ def release(system: str, pid: int, directory: Path | None = None, now: float | N
         del d["holders"][system]
         d["last_holder"] = system
         _save(directory, d)
-        return {"ok": True, "reason": "released", **_view(d, now, _tier(directory, system)[0])}
+        return {"ok": True, "reason": "released", **_view(d, now, _tier(directory, system, now)[0])}
 
 
 def status(directory: Path | None = None, now: float | None = None) -> dict:
@@ -220,7 +220,7 @@ def run(argv: list[str]) -> int:
 
     p = argparse.ArgumentParser(prog="cimcime learning-lock", description="Learning batches across sibling systems: 1 holder, or 2 at low usage (ADR-0025)")
     p.add_argument("action", choices=["acquire", "heartbeat", "release", "status"])
-    p.add_argument("--system", help="holder name, e.g. leonardo, carmack, columbus")
+    p.add_argument("--system", help="holder name, e.g. leonardo, carmack, columbus, medici")
     p.add_argument("--arm", default=None,
                    help="optional parallel arm of the same learner (e.g. practice-strategy); holder becomes <system>:<arm>, counted against the same tiers; max 2 arms per learner")
     p.add_argument("--pid", type=int, default=None,

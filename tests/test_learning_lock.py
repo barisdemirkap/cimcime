@@ -7,6 +7,7 @@ import sys
 import pytest
 
 from cimcime import learning_lock as ll
+from cimcime import usage_guard
 
 
 def set_usage(monkeypatch, seven_day, verdict="normal"):
@@ -151,7 +152,7 @@ def test_migrates_old_single_holder_format(tmp_path):
 ])
 def test_usage_refusal(tmp_path, monkeypatch, u):
     monkeypatch.setattr(ll, "_usage", lambda d: u)
-    r = ll.acquire("carmack", os.getpid(), tmp_path, now=1000)
+    r = ll.acquire("mercury", os.getpid(), tmp_path, now=1000)
     assert not r["granted"] and r["holder"] is None
 
 
@@ -298,6 +299,20 @@ def test_leonardo_refused_on_defer_stop_unknown(tmp_path, monkeypatch, verdict):
 
 def test_other_learners_keep_the_ceiling(tmp_path, monkeypatch):
     set_usage(monkeypatch, 90)
-    for system in ("carmack", "columbus"):
-        r = ll.acquire(system, os.getpid(), tmp_path, now=1000)
+    until = usage_guard._expiry_ts(usage_guard.TEMP_EXEMPT_UNTIL)
+    for system, now in (("mercury", until - 1), ("carmack", until), ("columbus", until), ("medici", until + 1)):
+        r = ll.acquire(system, os.getpid(), tmp_path, now=now)
         assert not r["granted"] and "ceiling" in r["reason"]
+
+
+@pytest.mark.parametrize("system", ["carmack", "carmack:arm", "columbus", "medici"])
+def test_temp_exempt_learners_until_expiry(tmp_path, monkeypatch, system):
+    """Queue 613: granted above 85% before the expiry, one holder at a time, never on defer/stop/unknown."""
+    now = usage_guard._expiry_ts(usage_guard.TEMP_EXEMPT_UNTIL) - 10
+    for verdict in ("defer", "stop_dev", "unknown"):
+        set_usage(monkeypatch, 95, verdict)
+        assert not ll.acquire(system, os.getpid(), tmp_path, now=now)["granted"]
+    set_usage(monkeypatch, 94, "watch")
+    r = ll.acquire(system, os.getpid(), tmp_path, now=now)
+    assert r["granted"] and r["tier"] == "single"
+    assert "tier-single" in ll.acquire("leonardo", os.getpid(), tmp_path, now=now)["reason"]

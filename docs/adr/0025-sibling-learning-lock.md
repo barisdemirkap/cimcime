@@ -102,3 +102,16 @@ only when the `usage-check` verdict is `defer`, `stop_dev` or `unknown`. `usage_
 `leonardo:<arm>` alike) and, for an exempt learner, skips the 85% ceiling (verdict `normal` or `watch` is granted at any
 7-day value; above 60% the tier stays `single`). Every other learner keeps the ceiling described above, so
 "the ceiling applies to all learners" no longer holds for Leonardo. `cimcime usage-check` output is unchanged.
+
+## Amendment 2026-12-22: temporary exemption for Carmack, Columbus and Medici (queue 613)
+
+The owner asked to use the full weekly limit within three days. Until 2026-12-25 04:00 Europe/Istanbul (01:00 UTC)
+`carmack`, `columbus` and `medici` may learn above 85% in either window, on verdict `normal` or `watch`. The 95%
+stop (`defer`/`stop_dev`) and the refusal on `unknown` are unchanged, and above 60% there is still one holder.
+`usage_guard.TEMP_EXEMPT_UNTIL` holds the expiry; at that moment the 85% ceiling applies again with no change
+needed. A missing, malformed or offset-less expiry means no exemption. A batch already running at the expiry is
+not stopped; only new starts are refused.
+
+`cimcime usage-check --learner <name>` gives the decision for that learner and prints `learning_ceiling_pct` and
+`learning_ceiling_reason`. Without `--learner` the normal ceiling applies, so a learner that calls plain
+`usage-check` does not get the exemption. The lock takes the learner from `--system`.

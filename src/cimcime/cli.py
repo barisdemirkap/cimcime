@@ -611,8 +611,12 @@ def _local_command(argv: list[str]) -> int | None:
     if argv[0] == "usage-check":
         from cimcime import usage_guard
 
+        up = argparse.ArgumentParser(prog="cimcime usage-check", allow_abbrev=False)
+        up.add_argument("--learner", default=None,
+                        help="learner whose ceiling applies (e.g. carmack); without it the normal learning ceiling applies")
+        ua, _ = up.parse_known_args(argv[1:])  # other arguments were always ignored here
         # "_"-prefixed keys are driver-only (stale reset times): never print them.
-        print(json.dumps({k: v for k, v in usage_guard.check().items() if not k.startswith("_")}))
+        print(json.dumps({k: v for k, v in usage_guard.check(learner=ua.learner).items() if not k.startswith("_")}))
         return 0
     if argv[0] == "model-select":
         from cimcime.model_selector import COMPLEXITY, RISK, VERDICTS

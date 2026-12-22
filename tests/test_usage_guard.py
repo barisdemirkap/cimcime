@@ -1,6 +1,8 @@
 import json
 
-from cimcime.usage_guard import check
+import pytest
+
+from cimcime.usage_guard import check, learning
 
 
 def _w(d, name, obj):
@@ -137,7 +139,78 @@ def test_learning_ceiling_exempt_learner():
     from cimcime.usage_guard import learning as g
     assert g({"verdict": "watch", "seven_day": 90}, "leonardo")["learning_allowed"] is True
     assert g({"verdict": "normal", "seven_day": 90}, "leonardo")["concurrency_tier"] == "single"
-    assert g({"verdict": "normal", "seven_day": 90}, "carmack")["learning_allowed"] is False
+    assert g({"verdict": "normal", "seven_day": 90}, "mercury")["learning_allowed"] is False
     assert g({"verdict": "normal", "seven_day": 90})["learning_allowed"] is False
     for v in ("defer", "stop_dev", "unknown"):
         assert g({"verdict": v, "seven_day": 10}, "leonardo")["learning_allowed"] is False
+
+
+# ---- temporary ceiling exemption (queue 613)
+
+UNTIL = 1798160400.0  # 2026-12-25 01:00 UTC = 04:00 Europe/Istanbul
+TEMP = ("carmack", "columbus", "medici")
+
+
+def _at(d, now, five, seven, learner):
+    _w(d, "usage.json", {"checked_at": now - 60, "percent": {"five_hour": five, "seven_day": seven}})
+    return check(d, now, learner=learner)
+
+
+def test_temp_exemption_expiry_is_0100_utc():
+    from datetime import datetime, timezone
+
+    from cimcime import usage_guard as ug
+    assert ug._expiry_ts(ug.TEMP_EXEMPT_UNTIL) == UNTIL == datetime(2026, 12, 25, 1, tzinfo=timezone.utc).timestamp()
+    assert ug.TEMP_EXEMPT_LEARNERS == set(TEMP)
+
+
+@pytest.mark.parametrize("window", ["five_hour", "seven_day"])
+@pytest.mark.parametrize("pct", [84, 85, 94, 95])
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+@pytest.mark.parametrize("learner", [*TEMP, "leonardo", "mercury", None])
+def test_ceiling_matrix(tmp_path, learner, offset, pct, window):
+    five, seven = (pct, 10) if window == "five_hour" else (10, pct)
+    r = _at(tmp_path, UNTIL + offset, five, seven, learner)
+    exempt = learner == "leonardo" or (learner in TEMP and offset < 0)
+    stop = 95 if exempt else 85
+    assert r["learning_allowed"] is (pct < stop)
+    assert r["learning_ceiling_pct"] == stop and r["learning_ceiling_reason"]
+    # the verdict itself never depends on the learner or the exemption
+    at_stop = "stop_dev" if window == "seven_day" else "defer"
+    assert r["verdict"] == {84: "normal", 85: "watch", 94: "watch", 95: at_stop}[pct]
+
+
+@pytest.mark.parametrize("learner", TEMP)
+def test_temp_exemption_never_opens_an_unknown_or_stale_reading(tmp_path, learner):
+    now = UNTIL - 3600
+    assert check(tmp_path, now, learner=learner)["learning_allowed"] is False
+    assert learning({"verdict": "normal"}, learner, now)["learning_allowed"] is False
+    _w(tmp_path, "usage.json", {"checked_at": now - 16 * 60, "percent": {"five_hour": 1, "seven_day": 1}})
+    r = check(tmp_path, now, learner=learner)
+    assert r["verdict"] == "unknown" and r["learning_allowed"] is False and r["concurrency_tier"] == "closed"
+
+
+@pytest.mark.parametrize("bad", [None, "", "soon", "2026-12-25T04:00:00", "2026-12-25", 1798160400, "2026-13-45T04:00:00+03:00"])
+def test_missing_or_malformed_expiry_means_no_exemption(tmp_path, monkeypatch, bad):
+    from cimcime import usage_guard as ug
+    monkeypatch.setattr(ug, "TEMP_EXEMPT_UNTIL", bad)
+    r = _at(tmp_path, UNTIL - 3600, 10, 90, "carmack")
+    assert r["learning_allowed"] is False and r["learning_ceiling_pct"] == 85
+    assert "no valid expiry" in r["learning_ceiling_reason"]
+
+
+def test_usage_check_cli_states_the_ceiling(tmp_path, monkeypatch, capsys):
+    from cimcime import usage_guard as ug
+    from cimcime.cli import _local_command
+    now = UNTIL - 3600
+    _w(tmp_path, "usage.json", {"checked_at": now, "percent": {"five_hour": 10, "seven_day": 90}})
+    monkeypatch.setattr(ug.check, "__defaults__", (tmp_path, now))
+
+    def run(*args):
+        assert _local_command(["usage-check", *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    r = run("--learner", "carmack")
+    assert r["learning_allowed"] is True and r["learning_ceiling_pct"] == 95 and "until 2026-12-25T04:00" in r["learning_ceiling_reason"]
+    r = run()
+    assert r["learning_allowed"] is False and r["learning_ceiling_pct"] == 85 and "names no learner" in r["learning_ceiling_reason"]

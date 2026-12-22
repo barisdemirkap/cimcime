@@ -169,7 +169,10 @@ with an `unknown` verdict.
 `model_hook.gated_by_carmack` requires all of this; otherwise the picker runs as for any other call:
 
 - `subagent_type` is `topic-agent` or `spot-checker`;
-- the call asks for `sonnet` or `opus`, or names no model, and a `[pinned:<model>]` tag does not contradict `model`;
+- the call asks for `sonnet` or `opus`, or names no model, and a `[pinned:<model>]` tag does not contradict `model`.
+  The tag may carry complexity, risk and `written` as usual (`[pinned:opus med low]`); a pinned tag that cannot be read
+  is refused. A full id of one of the two models, current or older (`claude-opus-5-5`), counts as its alias, and an
+  older one is still replaced by the alias;
 - the session's project (`CLAUDE_PROJECT_DIR`, set by Claude Code) contains `ops/topic-cap-hook.sh`,
   `ops/topic_cap_hook.py` and `src/carmack/learner_model.py`, and its `.claude/settings.json` registers that hook for
   `Agent` calls.

@@ -170,3 +170,9 @@ def test_main_prints_json(verdict, capsys):
     payload = {"tool_name": "Agent", "tool_input": {"description": "[lookup low] x"}}
     assert model_hook.main(io.StringIO(json.dumps(payload))) == 0
     assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["model"] == "haiku"
+
+
+def test_absurd_budget_falls_back_to_the_default(verdict, monkeypatch):
+    monkeypatch.setenv("CIMCIME_FABLE_JOB_BUDGET", "1" + "0" * 400)
+    updated = _spec(_decide(description="[decision] x", prompt="p"))["updatedInput"]
+    assert updated["model"] == "fable" and "Budget: 2.5M raw tokens, about 25 tool calls" in updated["prompt"]

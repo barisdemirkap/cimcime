@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     tool_calls INTEGER, raw INTEGER, cached INTEGER, other INTEGER, peak_context INTEGER,
     outcome TEXT, outcome_at REAL);
 CREATE TABLE IF NOT EXISTS synced (root TEXT PRIMARY KEY, at REAL);
+CREATE TABLE IF NOT EXISTS skipped (path TEXT PRIMARY KEY, at REAL);
 """
 
 
@@ -182,27 +183,35 @@ def _changed(path: Path) -> float:
 
 def sync(db: sqlite3.Connection, root: Path | None = None, now: float | None = None) -> int:
     """Bring the log up to date; returns the number of jobs written. Reads only transcripts changed since the last
-    sync of this directory and those of jobs still running. A recorded outcome is never touched."""
+    sync of this directory, those of jobs still running and those skipped before. A transcript that cannot be read
+    or stored is noted in `skipped` and the others are kept. A recorded outcome is never touched."""
     now = time.time() if now is None else now
     root = root or worker_meter.transcript_root()
     row = db.execute("SELECT at FROM synced WHERE root = ?", (str(root),)).fetchone()
     since = row["at"] - 60 if row else 0.0
     running = {r["id"] for r in db.execute("SELECT id FROM jobs WHERE state = 'running'")}
+    skipped = {r["path"] for r in db.execute("SELECT path FROM skipped")}
     names = ", ".join(_COLUMNS)
     values = ", ".join(f":{c}" for c in _COLUMNS)
     updates = ", ".join(f"{c} = excluded.{c}" for c in _COLUMNS[1:])
     written = 0
     with db:
         for path, _ in worker_meter.project_files(root, subagents_only=True):
-            if _changed(path) < since and path.stem.removeprefix("agent-") not in running:
+            key = str(path).encode("utf-8", "backslashreplace").decode("utf-8")  # always storable
+            changed = _changed(path)
+            if changed < since and path.stem.removeprefix("agent-") not in running and key not in skipped:
                 continue
             try:
                 job = read_job(path, now)
-            except OSError:
+                if job:
+                    db.execute(f"INSERT INTO jobs ({names}) VALUES ({values}) ON CONFLICT(id) DO UPDATE SET {updates}",
+                               job)
+                    written += 1
+            except Exception:  # noqa: BLE001 - one bad transcript must not stop the log; it is reported
+                db.execute("INSERT INTO skipped VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET at = excluded.at",
+                           (key, changed))
                 continue
-            if job:
-                db.execute(f"INSERT INTO jobs ({names}) VALUES ({values}) ON CONFLICT(id) DO UPDATE SET {updates}", job)
-                written += 1
+            db.execute("DELETE FROM skipped WHERE path = ?", (key,))
         db.execute("INSERT INTO synced VALUES (?, ?) ON CONFLICT(root) DO UPDATE SET at = excluded.at", (str(root), now))
     return written
 
@@ -214,6 +223,15 @@ def jobs(db: sqlite3.Connection, since: float = 0.0) -> list[dict]:
         r["outcome"] = r["outcome"] or UNKNOWN
         r["duration_s"] = round(r["ended"] - r["started"])
     return rows
+
+
+def skipped_warning(db: sqlite3.Connection, since: float = 0.0) -> str | None:
+    """Transcripts written at or after `since` that `sync` could not log, or None."""
+    names = [Path(r["path"]).stem for r in db.execute("SELECT path FROM skipped WHERE at >= ? ORDER BY path", (since,))]
+    if not names:
+        return None
+    more = f"; and {len(names) - 3} more" if len(names) > 3 else ""
+    return f"{len(names)} job(s) skipped, not in these numbers: {', '.join(names[:3])}{more}"
 
 
 def record_outcome(db: sqlite3.Connection, job: str, outcome: str, force: bool = False, now: float | None = None) -> dict:
@@ -329,9 +347,10 @@ def status_lines(now: float, days: float = 7, root: Path | None = None) -> list[
     with closing(connect()) as db:
         sync(db, root, now)
         rows = jobs(db, now - days * 86400)
+        skipped = skipped_warning(db, now - days * 86400)
     budget, warning = fable_budget()
     s = summarize(rows, budget)
-    return [headline(s, days)] + [f"  WARNING {w}" for w in s["warnings"] + ([warning] if warning else [])]
+    return [headline(s, days)] + [f"  WARNING {w}" for w in s["warnings"] + [w for w in (skipped, warning) if w]]
 
 
 # --- CLI ------------------------------------------------------------------------------------------------
@@ -372,13 +391,17 @@ def run(argv: list[str]) -> int:
                                   "over_budget": bool(over_budget([row], budget))}, ensure_ascii=False))
                 return 0
             rows = jobs(db, now - a.days * 86400)
+            skipped = skipped_warning(db, now - a.days * 86400)
     except (ValueError, sqlite3.Error, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
     if a.action == "list":
         rows = [r for r in rows if (not a.kind or r["kind"] == a.kind) and (not a.model or r["model"] == a.model)]
         print(json.dumps(rows, indent=2, ensure_ascii=False) if a.as_json else format_list(rows))
+        if skipped:  # --json stays a plain array
+            print(f"WARNING {skipped}", file=sys.stderr if a.as_json else sys.stdout)
         return 0
     s = summarize(rows, budget)
+    s["warnings"] += [skipped] if skipped else []
     print(json.dumps({"days": a.days, "fable_job_budget": budget, **s}, indent=2) if a.as_json else format_summary(s, a.days))
     return 0

@@ -90,14 +90,19 @@ def _fable_brief() -> str:
     """FABLE_BRIEF plus the token budget. An agent cannot see its raw tokens, so the budget is also given in tool
     calls: Fable jobs of 2026-12-22 used about 100k raw tokens per call. Never raises."""
     try:
-        from cimcime.job_log import fable_budget
+        from cimcime.job_log import DEFAULT_FABLE_BUDGET, fable_budget
 
         budget = fable_budget()[0]
     except Exception:  # noqa: BLE001 - a broken setting must not change the dispatch
         budget = None
     if not budget:
         return FABLE_BRIEF
-    return FABLE_BRIEF + (f" Budget: {budget / 1e6:g}M raw tokens, about {max(1, budget // 100_000)} tool calls; "
+    try:
+        millions = f"{budget / 1e6:g}"
+    except OverflowError:  # too large for a float
+        budget = DEFAULT_FABLE_BUDGET
+        millions = f"{budget / 1e6:g}"
+    return FABLE_BRIEF + (f" Budget: {millions}M raw tokens, about {max(1, budget // 100_000)} tool calls; "
                           "near it, write down what you have and finish.")
 
 

@@ -209,3 +209,26 @@ def test_a_corrupt_log_is_reported_and_status_survives(tmp_path, monkeypatch, ca
     assert _local_command(["jobs"]) == 1
     assert json.loads(capsys.readouterr().out)["ok"] is False
     assert "jobs: unknown (DatabaseError)" in monitor.snapshot()
+
+
+@pytest.mark.parametrize("description,raw", [("[edit] lone \ud800 surrogate", 10), ("[edit] huge count", 10**30)])
+def test_a_bad_row_is_skipped_and_reported(tmp_path, monkeypatch, capsys, description, raw):
+    monkeypatch.setenv("CIMCIME_TRANSCRIPT_DIR", str(tmp_path))
+    monkeypatch.setattr(job_log.time, "time", lambda: NOW)
+    _simple(tmp_path, "aaa111")
+    _job(tmp_path, "bad222", _call("b", NOW - 500, other=raw), description)
+    _simple(tmp_path, "ccc333")
+    warning = "1 job(s) skipped, not in these numbers: agent-bad222"
+    for _ in range(2):  # the second run reads nothing new and must still say so
+        assert _local_command(["jobs"]) == 0
+        assert f"WARNING {warning}" in capsys.readouterr().out
+    assert _local_command(["jobs", "list"]) == 0
+    text = capsys.readouterr().out
+    assert "aaa111" in text and "ccc333" in text and f"WARNING {warning}" in text
+    assert _local_command(["jobs", "list", "--json"]) == 0
+    out = capsys.readouterr()
+    assert [r["id"] for r in json.loads(out.out)] == ["aaa111", "ccc333"] and warning in out.err
+    assert any(warning in line for line in job_log.status_lines(NOW))
+    _simple(tmp_path, "bad222")  # repaired: logged, no longer reported
+    assert _local_command(["jobs"]) == 0
+    assert "skipped" not in capsys.readouterr().out

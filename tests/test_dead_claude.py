@@ -58,7 +58,9 @@ def test_the_job_ends_with_claude_and_takes_only_its_own_tail(tmp_path, end):
         tail = wait_for(lambda: [p for p, name in children(job.pid).items() if name == "tail"])[0]
         if end != "exit":
             os.kill(own if end == "claude-killed" else script, signal.SIGKILL)
-        job.wait(10)
+        rc = job.wait(10)
+        # launchd must see the crash: claude's own status, or script's when that is what died.
+        assert rc == 3 if end == "exit" else rc == 137 if end == "script-killed" else rc != 0
         assert other.poll() is None
         with pytest.raises(ProcessLookupError):
             os.kill(tail, 0)

@@ -10,8 +10,9 @@ The hook runs the existing picker (`cimcime.cli.pick_model`, the same logic as `
 sets `model` through hookSpecificOutput.updatedInput. A refusal denies with the reason (and resets_at when
 the worker cap is the cause) so the caller queues the job. No tag and no model: deny, telling the caller to
 add the tag. No tag but an explicit model: allow unchanged, except an explicit Fable while `[models] fable` is
-off, which becomes opus. The active profile (`cimcime profile show`) applies; `subagent_type` is passed as the
-agent name, which economy reads for opus pins. Internal errors fail open (allow) and are logged on stderr.
+off, which becomes opus. An explicit old opus/sonnet id (`claude-opus-5-5`) becomes its alias, which resolves
+to the current id (cimcime.models.MODEL_IDS, owner 2026-12-22). The active profile (`cimcime profile show`)
+applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. Internal errors fail open (allow) and are logged on stderr.
 """
 from __future__ import annotations
 
@@ -22,9 +23,11 @@ from pathlib import Path
 
 try:
     from cimcime.cli import pick_model
+    from cimcime.models import MODEL_IDS, stale_id
 except ImportError:  # run as a bare script, package not installed
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from cimcime.cli import pick_model
+    from cimcime.models import MODEL_IDS, stale_id
 
 AGENT_TOOL = "Agent"
 _TAG = re.compile(r"^\s*\[([^\]]*)\]")
@@ -92,13 +95,19 @@ def decide(payload: dict) -> dict | None:
     if not isinstance(tool_input, dict):
         return None
     given = tool_input.get("model")
+    alias = stale_id(given)
+    if alias:  # owner 2026-12-22: opus/sonnet always mean the current id, never an older pinned one
+        tool_input = {**tool_input, "model": alias}
+        given = alias
     try:
         tag = parse_tag(tool_input.get("description"))
     except ValueError as exc:
         return _out("deny", f"model hook: bad description tag ({exc}); {TAG_HELP}")
     if tag is None:
         if given:
-            return _explicit_model(tool_input, given)
+            return _explicit_model(tool_input, given) or (
+                _out("allow", f"model hook: old model id replaced by {alias} ({MODEL_IDS[alias]})", tool_input)
+                if alias else None)
         return _out("deny", f"model hook: no model and no description tag; {TAG_HELP}")
     kind, complexity, risk = tag
     if kind == "pinned" or kind.startswith("pinned:"):

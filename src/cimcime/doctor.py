@@ -49,6 +49,7 @@ def run_checks() -> list[Check]:
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
     checks.append(approval_hook_check())
     checks.append(model_hook_check())
+    checks.append(model_alias_check())
     reply_hook = reply_log_hook_check()
     if reply_hook is not None:
         checks.append(reply_hook)
@@ -114,6 +115,33 @@ def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check
         ".claude/settings.owner.example.json into .claude/settings.local.json",
         required=False,
     )
+
+
+def model_alias_check(home: Path | None = None, cwd: Path | None = None) -> Check:
+    """Do the `opus` / `sonnet` aliases resolve to the owner's ids (cimcime.models.ALIAS_ENV, owner 2026-12-22)?
+    Claude Code reads them from the `env` block of a settings file; the first file that sets a name wins here,
+    in Claude Code's precedence order (local, project, user). Warn only: the settings file is the owner's."""
+    from cimcime.models import ALIAS_ENV
+
+    home, cwd = home or Path.home(), cwd or Path.cwd()
+    found: dict[str, str] = {}
+    for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
+        try:
+            env = json.loads(path.read_text()).get("env") or {}
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(env, dict):
+            for name in ALIAS_ENV:
+                if name in env and name not in found:
+                    found[name] = str(env[name])
+    for name in ALIAS_ENV:  # a process environment value overrides the settings files
+        if os.environ.get(name):
+            found[name] = os.environ[name]
+    wrong = [f"{n}={found.get(n, 'unset')} (want {v})" for n, v in ALIAS_ENV.items() if found.get(n) != v]
+    if not wrong:
+        return Check("model aliases", True, ", ".join(f"{n}={v}" for n, v in ALIAS_ENV.items()), required=False)
+    return Check("model aliases", False, "; ".join(wrong) + ": add them to the `env` block of ~/.claude/settings.json "
+                 "(see .claude/settings.owner.example.json)", required=False)
 
 
 def reply_log_hook_check(home: Path | None = None, cwd: Path | None = None, log_path: Path | None = None) -> Check | None:

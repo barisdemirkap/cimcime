@@ -6,6 +6,18 @@ router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] 
 (prints JSON; exit 1 when refused, exit 2 with `{"error": ...}` on invalid input; verdict defaults to the live
 `usage-check` verdict, and to `unknown` when that is missing or unrecognised).
 
+## Which model an alias means
+
+Owner decision 2026-12-22: `opus` is `claude-opus-5-6` and `sonnet` is `claude-sonnet-5-6` everywhere (the
+Agent tool, agent frontmatter, `claude -p --model <alias>`, the channel service's `--model opus`); `haiku` and
+`fable` stay on Claude Code's default. The ids live in one place, `cimcime.models.MODEL_IDS`. Cimcime keeps
+passing aliases; Claude Code resolves them through `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL`
+in the `env` block of `~/.claude/settings.json` (copy it from `.claude/settings.owner.example.json`).
+`cimcime doctor` warns ("model aliases") when they are missing or point elsewhere, and the Agent model hook
+turns an explicit older id (`claude-opus-5-5`) into its alias. Claude Code prints an `unrecognized_model`
+warning for these ids; they work. Worker accounting keys on the id each API response reports, so 5.6 usage
+shows up as `agent/claude-opus-5-6` with no change.
+
 ## Inputs
 - kind: translation, lookup, formatting | edit, tests | planning, review, security (table kinds);
   decision, architecture, design, data_model, complex_problem, self_review (Fable kinds, owner m2278/m2338);

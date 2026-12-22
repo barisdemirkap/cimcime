@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -16,11 +17,19 @@ NOW = 1_800_000_000.0
 gather = background.gather  # conftest replaces it for every other test
 
 
-class Driver:
-    """A pass every 5 minutes with work due from minute `due`; the last transcript write was at minute 0."""
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
 
-    def __init__(self, tmp_path):
-        self.dir, self.main, self.wrote = tmp_path / "state", tmp_path / "s.jsonl", 0
+
+class Driver:
+    """A pass every 5 minutes with work due from minute `due`. The main session last wrote at minute `wrote`,
+    a subagent at `sub`, and something was queued for the main session at `queued` (its turn need not be alive)."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.dir, self.root, self.wrote, self.sub, self.queued = tmp_path / "state", tmp_path / "root", 0, None, None
+        self.main, self.agent = self.root / "s.jsonl", self.root / "s" / "subagents" / "agent-a.jsonl"
+        self.agent.parent.mkdir(parents=True)
+        monkeypatch.setenv("CIMCIME_TRANSCRIPT_DIR", str(self.root))
         self.restarts, self.alarms, self.rotation_dry = [], [], []
         self.q = WorkQueue(self.dir)
 
@@ -29,8 +38,16 @@ class Driver:
         return self
 
     def go(self, minute, evidence, waiting=None):
-        self.main.write_text("x")
-        os.utime(self.main, (NOW + self.wrote * 60,) * 2)
+        lines = [{"type": "agent-setting", "agentSetting": "cimcime"}, {**CALL, "timestamp": iso(NOW + self.wrote * 60)}]
+        if self.queued is not None:
+            lines.append({"type": "queue-operation", "operation": "enqueue", "timestamp": iso(NOW + self.queued * 60)})
+        self.main.write_text("".join(json.dumps(x) + "\n" for x in lines))
+        os.utime(self.main, (NOW + max(self.wrote, self.queued or 0) * 60,) * 2)
+        files = [self.main]
+        if self.sub is not None:
+            self.agent.write_text(json.dumps(CALL) + "\n")
+            os.utime(self.agent, (NOW + self.sub * 60,) * 2)
+            files = [max(self.main, self.agent, key=lambda f: f.stat().st_mtime)]  # as watchdog.activity_files
 
         def look():
             if isinstance(evidence, Exception):
@@ -39,7 +56,7 @@ class Driver:
 
         return continuity.run_once(
             self.dir, NOW + minute * 60, unanswered=lambda: waiting, usage=lambda: {"verdict": "normal"},
-            running=lambda: True, activity_files=lambda: [self.main], refresh=lambda: "r", blocker=lambda: None,
+            running=lambda: True, activity_files=lambda: files, refresh=lambda: "r", blocker=lambda: None,
             restart=lambda: self.restarts.append(minute) or True, alarm=lambda text: self.alarms.append((minute, text)) or True,
             brief=lambda d, n: 1, background=look, rotation_check=lambda dry: self.rotation_dry.append(dry) or ("wait", False))
 
@@ -48,8 +65,8 @@ class Driver:
 
 
 @pytest.fixture
-def driver(tmp_path):
-    return Driver(tmp_path)
+def driver(tmp_path, monkeypatch):
+    return Driver(tmp_path, monkeypatch)
 
 
 def gate(m):
@@ -102,10 +119,67 @@ def test_a_hung_command_found_late_costs_one_pass(driver):
     assert driver.restarts == [65]
 
 
-def test_endless_work_alarms_after_two_hours_and_ends_after_four(driver):
-    driver.due().run(240, gate)
+def test_endless_work_alarms_after_two_hours_and_ends_after_two_and_a_half(driver):
+    """A forgotten server: it uses CPU for ever."""
+    driver.due().run(150, gate)
     assert [m for m, _ in driver.alarms] == [120] and "background work" in driver.alarms[0][1]
-    assert driver.restarts == [240]
+    assert driver.restarts == [150]
+
+
+@pytest.mark.parametrize("every", [5, 40, 100])
+@pytest.mark.parametrize("evidence", [gate, hung, lambda m: Evidence(agents=1)])
+@pytest.mark.parametrize("writer", ["sub", "queued"])
+def test_writes_by_others_do_not_renew_the_hold(driver, writer, evidence, every):
+    """The main turn hangs while a subagent writes, or a monitor queues an event, now and then."""
+    driver.due()
+    for m in range(10, 151, 5):
+        setattr(driver, writer, m - m % every)
+        driver.go(m, evidence(m))
+    assert driver.restarts and driver.restarts[0] <= 150
+    assert driver.restarts[0] < 120 or [m for m, _ in driver.alarms] == [120]
+
+
+def test_a_main_session_that_waits_for_long_agents_is_left_alone(driver):
+    """The longest completed agent run on record is 135 min; the session writes nothing while it waits."""
+    driver.due()
+    for m in range(10, 140, 5):
+        driver.sub = m - 3
+        driver.go(m, gate(m))
+    driver.wrote = 140
+    driver.go(140, gate(140))
+    assert driver.restarts == []
+
+
+def test_a_session_that_only_ever_waits_is_reported(driver):
+    """Alive, but its due item stays unclaimed behind background work for hours."""
+    driver.due()
+    for m in range(10, 600, 5):
+        driver.wrote = m - m % 60
+        driver.go(m, gate(m))
+    assert driver.restarts == [] and len(driver.alarms) == 1 and 240 <= driver.alarms[0][0] <= 300
+
+
+@pytest.mark.parametrize("evidence", [gate, hung])
+def test_an_owner_message_is_not_held_by_a_hung_main_turn(driver, evidence):
+    """It came at minute 2 and the main session wrote nothing after it, but a subagent goes on writing."""
+    driver.due().wrote = 2
+    for m in range(10, 40, 5):
+        driver.sub = m - 1
+        driver.go(m, evidence(m), SimpleNamespace(key="7", age_min=m - 2))
+    assert driver.restarts == [35]
+
+
+def test_an_owner_message_is_held_for_45_minutes_when_the_session_wrote_after_it(driver):
+    for m in range(10, 60, 5):
+        driver.wrote = 0 if m < 25 else 25
+        driver.go(m, gate(m), SimpleNamespace(key="7", age_min=m))
+    assert driver.restarts == [45]
+
+
+def test_a_gap_in_message_ids_is_not_a_waiting_message(driver):
+    for m in range(10, 60, 5):
+        driver.go(m, gate(m), SimpleNamespace(key="gap:1:3-8", age_min=m))
+    assert driver.restarts == []
 
 
 @pytest.mark.parametrize("broken", [Evidence(readable=False), RuntimeError("x")])
@@ -125,11 +199,10 @@ def test_rotation_does_not_restart_through_held_work(driver):
     assert driver.rotation_dry == [True]
 
 
-def test_a_waiting_owner_message_is_held_for_45_minutes_at_most(driver):
-    message = SimpleNamespace(age_min=20)
-    for m in range(10, 50, 5):
-        driver.go(m, gate(m), message)
-    assert driver.restarts == [45]
+def test_an_old_owner_message_waits_until_the_session_was_silent_for_a_quarter_of_an_hour(driver):
+    for m in range(10, 20, 5):
+        driver.go(m, gate(m), SimpleNamespace(key="7", age_min=600))
+    assert driver.restarts == [15]
 
 
 def test_garbage_in_the_state_file(driver):

@@ -6,7 +6,7 @@ queue not paused; a due item exists; no unanswered owner message (the watchdog o
 the service is running; transcripts (subagents included) idle >= IDLE_MIN, and the terminal too, but
 output there without a transcript write counts for TERMINAL_BUSY_MIN only (a hung call keeps its spinner
 running); any activity = busy = never restart; no live background command or agent, within the limits in
-background.py (skip reasons `background-*`); usage verdict normal/watch and fresh;
+background.py (skip reasons `background-*`), which also end `busy` when the main session itself is silent; usage verdict normal/watch and fresh;
 a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
 cooldowns (1 per 20 min, 30 per 24 h, and 10 min for a new session to show activity).
 Before a nudge restarts the session, a fresh handoff brief is stored (the `cimcime handoff` path), so
@@ -40,9 +40,10 @@ IDLE_MIN = 10
 TERMINAL_BUSY_MIN = 15.0
 STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
-# Waiting for silent background work is normal for this long (test gates: 30-60 min, the longest useful one 112);
-# after it the stall alarm's 30 min run, so the owner hears at about 2 h that due work waits.
+# A main session that waits silently for background work is normal for this long (88 min at most with an agent
+# writing); after it the stall alarm's 30 min run, so the owner hears at about 2 h, before the restart at 2.5 h.
 BACKGROUND_NORMAL_MIN = 90
+BACKGROUND_ITEM_S = 4 * 3600  # the same item waited this long behind background work, main session alive or not
 DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
 STARTUP_GRACE_S = 10 * 60
 FAILED_STARTS_MAX = 3  # after this many nudges in a row without a session: tell the owner and slow down
@@ -316,16 +317,27 @@ STALL_EXEMPT_REASONS = {"unanswered-owner-message", "service-not-running"}
 
 
 def _session_busy(reason: str, trace: dict) -> bool:
-    """A transcript was written within IDLE_MIN; terminal output alone does not count (a hung call's spinner
+    """The main session wrote within IDLE_MIN; terminal output or a subagent's write does not count (a hung turn
     would hold the stall clock back forever). With a stale usage verdict _decide logs
     `usage-unknown` below STALE_USAGE_IDLE_MIN, but under IDLE_MIN that session is just as busy."""
-    idle = trace.get("_transcript_idle_min")
+    idle = trace.get("_main_idle_min")
     return idle is not None and idle < IDLE_MIN and (reason.split()[0] == "busy" or reason.startswith("usage-unknown"))
 
 
 def _background_normal(reason: str, trace: dict) -> bool:
-    """Held for background work, and not yet for unusually long."""
-    return reason.startswith("background-") and trace.get("_transcript_idle_min", 0) < BACKGROUND_NORMAL_MIN
+    """Held for background work or a subagent that writes, and not yet for unusually long."""
+    writing = trace.get("_transcript_idle_min", IDLE_MIN) < IDLE_MIN and reason.startswith(("busy", "usage-unknown"))
+    return (writing or reason.startswith("background-")) and trace.get("_main_idle_min", 0) < BACKGROUND_NORMAL_MIN
+
+
+def _held_too_long(oldest: dict, reason: str, state: dict, now: float) -> bool:
+    """The same item has been first in line behind background work for BACKGROUND_ITEM_S."""
+    held = state.get("background_item")
+    if not (isinstance(held, dict) and held.get("id") == oldest["id"] and isinstance(held.get("since"), (int, float))):
+        if not reason.startswith("background-"):
+            return False
+        state["background_item"] = held = {"id": oldest["id"], "since": now}
+    return reason.startswith("background-") and now - held["since"] >= BACKGROUND_ITEM_S
 
 
 def _alarm_gap_open(state: dict, now: float) -> bool:
@@ -350,7 +362,7 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
     STALL_ALARM_GAP_S (`last_alarm_at`, never cleared).
 
     The wait clock starts at the later of the item's due time and the last pass that saw the session busy
-    or waiting for background work for less than BACKGROUND_NORMAL_MIN
+    or, for less than BACKGROUND_NORMAL_MIN, waiting for background work
     (`stall_busy_at`), so time the session spent legitimately working is not counted. This was chosen over
     exempting `cooldown-20m` / `awaiting-session-start`: a session that is restarted and never comes up
     produces only nudge / awaiting-session-start / cooldown passes, which an exemption would hide until
@@ -377,8 +389,13 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
     if queue.paused() or not due:
         state.pop("stall_alarm_sent_at", None)
         state.pop("stall_busy_at", None)
+        state.pop("background_item", None)
         return ""
-    if _session_busy(reason, trace) or _background_normal(reason, trace):
+    if decision != "skip":
+        state.pop("background_item", None)
+    oldest = min(due, key=lambda i: queue.due_at(i, now))
+    held = _held_too_long(oldest, reason, state, now)
+    if not held and (_session_busy(reason, trace) or _background_normal(reason, trace)):
         state["stall_busy_at"] = now
         return ""
     if (decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE
@@ -386,17 +403,16 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
         return ""
     if state.get("stall_alarm_sent_at") or not _alarm_gap_open(state, now):
         return ""
-    oldest = min(due, key=lambda i: queue.due_at(i, now))
     due_since = queue.due_at(oldest, now)
     busy_at = state.get("stall_busy_at")
     clock_start = max(due_since, busy_at) if isinstance(busy_at, (int, float)) else due_since
-    if now - clock_start <= STALL_AFTER_S:
+    if not held and now - clock_start <= STALL_AFTER_S:
         return ""
     text = (f"Cimcime: queue item {oldest['id']} has been due for {(now - due_since) / 60:.0f} min and nothing has "
             f"claimed it (driver is skipping: {reason.split()[0]}).")
     if reason.startswith("background-"):
-        text += (" The session is waiting for background work that is still running; it is restarted after "
-                 f"{bg.WORK_MAX_S / 3600:.0f} h without a transcript write.")
+        text += (" The session is waiting for background work that is still running; it is restarted once the main "
+                 f"session has written nothing for {bg.MAIN_MAX_S / 3600:.1f} h.")
     sent = _send(send, text)
     if sent:
         state["stall_alarm_sent_at"] = state["last_alarm_at"] = now
@@ -620,6 +636,12 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     if newest is None:
         return "skip", "no-activity-data"
     terminal_idle = (now - newest) / 60
+    main_at = bg.main_write_at()
+    main_at = main_at if main_at is not None else transcript if transcript is not None else newest
+    # The watchdog reads a gap in the message ids as a message too; nobody is known to wait for an answer there.
+    owner_age_s = waiting.age_min * 60 if waiting and not watchdog.is_gap(waiting) else None
+    over = bg.over_limit(now, main_at, owner_age_s)
+    trace["_main_idle_min"] = (now - main_at) / 60
     if transcript is not None:
         transcript_idle = (now - transcript) / 60
         trace["_transcript_idle_min"] = transcript_idle  # exact value for the stall alarm; not logged
@@ -631,6 +653,9 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
         trace["transcript_idle_min"] = f"{transcript_idle:.0f}"
     elif terminal_idle < idle_min:  # output goes on, but nothing has been written for too long: a hung turn
         trace["terminal_idle_min"] = f"{terminal_idle:.0f}"
+    if over:  # only others write: a subagent, a spinner, an event queued for a hung turn
+        idle_min = max(idle_min, trace["_main_idle_min"])
+    trace["main_idle_min"] = f"{trace['_main_idle_min']:.0f}"
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
     last = max([*nudges, *other_restarts], default=None)  # any restart starts grace and cooldown
@@ -643,9 +668,7 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
         evidence = (background or bg.gather)()
     except Exception:  # noqa: BLE001 - judged as unreadable, for a limited time
         evidence = bg.Evidence(readable=False)
-    # A waiting owner message is not held longer than QUIET_MAX_S, whatever is running.
-    hold, trace["background"] = bg.check(evidence, transcript or newest, {} if state is None else state, now,
-                                         bg.QUIET_MAX_S if waiting else bg.WORK_MAX_S)
+    hold, trace["background"] = bg.check(evidence, transcript or newest, {} if state is None else state, now, over)
     if hold:
         return "skip", f"background-{hold} idle_min={idle_min:.0f}"
     if len(nudges) >= DAILY_MAX:  # driver nudges only

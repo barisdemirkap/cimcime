@@ -7,8 +7,11 @@ and an agent that waits for its own background command is already reported as co
 - agents: transcripts of this session's subagents that do not end with a finished turn or a delivered report;
 - progress: between two passes the commands used CPU or a task's output file grew.
 
-What the driver does with it (`check`), counting silence from the newest transcript write:
-- progress: `working`, held for up to WORK_MAX_S. A test gate is silent for 30-60 min but burns CPU.
+Every hold ends (`over_limit`). That clock runs from the last thing the MAIN session wrote, because a subagent, or
+an event queued for a main turn that hangs, would otherwise renew the hold for ever.
+
+Below the limits (`check`), counting silence from the newest write to any transcript:
+- progress: `working`. A test gate is silent for 30-60 min but burns CPU.
 - shells or unfinished agents without progress: `quiet`, held for QUIET_MAX_S after the last progress. A remote
   job, a `sleep` or a long model call looks like this, but so does a hung `find ~` (0.03 s CPU in 28 min).
 - first look, or none for SAMPLE_MAX_AGE_S: nothing to compare with, `measuring`, held for one pass.
@@ -23,12 +26,19 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from cimcime.ci_wait import Runner, run_cmd
 
 QUIET_MAX_S = 45 * 60  # the longest useful wait without any progress, 11-25..12-22, was 39 min
-WORK_MAX_S = 4 * 3600  # a forgotten server or an endless loop also uses CPU
+# The main session writes nothing while it rightly waits for agents. 11-05..12-22 it did so for 88 min at most with an
+# agent writing (112 with a silent command), and the longest completed agent run was 135 min (next: 92). A hung main
+# turn, a forgotten server or an endless loop looks the same and costs this much.
+MAIN_MAX_S = 150 * 60
+OWNER_MAX_S = 30 * 60  # for an owner message, when the main session wrote nothing either for this long
+OWNER_AGE_MAX_S = 45 * 60  # for an owner message this old, even if the main session has written since it came
+MAIN_CALL_S = 15 * 60  # but not within one foreground call: 10 min at most, the rest is margin
 SAMPLE_MAX_AGE_S = 15 * 60  # three driver passes
 CPU_PROGRESS_S = 1.0  # between two passes; a loop around `sleep` uses about 0.1 s in 5 min, a gate minutes
 SHELLS = ("sh", "bash", "zsh", "dash", "fish")
@@ -112,6 +122,41 @@ def _mtime(path: Path) -> float:
         return 0.0
 
 
+def main_write_at(root: Path | None = None) -> float | None:
+    """When the main session last wrote a turn of its own; None without a transcript. Not the file's mtime: events
+    for a hung turn are queued in the same file."""
+    from cimcime import rotation
+
+    root = root or rotation.transcript_root()
+    main = rotation.main_transcript(root) or max(root.glob("*.jsonl"), key=_mtime, default=None)
+    if main is None:
+        return None
+    try:
+        with main.open("rb") as fh:
+            fh.seek(max(0, main.stat().st_size - _TAIL_BYTES))
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        try:
+            rec = json.loads(raw)
+            if rec["type"] in ("user", "assistant"):
+                return datetime.fromisoformat(rec["timestamp"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return _mtime(main) or None
+
+
+def over_limit(now: float, main_at: float, message_age_s: float | None = None) -> bool:
+    """Is waiting over, whatever still runs? `message_age_s`: the age of an owner message known to be waiting."""
+    silent = now - main_at
+    if silent >= MAIN_MAX_S:
+        return True
+    if message_age_s is None:
+        return False
+    return min(silent, message_age_s) >= OWNER_MAX_S or (message_age_s >= OWNER_AGE_MAX_S and silent >= MAIN_CALL_S)
+
+
 def gather(now: float | None = None, runner: Runner = run_cmd, root: Path | None = None,
            tmp: Path = Path("/private/tmp")) -> Evidence:
     from cimcime import rotation
@@ -131,8 +176,8 @@ def gather(now: float | None = None, runner: Runner = run_cmd, root: Path | None
 
 
 def check(evidence: Evidence, silent_since: float, state: dict, now: float,
-          max_s: float = WORK_MAX_S) -> tuple[str | None, str]:
-    """(why a nudge has to wait or None, note for the log). Keeps its last sample in state["background"]."""
+          over: bool = False) -> tuple[str | None, str]:
+    """(why a nudge has to wait or None, note for the log). `over`: see over_limit. Keeps its last sample in state["background"]."""
     last = state.get("background")
     try:
         fresh = 0 <= now - last["at"] <= SAMPLE_MAX_AGE_S
@@ -150,7 +195,7 @@ def check(evidence: Evidence, silent_since: float, state: dict, now: float,
     progress_at = now if progress else max(progress_at, silent_since)
     state["background"] = {"at": now, "progress_at": progress_at, "cpu": e.cpu if e.readable else before}
     note = f"shells:{e.shells},agents:{e.agents},cpu:+{used:.1f}s,silent:{(now - silent_since) / 60:.0f}m"
-    if now - silent_since >= max_s:
+    if over:
         return None, f"given-up:{note}"
     if progress:
         return "working", note

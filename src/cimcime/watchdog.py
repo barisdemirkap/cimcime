@@ -57,6 +57,11 @@ class Unanswered:
     age_min: int
 
 
+def is_gap(un) -> bool:
+    """Only message ids are missing (cimcime.missed): nothing is known to be waiting."""
+    return str(getattr(un, "key", "")).startswith("gap:")
+
+
 def _parse(ts: str) -> datetime:
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)

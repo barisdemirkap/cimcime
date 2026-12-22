@@ -38,3 +38,16 @@ Add to `.claude/agents/cimcime.md` under "The Telegram bridge" / Outbound:
 > `edit_message` progress update about every 5 minutes. Silence on long work looks like a hang to the
 > watchdog and to the user. This is a status heartbeat, not a milestone, so it is the one exception to
 > the "no routine outbound" rule. Always log these outbound messages with `log-message`.
+
+## 5. Cimcime: name the failure-paths skill when dispatching such work (2026-12-22)
+
+The orchestrator's tool list has no Skill tool, so it does not see skill descriptions, and `worker`
+does not either (`docs/agents/dev-skills.md`). Add one line to `.claude/agents/cimcime.md`, in the
+list that already points to `docs/agents/feature-surface-checklist.md`:
+
+```
+- Dispatching code that reads state files, clocks, env limits or other programs' output, or that prunes,
+  schedules or restarts: tell the worker to read `.claude/skills/failure-paths/SKILL.md` first.
+```
+
+Cost: about 50 tokens in every orchestrator session. Undo: delete the line.

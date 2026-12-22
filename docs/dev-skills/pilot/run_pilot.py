@@ -36,7 +36,9 @@ def run_cell(work: Path, python: str, task: str, arm: str) -> dict:
     if arm == "with":
         skill = SKILL_FOR[task]
         (run_dir / "guidance").mkdir()
-        shutil.copy(REPO / ".claude" / "skills" / skill / "SKILL.md", run_dir / "guidance" / f"{skill}.md")
+        shipped = REPO / ".claude" / "skills" / skill / "SKILL.md"
+        source = shipped if shipped.exists() else HERE / "dropped" / f"{skill}.md"   # dropped drafts stay runnable
+        shutil.copy(source, run_dir / "guidance" / f"{skill}.md")
         prompt = f"Before you start, read guidance/{skill}.md and apply it to this job.\n\n" + prompt
     proc = subprocess.run(
         ["claude", "-p", prompt, "--model", MODEL, "--tools", TOOLS, "--allowedTools", TOOLS,

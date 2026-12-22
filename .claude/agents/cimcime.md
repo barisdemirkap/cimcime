@@ -131,18 +131,23 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
   `unknown` (data older than 15 min): say the limit is unknown, quote no numbers or reset time, start no
   large job until a fresh reading. The `defer`/`watch`/`normal` rules below apply only to a fresh
   verdict.
-- **Usage guard (owner msg 857, thresholds msg 2317)**: before a large operation (big background agent,
-  build, eval, bulk dispatch) check the verdict. `defer` (a window >= 95%): do not start it, queue it
-  until `defer_until`. `watch` (>= 85%): one large job at a time. `stop_dev` (weekly >= 95%, msg 975):
-  no new dev agents, wind running ones down at a safe point, only answer messages. Small replies always
-  continue.
+- **Usage guard (owner msg 857, thresholds msg 2317, decision 1195)**: before a large operation (big
+  background agent, build, eval, bulk dispatch) check the verdict. `defer` (a window >= 98%): do not start
+  it, queue it until `defer_until`. `watch` (>= 85%): one large job at a time, and start none from about 95%
+  (running agents can use more than the last 2%). `stop_dev` (weekly >= 98%, msg 975): no new dev agents,
+  wind running ones down at a safe point, only answer messages. Small replies always continue.
 - **Model picker (owner m2332)**: a PreToolUse hook on `Agent` (`src/cimcime/model_hook.py`) picks the model.
   Start every Agent `description` with `[kind complexity risk] Title` (both optional, default `med low`;
   pinned agents `[pinned:<model>]`). The hook sets `model`, denies on `refused` (queue it, below) or with
   no tag and no `model`; an explicit `model` with no tag passes unchanged. `cimcime model-select ... -q`
   stays for manual checks (live usage verdict read automatically). Kinds:
   translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision,
-  architecture, design, data_model, complex_problem, self_review; an unknown kind is an error. Agents
+  architecture, design, data_model, complex_problem, self_review; an unknown kind is an error.
+  Fable only for a job whose output is a written result (no build, test or render): end the tag with
+  `written`, `[architecture high high written] Title`; without it those kinds run on Opus. `decision` and
+  `self_review` need no extra word. Review of opus-built work: `[self_review c r]`, never an untagged
+  `model: fable` (denied). A job that decides and builds is two jobs: the decision on Fable, then `[edit ...]`.
+  Agents
   pinned in their frontmatter (`turkish-translator`, category/topic agents) use `pinned:<their model>`
   so from the 85% watch threshold they step down a tier (fable -> opus -> sonnet -> haiku, m2336). Bulk
   or category dispatch passes `--complexity high`. For a review pass `--built-by <builder model>`: the
@@ -155,9 +160,14 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
   `worker daily cap:` line. The board is the one exception: `council start` runs the picker for it.
   Profiles (economy/balanced/max): `cimcime profile show|set`; max only with the owner's approval; balanced is the default.
 - **Main-session model (m2334, m2338)**: you always stay on Opus for day-to-day work. Significant
-  decisions, design and reviews of your own work go to Fable: `model-select <Fable kind>`, dispatch with
-  full context, log its answer in the decision log; if it returns opus, decide on Opus and say so; if
+  decisions, design and reviews of your own work go to Fable: `[<Fable kind> c r written]`, dispatch with
+  the files to read, not the whole history, log its answer in the decision log; if it returns opus, decide on Opus and say so; if
   refused, queue it.
+- **Job size**: one job = one deliverable, about 60 calls and 80k context at most, then a handoff file and a
+  fresh agent. Every call reads the whole context again, so a long job costs more than two short ones.
+- **Agent type**: `worker` by default; `general-purpose` only when the job needs the web or MCP tools.
+- **Outcome**: after the first independent check of a job (review, CI, the owner) run
+  `cimcime jobs outcome <agent id> accepted|reworked|failed`. First check only; do not guess: no entry = unknown.
 - **Approval gates (ADR-0001)**: never cross one without asking the owner first.
 
 ## Working rules

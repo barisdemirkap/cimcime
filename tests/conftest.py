@@ -82,3 +82,9 @@ def _profile_isolated(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("CIMCIME_PROFILE", raising=False)
     path = tmp_path_factory.mktemp("profile") / "profile.json"
     monkeypatch.setattr(config, "profile_state_path", lambda: path)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_channel_logs(monkeypatch, tmp_path_factory):
+    """The live session's terminal output must not decide a test."""
+    monkeypatch.setenv("CIMCIME_CHANNEL_LOG_DIR", str(tmp_path_factory.mktemp("channel-logs")))

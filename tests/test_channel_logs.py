@@ -64,6 +64,10 @@ def test_installer_moves_the_logs_out_of_the_checkout(tmp_path):
     assert r.returncode == 0, r.stderr
     installed = (home / "Library/LaunchAgents/com.cimcime.telegram-channel.plist").read_text()
     unit = plistlib.loads(re.sub(r"<!--.*?-->", "", installed, flags=re.S).encode())  # "--" in them: launchd accepts it
+    command = unit["ProgramArguments"][2]
+    assert command.startswith(f"tail -f /dev/null | {{ /usr/bin/script -q /dev/null {tmp_path}/bin/claude --agent cimcime ")
+    assert command.endswith("'; rc=$?; /usr/bin/pkill -P $$ -x tail; exit $rc; }") and "SETTINGS_JSON" not in command
+    assert subprocess.run(["/bin/sh", "-n", "-c", command]).returncode == 0
     assert unit["StandardOutPath"] == str(logs / OUT)
     assert unit["StandardErrorPath"] == str(logs / "launchd-telegram-channel.err")
     assert unit["WorkingDirectory"] == real

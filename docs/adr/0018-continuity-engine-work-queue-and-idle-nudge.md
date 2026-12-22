@@ -99,3 +99,37 @@ Without a transcript write (subagents' transcripts count), terminal output now k
 `TERMINAL_BUSY_MIN` = 15 minutes: one foreground Bash call can be silent for 10, the rest is margin. After that the
 driver nudges. Only transcript writes hold back the stall alarm's clock. `CIMCIME_TERMINAL_BUSY_MIN` or
 `[continuity] terminal_busy_min` changes the limit; an MCP call or a script that is legitimately silent for longer needs it.
+
+## Addendum 2026-12-22: no nudge through live background work
+
+A nudge restarts claude and kills its background commands and agents; 26 of the 180 nudges since 11-29 did, among
+them Medici test gates. The driver now looks for that work first (`background.py`). Most of it was started by
+subagents, which the main transcript does not show, so the evidence is the processes under claude, this session's
+unfinished subagent transcripts, and progress between two passes (1 s of CPU, or a task output file that grew).
+
+| Evidence | Log reason | Nudge |
+|---|---|---|
+| progress | `background-working` | 2.5 h after the main session's own last turn |
+| command or unfinished agent, no progress | `background-quiet` | 45 min after the last progress |
+| the same, 45 min silent, no earlier sample | `background-measuring` | next pass, unless there is progress |
+| processes unreadable | `background-unknown` | like `background-quiet` |
+| none: finished with an unhandled result, or left over from an earlier session | `due-work` | as before |
+
+- **The 2.5 h clock reads the main session only**: its last `user` or `assistant` record. Subagent writes, and events
+  queued in the file of a hung turn, no longer renew the hold. A main session that rightly waits for agents looks the
+  same as a hung one; 11-05..12-22 it did so for 88 min at most (112 with a silent command), and the longest completed
+  agent run was 135 min. A forgotten server costs the same 2.5 h, because nothing tells it from a long gate.
+- **Owner message:** 30 min, when message and main session are both that old. If the session wrote after the message
+  came: 45 min after the message, once the session has been silent for 15. The watchdog's restart for an unanswered
+  message (15 min) follows the same rule; without background work it is unchanged. The owner is still told at 10 min.
+- **A gap in the message ids** is not a waiting message: the watchdog reports it and restarts nothing.
+- After a limit the nudge line shows `background=given-up:...` with what was still there.
+- 45 minutes: the longest useful wait without visible progress was 39. The gaps of 75-344 minutes were nearly all hung
+  `find ~` commands and forgotten wait loops. A planned longer `sleep` or remote wait is still cut off.
+- CPU includes children that already finished (macOS), so a gate of many short processes is progress. After a longer
+  gap between passes the 1 s grows with the gap.
+- The stall alarm's clock starts after 90 silent minutes, so the owner hears at about 2 h that due work waits. It also
+  fires when the same item has waited 4 h behind background work while the main session was alive.
+- The clocks are wall-clock time, so they also run while the Mac sleeps.
+- Rotation only reports while the driver holds for background work.
+- On Linux only the transcripts are read, not the processes.

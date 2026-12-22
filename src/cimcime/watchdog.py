@@ -1,18 +1,23 @@
 """Health check, run every few minutes by the service manager (`cimcime watchdog`).
 
-Restarts the channel service if it has died, and handles "alive but not answering": the headless
-session can sit forever on an interactive prompt with the process alive. If the oldest inbound
+Restarts the channel service if it has died (or its shell runs on without claude), tells the owner when no
+claude stays up, and handles
+"alive but not answering": the headless session can sit forever on an interactive prompt with the process alive. If the oldest inbound
 Telegram message is unanswered: a prompt on screen -> restart after 3 min; no activity at all for 5 min
 and unanswered 15 min -> restart; any recent output/transcript activity = busy = never restart (it would
-kill in-flight work), only a one-time alert at 10 min. Once per message; the new session recovers via
-`unanswered-messages`.
+kill in-flight work), only a one-time alert at 10 min. Background work that shows life (cimcime.background) holds
+the idle restart too, until background.over_limit: 30 min, or 45 when the session wrote after the message came.
+Once per message; the new session recovers via `unanswered-messages`. A gap in the message ids alone is reported
+but restarts nothing here: nobody is known to wait, and the driver wakes an idle session for it.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -27,6 +32,18 @@ ALERT_AFTER_MIN = 10  # unanswered this long: tell the user once (never a restar
 FAST_AFTER_MIN = 3  # unanswered this long AND a permission/password prompt on screen -> restart
 IDLE_RESTART_AFTER_MIN = 15  # unanswered this long AND zero activity for IDLE_AFTER_MIN -> restart
 IDLE_AFTER_MIN = 5  # no terminal output and no transcript write for this long = idle
+NO_CLAUDE_AFTER_S = 180  # the service shell up without claude this long -> down (startcheck.ALIVE_TIMEOUT_S)
+NO_CLAUDE_RETRY_S = 3600  # at most one such restart in this time, whether or not the last one helped
+STABLE_AGE_S = 60  # a claude this old has survived its start; launchd restarts a crashing one about every 10 s
+UNSTABLE_ALERT_S = 600  # no such claude for this long -> tell the owner (a deploy waits ALIVE_TIMEOUT_S = 180)
+RECOVERED_S = 600  # a claude this old ends an outage: only then can the next alert follow
+# A claude that lives for a minute or more passes for up each time, so new job PIDs are counted too. Planned restarts
+# came to 4 in half an hour at most, 11-05..12-22; a repeated deploy makes more of them, but in a few minutes.
+STARTS_MAX = 6  # new PIDs within STARTS_WINDOW_S, first to last at least STARTS_SPREAD_S apart -> tell the owner
+STARTS_WINDOW_S = 1800
+STARTS_SPREAD_S = 600
+PASS_GAP_S = 180  # the watchdog runs every minute: a longer gap means it (or the Mac) was not running
+KICKSTARTS_MAX = 3  # kickstarts of a job without a PID per outage, then one per NO_CLAUDE_RETRY_S
 LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
 LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
@@ -47,6 +64,11 @@ class Unanswered:
     chat_id: str
     key: str
     age_min: int
+
+
+def is_gap(un) -> bool:
+    """Only message ids are missing (cimcime.missed): nothing is known to be waiting."""
+    return str(getattr(un, "key", "")).startswith("gap:")
 
 
 def _parse(ts: str) -> datetime:
@@ -253,7 +275,109 @@ def trim_channel_logs() -> None:
             continue
 
 
+def claude_gone(state: dict, now: float) -> str | None:
+    """Second line behind launchd's KeepAlive: None while a session runs under the service shell, `no-claude`
+    within the grace, `restart` when one is due, `restart-failed` when the last one did not help."""
+    from cimcime import startcheck
+
+    try:
+        pid = startcheck.sessionless_shell()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        return None
+    if pid is None:
+        state.pop("no_claude", None)
+        return None
+    seen = state.get("no_claude")
+    since = _number(seen.get("since")) if isinstance(seen, dict) and seen.get("pid") == pid else None
+    if since is None or since > now:  # a new shell gets its own grace
+        since = now
+        state["no_claude"] = {"pid": pid, "since": now}
+    if now - since < NO_CLAUDE_AFTER_S:
+        return "no-claude"
+    last = _number(state.get("no_claude_restart_at"))
+    return "restart-failed" if last is not None and 0 <= now - last < NO_CLAUDE_RETRY_S else "restart"
+
+
+def _number(value) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+
+
+def unstable_for_s(state: dict, now: float) -> tuple[float, int | None, bool]:
+    """(seconds since a claude at least STABLE_AGE_S old was last seen, its age now, did passes run until now).
+
+    A claude that crashes at every start gets a new shell, or no PID, at each pass, so neither is_running nor
+    claude_gone notices it. The count starts again when nothing can be concluded: the process list was
+    unreadable, or no pass ran for a while (the Mac slept, the watchdog was off)."""
+    from cimcime import startcheck
+
+    try:
+        age = startcheck.session_age_s()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        age = None
+    last_pass, ok_at = _number(state.get("watch_at")), _number(state.get("claude_ok_at"))
+    state["watch_at"] = now
+    watched = last_pass is not None and 0 <= now - last_pass <= PASS_GAP_S
+    if age is None or age >= STABLE_AGE_S or not watched or ok_at is None or ok_at > now:
+        state["claude_ok_at"] = ok_at = now
+    return now - ok_at, age, watched
+
+
+def start_loop(state: dict, now: float, watched: bool, job: tuple[bool, int | None] | None) -> int:
+    """How often the job got a new PID lately when that is too often, else 0. The first PID seen, also after a time
+    without passes, is not a new one."""
+    pid, starts = job[1] if job else None, state.get("job_starts")
+    starts = [t for t in starts if _number(t) is not None and 0 <= now - t < STARTS_WINDOW_S] if isinstance(starts, list) else []
+    if not watched:
+        starts = []
+        state.pop("job_pid", None)
+    if pid is not None:
+        if state.get("job_pid") not in (None, pid):
+            starts.append(now)
+        state["job_pid"] = pid
+    state["job_starts"] = starts
+    return len(starts) if len(starts) >= STARTS_MAX and starts[-1] - starts[0] >= STARTS_SPREAD_S else 0
+
+
+def recovered(state: dict, now: float, up: bool, age: int | None) -> bool:
+    """Has claude, or the service where the age cannot be told, been up for RECOVERED_S?"""
+    since = _number(state.get("up_since"))
+    if not up:
+        state.pop("up_since", None)
+    elif since is None or since > now:
+        state["up_since"] = since = now
+    return up and (age if age is not None else now - since) >= RECOVERED_S
+
+
+def message_hold(state: dict, now: float, age_min: int, files: list[Path]) -> str | None:
+    """Why the restart for a message unanswered for `age_min` has to wait, None when it may go ahead."""
+    from cimcime import background as bg
+
+    try:
+        evidence = bg.gather()
+    except Exception:  # noqa: BLE001 - judged as unreadable, for a limited time
+        evidence = bg.Evidence(readable=False)
+    written = [bg._mtime(f) for f in files if f.suffix == ".jsonl"] or [bg._mtime(f) for f in files]
+    silent_since = max(written, default=now)
+    try:
+        main_at = bg.main_write_at()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        main_at = None
+    over = bg.over_limit(now, silent_since if main_at is None else main_at, age_min * 60)
+    return bg.check(evidence, silent_since, state, now, over)[0]
+
+
+def kickstart(state: dict, now: float) -> str:
+    """Start a job that has no PID, KICKSTARTS_MAX times per outage and then hourly: launchd retries by itself."""
+    past = state.get("kickstarts")
+    past = [t for t in past if _number(t) is not None] if isinstance(past, list) else []
+    if len(past) >= KICKSTARTS_MAX and 0 <= now - past[-1] < NO_CLAUDE_RETRY_S:
+        return "down"
+    state["kickstarts"] = [*past, now][-KICKSTARTS_MAX:]
+    return "restarted" if service.restart() else "restart-failed"
+
+
 def run_once() -> str:
+    from cimcime import startcheck
     from cimcime.rotation import terminal_logs
 
     logs = data_dir() / "logs"
@@ -263,24 +387,58 @@ def run_once() -> str:
         state = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
+    state = state if isinstance(state, dict) else {}
 
-    svc = "ok"
+    before, now = json.dumps(state), time.time()
+    unstable_s, age, watched = unstable_for_s(state, now)
+    up = age is None or age >= STABLE_AGE_S
+    try:
+        job = startcheck.job()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        job = None
+    starts = start_loop(state, now, watched, job)
     if not service.is_running():
-        svc = "restarted" if service.restart() else "restart-failed"
+        svc, up = kickstart(state, now), False
+    else:
+        svc = claude_gone(state, now) or "ok"
+        if svc == "restart":
+            svc = "restart-failed"
+            if service.restart():
+                svc = "restarted"
+                state["no_claude_restart_at"] = now
+        if up:
+            state.pop("kickstarts", None)
+        if svc == "ok" and (starts or not up and unstable_s >= NO_CLAUDE_AFTER_S):
+            svc = "no-stable-claude"
+    well = recovered(state, now, up, age)
+    if well:
+        starts, state["job_starts"] = 0, []
+    # Say what happens next only when launchd was readable: an unloaded job is not started again by anybody.
+    ahead = "" if job is None else " launchd keeps trying." if job[0] else (
+        " Its launchd job is not loaded, so nothing starts it by itself.")
 
     token = read_token()
     chat0 = owner_chat_id()
     if token and chat0 and service_down_alert(svc, state, "down"):
-        send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed. "
-                   "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini).")
+        send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed or did not help. "
+                   "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini)."
+                   + (ahead if job and not job[0] else ""))
         state["down_alert"] = "down"
-        state_file.write_text(json.dumps(state), encoding="utf-8")
+    elif token and chat0 and (starts or unstable_s >= UNSTABLE_ALERT_S) and not state.get("down_alert"):
+        # No restart: launchd already retries, another one would only add to the loop.
+        what = (f"Cimcime does not stay up: claude started {starts} times in the last {STARTS_WINDOW_S // 60} min and "
+                "stopped again." if starts and unstable_s < UNSTABLE_ALERT_S else
+                f"Cimcime is not running: no claude has stayed up for {unstable_s / 60:.0f} min."
+                + ("" if job and not job[0] else " It seems to have stopped at every start."))
+        if send_alert(token, chat0, f"{what}{ahead} It needs a look on the Mac mini."):
+            state["down_alert"] = "down"
     elif svc == "restart-failed" and state.get("down_seen") != "down":
         state["down_seen"] = "down"  # first failed run: wait one more run before alerting
-        state_file.write_text(json.dumps(state), encoding="utf-8")
-    elif svc != "restart-failed" and (state.get("down_alert") or state.get("down_seen")):
-        state.pop("down_alert", None)  # recovered: re-arm
+    elif up and svc != "restart-failed" and "no_claude" not in state:
         state.pop("down_seen", None)
+        if well:
+            state.pop("down_alert", None)  # recovered: re-arm
+    if json.dumps(state) != before:
         state_file.write_text(json.dumps(state), encoding="utf-8")
     api = "ok" if api_ok(token) else "FAIL"
 
@@ -289,14 +447,22 @@ def run_once() -> str:
 
     arrived = arrivals.ingest_quietly()
     un = oldest_unanswered(default_path())
-    if un:
-        signal = stuck_signal(activity_files(terminal_logs()))
-        alert, restart = decide(un.age_min, un.key, state, signal)
+    outs = terminal_logs()
+    files = activity_files(outs)
+    signal = stuck_signal(files)
+    if un and not is_gap(un):
+        hold = None
+        if signal == "idle" and un.age_min >= ALERT_AFTER_MIN and state.get("restarted") != un.key:
+            hold = message_hold(state, now, un.age_min, files)
+        alert, restart = decide(un.age_min, un.key, state, None if hold else signal)
+        stuck = "held" if hold else stuck
         if alert and token:
             send_alert(token, un.chat_id, (
                 f"Cimcime has not answered your message for {un.age_min} min (stuck signal: "
                 f"{signal or 'busy'}). "
-                + ("Restarting now." if restart else "It is still working, not restarting." if signal is None else "Will restart if it stays idle.")))
+                + ("Restarting now." if restart else
+                   "It has background work running that a restart would kill. If the session stays silent it is restarted "
+                   "when that ends, at the latest 45 min after your message." if hold else "It is still working, not restarting." if signal is None else "Will restart if it stays idle.")))
             state["notified"] = un.key
             stuck = "alerted"
         if restart:
@@ -305,8 +471,12 @@ def run_once() -> str:
         state_file.write_text(json.dumps(state), encoding="utf-8")
 
     else:
-        outs = terminal_logs()
-        signal = stuck_signal(activity_files(outs))
+        if un and token and decide(un.age_min, un.key, state)[0]:
+            send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
+                       f"arrived (about {un.age_min} min ago). If you sent something without an answer, please send it again.")
+            state["notified"] = un.key
+            stuck = "alerted-gap"
+            state_file.write_text(json.dumps(state), encoding="utf-8")
         try:
             key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"
         except OSError:  # the installer moved it away in between

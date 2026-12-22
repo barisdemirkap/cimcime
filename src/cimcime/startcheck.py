@@ -78,23 +78,72 @@ def _etime_s(text: str) -> int:
     return total + int(days or 0) * 86400
 
 
-def _claude_age_s(pid: int, runner: Runner) -> int | None:
-    """Age of the claude process under the launchd job's shell; None when there is none. The shell itself
-    proves nothing: `tail -f /dev/null | script claude` stays up after claude has exited."""
-    _, out, _ = runner(["ps", "-axo", "pid=,ppid=,etime=,comm="])
+def _descendants(pid: int, runner: Runner) -> list[tuple[str, str]] | None:
+    """(etime, process name) of everything under `pid`, nearest first; None when ps fails or shows no such process."""
+    rc, out, _ = runner(["ps", "-axo", "pid=,ppid=,etime=,comm="])
+    if rc:
+        return None
     children: dict[int, list[tuple[int, str, str]]] = {}
     for line in out.splitlines():
         parts = line.split(None, 3)
         if len(parts) == 4:
             children.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2], parts[3]))
-    level = [pid]
+    if not any(c[0] == pid for cs in children.values() for c in cs):
+        return None
+    below, level = [], [pid]
     while level:
         found = [c for p in level for c in children.get(p, [])]
-        for _, etime, comm in found:
-            if Path(comm.strip()).name == "claude":
-                return _etime_s(etime)
+        below += [(etime, Path(comm.strip()).name) for _, etime, comm in found]
         level = [c[0] for c in found]
-    return None
+    return below
+
+
+def _claude_age_s(pid: int, runner: Runner) -> int | None:
+    """Age of the claude process under the launchd job's shell; None when there is none. The shell itself
+    proves nothing: its `tail -f /dev/null` can outlive claude."""
+    return next((_etime_s(etime) for etime, name in _descendants(pid, runner) or [] if name == "claude"), None)
+
+
+HELPERS = ("sh", "tail", "script", "pkill")  # what the channel unit itself runs around claude
+
+
+def session_age_s(runner: Runner = run_cmd) -> int | None:
+    """Age of the session under the channel job: 0 when there is no job or nothing but its helpers runs, None when
+    that cannot be told. As in sessionless_shell, any other process counts as the session."""
+    from cimcime import health, service
+
+    if sys.platform != "darwin":
+        return None
+    table = health.launchctl_table(runner)
+    if not table:
+        return None
+    pid = table.get(service.CHANNEL_LABEL, (None, None))[0]
+    if pid is None:
+        return 0
+    below = _descendants(pid, runner)
+    if below is None:
+        # The job may have ended in between: only a working ps proves that.
+        return None if runner(["ps", "-axo", "pid="])[0] else 0
+    return max((_etime_s(etime) for etime, name in below if name not in HELPERS), default=0)
+
+
+def job(runner: Runner = run_cmd) -> tuple[bool, int | None] | None:
+    """(is the channel job loaded in launchd, its PID); None when that cannot be told."""
+    from cimcime import health, service
+
+    table = health.launchctl_table(runner) if sys.platform == "darwin" else None
+    return (service.CHANNEL_LABEL in table, table.get(service.CHANNEL_LABEL, (None, None))[0]) if table else None
+
+
+def sessionless_shell(runner: Runner = run_cmd) -> int | None:
+    """PID of the channel job's shell when only its own helpers run under it, so claude is gone; None when a
+    session runs, or when that cannot be told (no job, ps failed). Any other process counts as the session:
+    a renamed claude binary must not read as a dead one."""
+    from cimcime import health, service
+
+    pid = health.launchctl_table(runner).get(service.CHANNEL_LABEL, (None, None))[0]
+    below = None if pid is None else _descendants(pid, runner)
+    return pid if below is not None and all(name in HELPERS for _, name in below) else None
 
 
 def _first_turn_at(transcript: Path) -> float | None:

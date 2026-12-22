@@ -31,6 +31,16 @@ def _no_real_telegram(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_service_shell(monkeypatch):
+    """The live channel service must not decide a watchdog test."""
+    from cimcime import startcheck
+
+    monkeypatch.setattr(startcheck, "sessionless_shell", lambda: None)
+    monkeypatch.setattr(startcheck, "session_age_s", lambda: None)
+    monkeypatch.setattr(startcheck, "job", lambda: None, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_memory_db(monkeypatch, tmp_path_factory):
     """Tests must never write summaries or handoff briefs into the real memory database."""
     monkeypatch.setenv("CIMCIME_MEMORY_DB", str(tmp_path_factory.mktemp("memory") / "memory.db"))
@@ -88,3 +98,11 @@ def _profile_isolated(monkeypatch, tmp_path_factory):
 def _no_real_channel_logs(monkeypatch, tmp_path_factory):
     """The live session's terminal output must not decide a test."""
     monkeypatch.setenv("CIMCIME_CHANNEL_LOG_DIR", str(tmp_path_factory.mktemp("channel-logs")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_background_work(monkeypatch):
+    """Commands running under the live session must not decide a driver test."""
+    from cimcime import background
+
+    monkeypatch.setattr(background, "gather", lambda *a, **k: background.Evidence())

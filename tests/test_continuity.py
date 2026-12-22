@@ -31,11 +31,12 @@ class Env:
         self.unanswered = None
         self.usage = NORMAL
         self.idle_min = 30
+        self.activity = "act.out"
         self.is_running = True
         self.tmp = tmp_path
 
     def go(self, now=NOW, **kw):
-        files = [] if self.idle_min is None else [_file(self.tmp, "act.out", self.idle_min)]
+        files = [] if self.idle_min is None else [_file(self.tmp, self.activity, self.idle_min)]
 
         def restart():
             self.restarts += 1
@@ -444,6 +445,7 @@ def test_no_stall_alarm_when_usage_rules_defer_work(stalled, verdict):
 def test_no_stall_alarm_when_paused_busy_unanswered_or_service_down(stalled):
     a = Alarm()
     stalled.idle_min = 2
+    stalled.activity = "act.jsonl"  # terminal output alone would not stop the clock (test_hung_turn.py)
     stalled.go(alarm=a)  # busy
     stalled.idle_min = 30
     stalled.unanswered = type("U", (), {"age_min": 1})()
@@ -718,7 +720,7 @@ def test_launchd_args_check_reads_what_launchd_reads_but_plistlib_refuses(tmp_pa
 
 def _pass(d, t, idle_min, alarm, usage=NORMAL, nudges=None):
     """One driver pass at time t with the session's newest activity idle_min ago."""
-    f = d.parent / "act.out"
+    f = d.parent / "act.jsonl"
     f.write_text("x")
     os.utime(f, (t - idle_min * 60, t - idle_min * 60))
     if nudges is not None:

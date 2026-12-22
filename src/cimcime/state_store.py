@@ -243,6 +243,8 @@ class GitHubIssuesStore:
 
         parent_number = self._find_or_create_category_issue(category)
 
+        self._ensure_label(_STATUS_LABELS[TopicStatus.NEEDS_RESEARCH])
+        self._ensure_label(f"{_CATEGORY_LABEL_PREFIX}{category}")
         self._run(
             [
                 "issue",
@@ -267,6 +269,7 @@ class GitHubIssuesStore:
     def update_status(self, topic_id: str, status: TopicStatus) -> TopicRecord:
         number = self._require_issue_number(topic_id)
         current = self._get(topic_id)
+        self._ensure_label(_STATUS_LABELS[status])
         self._run(
             [
                 "issue",
@@ -297,6 +300,7 @@ class GitHubIssuesStore:
 
     def flag_needs_better_sources(self, topic_id: str) -> TopicRecord:
         number = self._require_issue_number(topic_id)
+        self._ensure_label(_NEEDS_BETTER_SOURCES_LABEL)
         self._run(["issue", "edit", str(number), "--add-label", _NEEDS_BETTER_SOURCES_LABEL])
         return self._get(topic_id)
 
@@ -308,6 +312,7 @@ class GitHubIssuesStore:
         current = self._read_phase(number)
         if current == phase:
             return
+        self._ensure_label(_PHASE_LABELS[phase])
         self._run(
             [
                 "issue",
@@ -330,6 +335,15 @@ class GitHubIssuesStore:
             check=True,
         )
         return result.stdout
+
+    def _ensure_label(self, name: str) -> None:
+        """Create the label if needed: a new repository has none, and `gh issue create/edit`
+        refuses an unknown one. "already exists" is the normal failure; any other problem shows
+        on the call that follows."""
+        try:
+            self._run(["label", "create", name])
+        except subprocess.CalledProcessError:
+            pass
 
     def _query(self, label: str) -> list[TopicRecord]:
         # Deliberately not `gh issue list --label` / `--search`: both appear to go
@@ -388,6 +402,7 @@ class GitHubIssuesStore:
             if marker in issue["body"]:
                 return issue["number"]
 
+        self._ensure_label(label)
         url = self._run(
             ["issue", "create", "--title", title, "--body", f"{marker}\n\n{body}", "--label", label]
         )

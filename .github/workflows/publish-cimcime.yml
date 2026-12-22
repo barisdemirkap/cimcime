@@ -18,21 +18,31 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 10
     steps:
-      - name: Sync the live workspace in place (not actions/checkout, see scripts/ci-sync-workspace.sh)
+      # Never the workspace: it is the live service's checkout, only deploy.yml may move it. The runner
+      # empties RUNNER_TEMP before and after each job. actions/checkout cannot check out there.
+      - name: Check out outside the live checkout (full history, it is pushed)
+        working-directory: ${{ runner.temp }}
         env:
-          SYNC_TOKEN: ${{ github.token }}
+          CHECKOUT_TOKEN: ${{ github.token }}
         run: |
-          # Run the script as of the target commit, so a change to it applies on its own deploy.
-          if ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-            basic="$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')"
-            echo "::add-mask::$basic"
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
-              fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
-          fi
-          git show "${GITHUB_SHA}:scripts/ci-sync-workspace.sh" > "$RUNNER_TEMP/ci-sync-workspace.sh"
-          bash "$RUNNER_TEMP/ci-sync-workspace.sh"
+          rm -rf "$RUNNER_TEMP/src"
+          git init -q -b ci "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          basic="$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          # One-off header, never written to .git/config.
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $basic" \
+            fetch -q --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
       - name: Push main to cimcime (fast-forward only)
+        working-directory: ${{ runner.temp }}/src
         env:
           CIMCIME_PUSH_TOKEN: ${{ secrets.CIMCIME_PUSH_TOKEN }}
         run: |
           git push "https://x-access-token:${CIMCIME_PUSH_TOKEN}@github.com/barisdemirkap/cimcime.git" HEAD:refs/heads/master
+      - name: Clean up
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: rm -rf "$RUNNER_TEMP/src"

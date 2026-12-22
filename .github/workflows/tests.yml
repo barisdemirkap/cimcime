@@ -9,8 +9,32 @@ jobs:
   fast-suite:
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
+      # Never the workspace: it is the live service's checkout, only deploy.yml may move it. The runner
+      # empties RUNNER_TEMP before and after each job. actions/checkout cannot check out there.
+      - name: Check out outside the live checkout
+        working-directory: ${{ runner.temp }}
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf "$RUNNER_TEMP/src"
+          git init -q -b ci "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          basic="$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          # One-off header, never written to .git/config.
+          git -c "http.$GITHUB_SERVER_URL/.extraheader=AUTHORIZATION: basic $basic" \
+            fetch -q --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.11"
-      - run: uv run pytest -q
+          working-directory: ${{ runner.temp }}/src
+      - name: Run the suite
+        working-directory: ${{ runner.temp }}/src
+        run: uv run pytest -q
+      - name: Clean up
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: rm -rf "$RUNNER_TEMP/src"

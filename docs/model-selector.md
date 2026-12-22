@@ -125,6 +125,59 @@ Comparing Fable and Opus on the same decisions: `docs/agents/fable-ab-test.md` (
 - It recommends; callers enforce. Aliases are not mapped to concrete model IDs.
 - Board reviews do not call the CLI per dispatch: `cimcime council start` calls `select_model` once per dispatch (kind `pinned:<model>`) and once for the review as a whole (kind `review`, complexity `high`), ADR-0024.
 
+## Installing the Agent model hook, and what happens when it cannot run
+Register one `PreToolUse` command with matcher `Agent` in `.claude/settings.local.json` or `~/.claude/settings.json`
+(full block: `.claude/settings.owner.example.json`), then run `cimcime doctor`.
+
+| Setup | Command |
+|---|---|
+| macOS, Linux, a checkout | `python3 -I "$CLAUDE_PROJECT_DIR/src/cimcime/model_hook.py"` |
+| any system, installed with `uv tool install` (use this on Windows, where `python3` is a Store placeholder) | `"$HOME/.local/bin/cimcime" model-hook` |
+
+`uv tool dir --bin` prints the folder if it is not `~/.local/bin`; on Windows without Git Bash write
+`& "$env:USERPROFILE\.local\bin\cimcime.exe" model-hook`.
+
+**Which Python.** Cimcime needs 3.11, but a headless run (launchd, cron, `claude -p`) often has only macOS's
+`/usr/bin/python3`, which is 3.9. `model_hook.py` starts on any `python3` from 3.9 and runs itself again on the first
+Python 3.11 or newer it finds: the checkout's `.venv`, the `uv tool` install, PATH, `~/.local/bin`, `/opt/homebrew/bin`,
+`/usr/local/bin`, then the Pythons uv manages. The PATH of the run does not matter. This also covers the shims in
+Carmack and Leonardo, which call this file with their own `python3`.
+
+**When it cannot run, the Agent call goes ahead unchanged, and says so.** Blocking would stop every dispatch in every
+project because of a broken cost guard, so the hook stays fail-open. The price is that such a call skips the picker
+and the usage stop, so no failure is silent:
+
+- no Python 3.11+, a failed import or an internal error: the user gets a `systemMessage`, the calling agent gets the
+  same text as context, stderr gets a line, and `~/.local/state/cimcime/model-hook-errors.log` gets a row;
+- `cimcime doctor` warns when that log has a failure from the last 24 hours;
+- no usable `python3` at all, or a wrong path: the hook's own code never starts, so it cannot report. Claude Code
+  records a hook error in the transcript only (a missing file is exit 2, which blocks the call). `cimcime doctor`
+  therefore also runs the registered command with PATH `/usr/bin:/bin` and warns when it does not start. It runs only a
+  command from `~/.claude/settings.json` or, inside Cimcime's own checkout, from that checkout's settings; one registered
+  by another project is reported and not run. Run it after every change to the registration.
+
+To block instead, add `"onFailure": "block"` to the hook entry: it covers a hook that never starts.
+
+## Calls that keep their model: Carmack's topic-agent and spot-checker
+Carmack has its own dispatch gate (its ADR-0026): it picks the model of a `topic-agent` and of a `spot-checker`, so
+that no study is checked by the model that wrote it, and denies a call on another model. The Agent model hook
+therefore never changes their model: no step down and no haiku cap, at any usage verdict. The usage stop does apply.
+The picker is asked as for `[pinned:<model>]` with the complexity of the call's tag (default `med`), and when it refuses
+the call is denied: at `stop_dev` unless the complexity is `low`, and a `high` or `very_high` one from `defer` on or
+with an `unknown` verdict.
+
+`model_hook.gated_by_carmack` requires all of this; otherwise the picker runs as for any other call:
+
+- `subagent_type` is `topic-agent` or `spot-checker`;
+- the call asks for `sonnet` or `opus`, or names no model, and a `[pinned:<model>]` tag does not contradict `model`;
+- the session's project (`CLAUDE_PROJECT_DIR`, set by Claude Code) contains `ops/topic-cap-hook.sh`,
+  `ops/topic_cap_hook.py` and `src/carmack/learner_model.py`, and its `.claude/settings.json` registers that hook for
+  `Agent` calls.
+
+Limit: this shows that the gate is installed, not that it ran. Hooks run in parallel, and Carmack's gate lets a call
+pass when it finds no Python 3.11 or newer; such a call then runs on the model it asked for. If Carmack renames one of
+these files or agents, the picker applies again: change both sides together.
+
 ## Decisions (owner m2278)
 
 Kind `decision` (and the other Fable kinds, when declared `written`) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.

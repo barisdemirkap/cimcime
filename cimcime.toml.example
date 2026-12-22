@@ -40,6 +40,11 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # mode = "compact"
 # hard_tokens = 190000
 
+# Continuity driver: how long after the last transcript write terminal output alone still counts as a busy
+# session (default 15; one foreground Bash call can be silent for 10). Env override: CIMCIME_TERMINAL_BUSY_MIN.
+# [continuity]
+# terminal_busy_min = 15
+
 # Repeated-job scripts (script audit 2026-12-08). `deploy-verify` and `verify-work --live` compare this
 # checkout (default: the repo the cimcime package runs from). `health` checks every non-vendor LaunchAgent;
 # include/exclude narrow it by label prefix.
@@ -48,3 +53,12 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # [health]
 # include = ["com.cimcime."]
 # exclude = ["com.cimcime.remind-"]
+
+# The owner's language and time zone. language: a code such as "en", "tr", "de", or "auto" (Cimcime writes in the
+# language you write in; voice notes are recognised automatically and answered in English or Turkish). timezone: a
+# name such as "Europe/Berlin", or "local" (this computer's). `cimcime init` writes auto and local; `cimcime
+# owner-settings` shows what is in use. A voice reply in another language needs CIMCIME_TTS_VOICE.
+# Env overrides: CIMCIME_OWNER_LANGUAGE, CIMCIME_OWNER_TIMEZONE.
+# [owner]
+# language = "auto"
+# timezone = "local"

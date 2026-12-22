@@ -14,6 +14,8 @@ Runs, in this order, what a fresh session used to run as four commands:
 5. recent-messages (last 30; each text cut at 300 chars, `recent-messages` has the full text),
 6. recent-decisions (last 30; id, date, status, project and the first 100 chars).
 
+The last line names the owner's language and time zone (`owner-settings`).
+
 A section that fails prints its error and the others still run; the exit code is then 1.
 """
 from __future__ import annotations
@@ -33,11 +35,22 @@ def _cut(text: str | None, n: int) -> str:
     return text if len(text) <= n else text[:n] + "..."
 
 
+NO_TELEGRAM = "Telegram is not set up"
+
+
+def _telegram_set_up() -> bool:
+    from cimcime import watchdog
+
+    return watchdog.ACCESS_FILE.exists()
+
+
 def _unanswered(chat_id: str | None, limit: int) -> dict:
     from cimcime import arrivals
     from cimcime.message_log import MessageLog, default_path
 
     if not chat_id:
+        if not _telegram_set_up():
+            return {"chat_id": None, "skipped": NO_TELEGRAM}
         return {"chat_id": None, "error": "no chat id given and no allowlisted Telegram chat found"}
     arrivals.ingest_quietly()  # what reached the previous session but was never logged
     msgs = MessageLog(default_path()).unanswered(chat_id, limit)
@@ -82,6 +95,8 @@ def _recent_messages(chat_id: str | None, limit: int = FULL_MESSAGES) -> dict:
     from cimcime.message_log import MessageLog, default_path
 
     if not chat_id:
+        if not _telegram_set_up():
+            return {"skipped": NO_TELEGRAM}
         return {"error": "no chat id given and no allowlisted Telegram chat found"}
     return {"chat_id": chat_id, "messages": [
         {"dir": "in" if m.direction.value == "inbound" else "out", "message_id": m.message_id,
@@ -96,12 +111,18 @@ def _recent_decisions(limit: int = FULL_DECISIONS) -> dict:
                            "decision": _cut(d.decision, DECISION_CHARS)} for d in DecisionLog().recent(None, limit)]}
 
 
+def _owner() -> dict:
+    from cimcime.config import owner_settings
+
+    return owner_settings()
+
+
 def gather(chat_id: str | None, limit: int = 50, full: bool = False) -> tuple[dict, bool]:
     """(sections, ok). Each section is its value or {"error": ...}."""
     ok = True
     out: dict = {}
     sections = [("unanswered", lambda: _unanswered(chat_id, limit)), ("handoff", _brief),
-                ("open_decisions", _decisions), ("queue_next", _next)]
+                ("open_decisions", _decisions), ("queue_next", _next), ("owner", _owner)]
     if full:
         sections += [("recent_messages", lambda: _recent_messages(chat_id)), ("recent_decisions", _recent_decisions)]
     for name, fn in sections:
@@ -119,7 +140,9 @@ def gather(chat_id: str | None, limit: int = 50, full: bool = False) -> tuple[di
 def render(out: dict) -> str:
     lines: list[str] = []
     u = out["unanswered"]
-    if u.get("error"):
+    if u.get("skipped"):
+        lines.append(f"== unanswered messages: skipped ({u['skipped']})")
+    elif u.get("error"):
         lines.append(f"== unanswered messages: unavailable ({u['error']})")
     else:
         lines.append(f"== unanswered messages (chat {u['chat_id']}): {len(u['messages'])}, oldest first")
@@ -151,7 +174,9 @@ def render(out: dict) -> str:
         lines.append("== queue next: nothing claimed (" + ("queue paused" if n["paused"] else "no item due") + ")")
     if "recent_messages" in out:
         r = out["recent_messages"]
-        if r.get("error"):
+        if r.get("skipped"):
+            lines.append(f"== recent messages: skipped ({r['skipped']})")
+        elif r.get("error"):
             lines.append(f"== recent messages: unavailable ({r['error']})")
         else:
             lines.append(f"== recent messages: last {len(r['messages'])}, oldest first (cut at {MESSAGE_CHARS} chars)")
@@ -163,6 +188,11 @@ def render(out: dict) -> str:
         else:
             lines.append(f"== recent decisions: last {len(r['decisions'])}, oldest first")
             lines += [f"#{x['id']} {x['date']} [{x['project']}] ({x['status']}) {x['decision']}" for x in r["decisions"]]
+    o = out.get("owner")
+    if o:
+        lines.append(f"== owner settings: unavailable ({o['error']})" if o.get("error") else
+                     f"== owner settings: language {o['language']}, time zone {o['time_zone']}, now {o['now']}"
+                     + "".join(f"\n!! {w}" for w in o["warnings"]))
     return "\n".join(lines)
 
 

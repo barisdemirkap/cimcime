@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -93,21 +94,40 @@ def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Ch
     )
 
 
+CHECKOUT = Path(__file__).resolve().parents[2]
+
+
 def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
     """Is the Agent model hook (model_hook.py, PreToolUse on `Agent`) registered in a Claude Code settings file?
     Without it the `[kind complexity risk]` tag is ignored and no model is picked. Hooks are not shipped in the
     checked-in .claude/settings.json (python3 is a Store stub on Windows); the block lives in
-    .claude/settings.owner.example.json and is copied into .claude/settings.local.json."""
+    .claude/settings.owner.example.json and is copied into .claude/settings.local.json. A registered hook must also
+    start on a minimal PATH, as headless runs have, and have logged no failure in the last day: from 14 to 22
+    December 2026 it was registered, failed on every headless call and nobody was told.
+    Only a command from the user's own settings or from Cimcime's own checkout is run: the current folder may be
+    somebody else's project, and what its settings file says is not to be executed by a check."""
     home, cwd = home or Path.home(), cwd or Path.cwd()
+    own_checkout = cwd.resolve() == CHECKOUT
+    not_tried = None
     for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
         try:
             for entry in json.loads(path.read_text()).get("hooks", {}).get("PreToolUse", []):
-                if str(entry.get("matcher", "")) == "Agent" and any(
-                    "model_hook" in str(h.get("command", "")) for h in entry.get("hooks", [])
-                ):
-                    return Check("agent model hook", True, f"registered in {path}", required=False)
+                commands = [str(h.get("command", "")) for h in entry.get("hooks", [])]
+                command = next((c for c in commands if "model_hook" in c or "model-hook" in c), None)
+                if str(entry.get("matcher", "")) == "Agent" and command:
+                    if not own_checkout and path != home / ".claude" / "settings.json":
+                        not_tried = not_tried or path
+                        continue
+                    problem = (model_hook_start_problem(command, home, cwd if own_checkout else home)
+                               or model_hook_recent_failure())
+                    detail = f"registered in {path}" + (f", but {problem}. See docs/model-selector.md" if problem else "")
+                    return Check("agent model hook", not problem, detail, required=False)
         except (OSError, ValueError, AttributeError, TypeError):
             continue
+    if not_tried:
+        problem = model_hook_recent_failure()
+        return Check("agent model hook", False, f"registered in {not_tried}, but not tried: doctor runs only commands from "
+                     "~/.claude/settings.json or Cimcime's own checkout" + (f"; {problem}" if problem else ""), required=False)
     return Check(
         "agent model hook",
         False,
@@ -115,6 +135,44 @@ def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check
         ".claude/settings.owner.example.json into .claude/settings.local.json",
         required=False,
     )
+
+
+def model_hook_start_problem(command: str, home: Path, project: Path) -> str | None:
+    """Run the registered command as a headless run would, with an event it ignores. None when it works, or when it
+    cannot be tried here (no `sh`: Windows without Git Bash)."""
+    sh = shutil.which("sh")
+    if not sh:
+        return None
+    path = "/usr/bin:/bin" if os.name == "posix" else os.environ.get("PATH", "")
+    env = {**os.environ, "PATH": path, "HOME": str(home), "CLAUDE_PROJECT_DIR": str(project)}
+    try:
+        res = subprocess.run([sh, "-c", command], input='{"tool_name": "doctor"}', capture_output=True, text=True,
+                             timeout=30, env=env, cwd=project)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"it does not run ({type(exc).__name__})"
+    if res.returncode == 0 and not res.stdout.strip():
+        return None
+    last = (res.stderr.strip().splitlines() or [f"exit code {res.returncode}"])[-1]
+    return f"it does not start with PATH={path}: {last[:200]}"
+
+
+def model_hook_recent_failure(now: datetime | None = None) -> str | None:
+    """Failures the hook logged in the last 24 hours."""
+    from cimcime.model_hook import error_log
+
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=1)).isoformat()
+    recent = []
+    try:
+        for line in error_log().read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+                if row["at"] >= since:
+                    recent.append(row["detail"])
+            except (ValueError, KeyError, TypeError):
+                continue
+    except OSError:
+        return None
+    return f"it failed {len(recent)} time(s) in the last 24 hours, last: {recent[-1]}" if recent else None
 
 
 def model_alias_check(home: Path | None = None, cwd: Path | None = None) -> Check:

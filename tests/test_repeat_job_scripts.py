@@ -387,7 +387,12 @@ def test_session_start_full_adds_recent_messages_and_decisions(capsys):
     assert "== recent messages" not in out  # without --full the output is unchanged
 
 
-def test_session_start_full_json():
+def test_session_start_full_json(monkeypatch, tmp_path):
+    from cimcime import watchdog
+
+    access = tmp_path / "access.json"
+    access.write_text("{}")  # Telegram set up, no allowlisted chat
+    monkeypatch.setattr(watchdog, "ACCESS_FILE", access)
     out, ok = session_start.gather("7", full=True)
     assert ok and out["recent_messages"] == {"chat_id": "7", "messages": []} and out["recent_decisions"] == {"decisions": []}
     out, ok = session_start.gather(None, full=True)

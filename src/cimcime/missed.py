@@ -26,7 +26,7 @@ class Gap:
     chat_id: str
     start: int  # first unseen id
     end: int  # last unseen id
-    next_sent_at: str  # when the first logged message after the gap was sent
+    next_sent_at: str  # when the next id with a known time was sent; without one, the last such id before the gap
 
     @property
     def key(self) -> str:
@@ -64,11 +64,14 @@ def _rows(db: Path, strict: bool) -> list[tuple[str, int, str]]:
             raise
         return []
     out = [(str(c), int(m), s) for c, m, s in rows if str(m).isdigit()]
-    try:  # extra ids (parts of long replies); the table is absent in an older log
-        extra = read_messages_checked(db, "SELECT chat_id, message_id FROM seen_ids")
-        out += [(str(c), int(m), "") for c, m in extra if str(m).isdigit()]
-    except MessageLogUnreadable:
-        pass
+    # Extra ids (parts of long replies, the watchdog's notices); an older log has no time for them, or no table.
+    for column in ("seen_at", "NULL"):
+        try:
+            extra = read_messages_checked(db, f"SELECT chat_id, message_id, {column} FROM seen_ids")
+        except MessageLogUnreadable:
+            continue
+        out += [(str(c), int(m), s or "") for c, m, s in extra if str(m).isdigit()]
+        break
     return out
 
 
@@ -85,7 +88,8 @@ def _gaps(rows: list[tuple[str, int, str]], ack: dict) -> list[Gap]:
         ordered = sorted(ids)
         for a, b in zip(ordered, ordered[1:]):
             if b - a > 1 and b > int(ack[chat]):
-                found.append(Gap(chat, a + 1, b - 1, ids[b]))
+                near = [m for m in ordered if m >= b] + [m for m in reversed(ordered) if m <= a]
+                found.append(Gap(chat, a + 1, b - 1, next((ids[m] for m in near if ids[m]), "")))
     return found
 
 

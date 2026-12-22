@@ -1,0 +1,191 @@
+"""claude can exit while the service shell lives on: the shell must end with it, and the watchdog must notice
+when it does not. Only stand-in processes started here are signalled."""
+import json
+import os
+import plistlib
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from cimcime import service, startcheck, watchdog
+
+sessionless_shell = startcheck.sessionless_shell  # conftest replaces it for every other test
+
+TEMPLATE = Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist"
+SHELL = "/bin/sh"
+
+
+def unit_command(claude):
+    """The shell command launchd reads from the template, with the installer's placeholders filled in."""
+    text = re.sub(r"<!--.*?-->", "", TEMPLATE.read_text(encoding="utf-8"), flags=re.S)
+    args = plistlib.loads(text.encode())["ProgramArguments"]
+    assert args[:2] == [SHELL, "-c"] and len(args) == 3
+    return args[2].replace("CLAUDE_BIN_PATH", str(claude)).replace("SETTINGS_JSON", '{"a":true}').replace("MEMORY_ARGS", "")
+
+
+def children(pid):
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    return {int(p): Path(c).name for p, pp, c in rows if int(pp) == pid}
+
+
+def wait_for(probe):
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        if found := probe():
+            return found
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the unit is a launchd job")
+@pytest.mark.parametrize("end", ["exit", "claude-killed", "script-killed"])
+def test_the_job_ends_with_claude_and_takes_only_its_own_tail(tmp_path, end):
+    claude, pidfile = tmp_path / "claude", tmp_path / "pid"
+    claude.write_text(f'#!/bin/sh\necho "$$ $PPID" > "{pidfile}.new"; mv "{pidfile}.new" "{pidfile}"\n'
+                      f'printf "%s\\n" "$@" > "{tmp_path}/args"\n' + ("sleep 1; exit 3\n" if end == "exit" else "exec sleep 30\n"))
+    claude.chmod(0o755)
+    other = subprocess.Popen(["tail", "-f", "/dev/null"])
+    job = subprocess.Popen([SHELL, "-c", unit_command(claude)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        own, script = map(int, wait_for(lambda: pidfile.exists() and pidfile.read_text()).split())
+        tail = wait_for(lambda: [p for p, name in children(job.pid).items() if name == "tail"])[0]
+        if end != "exit":
+            os.kill(own if end == "claude-killed" else script, signal.SIGKILL)
+        job.wait(10)
+        assert other.poll() is None
+        with pytest.raises(ProcessLookupError):
+            os.kill(tail, 0)
+        args = (tmp_path / "args").read_text().splitlines()
+        assert args[-1] == service.STARTUP_PROMPT and '{"a":true}' in args
+    finally:
+        other.kill()
+        other.wait()
+        if job.poll() is None:
+            os.killpg(job.pid, signal.SIGKILL)
+            job.wait()
+
+
+# --- watchdog, the second line -------------------------------------------------------------------
+
+NOW = 1_800_000_000.0
+
+
+def table(*rows, pid="50", rc=0):
+    def run(cmd, *a, **k):
+        if cmd[0] == "launchctl":
+            return 0, f"PID\tStatus\tLabel\n{pid}\t0\t{service.CHANNEL_LABEL}\n", ""
+        return rc, "".join(f"{r}\n" for r in ("50 1 10:00 /bin/sh", "51 50 10:00 tail", "90 1 03:00 /x/claude", *rows)), ""
+    return run
+
+
+SUBSHELL = ("52 50 10:00 /bin/sh", "53 52 10:00 /usr/bin/script")
+
+
+@pytest.mark.parametrize("runner, dead_pid", [
+    (table(), 50), (table(*SUBSHELL), 50),
+    (table(*SUBSHELL, "54 53 10:00 /opt/homebrew/bin/claude"), None),
+    (table("53 50 10:00 /usr/bin/script", "54 53 10:00 claude"), None),  # the unit before this change
+    (table(*SUBSHELL, "54 53 10:00 2.1.352"), None),  # a renamed binary is not a dead one
+    (table(pid="-"), None), (table(rc=1), None),  # no job / unreadable: the other checks decide
+])
+def test_sessionless_shell(runner, dead_pid):
+    assert sessionless_shell(runner) == dead_pid
+
+
+class Dog:
+    """One watchdog pass a minute."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.t, self.dead, self.pid, self.heals, self.restart_ok = 0, True, 50, False, True
+        self.restarts, self.alerts = [], []
+        monkeypatch.setenv("CIMCIME_DATA_DIR", str(tmp_path))
+        self.state = tmp_path / "logs" / "stuck.state.json"
+        monkeypatch.setattr(watchdog.service, "is_running", lambda: True)
+        monkeypatch.setattr(watchdog.service, "restart", self.restart)
+        monkeypatch.setattr(startcheck, "sessionless_shell", lambda: self.pid if self.dead else None)
+        monkeypatch.setattr(watchdog.time, "time", lambda: NOW + self.t * 60)
+        monkeypatch.setattr(watchdog, "read_token", lambda: "t")
+        monkeypatch.setattr(watchdog, "owner_chat_id", lambda: "1")
+        monkeypatch.setattr(watchdog, "send_alert", lambda token, chat, text: self.alerts.append(self.t) or True)
+
+    def restart(self):
+        self.restarts.append(self.t)
+        self.pid += self.restart_ok
+        self.dead = self.dead and not self.heals
+        return self.restart_ok
+
+    def minutes(self, n):
+        lines = []
+        for _ in range(n):
+            lines.append(watchdog.run_once())
+            self.t += 1
+        return lines
+
+
+@pytest.fixture
+def dog(monkeypatch, tmp_path):
+    return Dog(monkeypatch, tmp_path)
+
+
+def test_a_dead_claude_is_restarted_after_the_grace_only(dog):
+    dog.heals = True
+    lines = dog.minutes(10)
+    assert dog.restarts == [3] and dog.alerts == []
+    assert "service=no-claude" in lines[0] and "service=restarted" in lines[3] and "service=ok" in lines[4]
+
+
+def test_a_start_in_progress_is_left_alone(dog):
+    dog.minutes(2)
+    dog.dead = False
+    dog.minutes(1)
+    dog.dead = True  # the count starts again
+    dog.minutes(3)
+    assert dog.restarts == []
+
+
+def test_a_new_shell_gets_its_own_grace(dog):
+    dog.minutes(2)
+    dog.pid = 99
+    dog.minutes(3)
+    assert dog.restarts == []
+
+
+def test_restarts_that_do_not_help_are_bounded_and_the_owner_hears_once(dog):
+    dog.minutes(180)
+    assert dog.restarts == [3, 63, 123]
+    assert len(dog.alerts) == 1 and dog.alerts[0] <= 10
+
+
+def test_a_claude_that_comes_up_and_dies_again_cannot_loop(dog):
+    dog.heals = True
+    for _ in range(12):  # dead for 4 min, alive for 1
+        dog.dead = True
+        dog.minutes(4)
+        dog.dead = False
+        dog.minutes(1)
+    assert len(dog.restarts) == 1
+
+
+def test_a_failed_restart_is_retried_and_reported(dog):
+    dog.restart_ok = False
+    dog.minutes(6)
+    assert dog.restarts == [3, 4, 5] and len(dog.alerts) == 1
+
+
+def test_a_broken_check_never_stops_the_watchdog(dog, monkeypatch):
+    monkeypatch.setattr(startcheck, "sessionless_shell", lambda: 1 / 0)
+    assert "service=ok" in dog.minutes(1)[0] and dog.restarts == []
+
+
+def test_garbage_state_is_ignored(dog):
+    dog.state.parent.mkdir(parents=True)
+    dog.state.write_text(json.dumps({"no_claude": "x", "no_claude_restart_at": "y"}))
+    dog.minutes(4)
+    assert dog.restarts == [3]

@@ -1,7 +1,7 @@
 """Health check, run every few minutes by the service manager (`cimcime watchdog`).
 
-Restarts the channel service if it has died, and handles "alive but not answering": the headless
-session can sit forever on an interactive prompt with the process alive. If the oldest inbound
+Restarts the channel service if it has died (or its shell runs on without claude), and handles
+"alive but not answering": the headless session can sit forever on an interactive prompt with the process alive. If the oldest inbound
 Telegram message is unanswered: a prompt on screen -> restart after 3 min; no activity at all for 5 min
 and unanswered 15 min -> restart; any recent output/transcript activity = busy = never restart (it would
 kill in-flight work), only a one-time alert at 10 min. Once per message; the new session recovers via
@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ ALERT_AFTER_MIN = 10  # unanswered this long: tell the user once (never a restar
 FAST_AFTER_MIN = 3  # unanswered this long AND a permission/password prompt on screen -> restart
 IDLE_RESTART_AFTER_MIN = 15  # unanswered this long AND zero activity for IDLE_AFTER_MIN -> restart
 IDLE_AFTER_MIN = 5  # no terminal output and no transcript write for this long = idle
+NO_CLAUDE_AFTER_S = 180  # the service shell up without claude this long -> down (startcheck.ALIVE_TIMEOUT_S)
+NO_CLAUDE_RETRY_S = 3600  # at most one such restart in this time, whether or not the last one helped
 LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
 LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
@@ -253,6 +256,27 @@ def trim_channel_logs() -> None:
             continue
 
 
+def claude_gone(state: dict, now: float) -> str | None:
+    """Second line behind launchd's KeepAlive: None while a session runs under the service shell, `no-claude`
+    within the grace, `restart` when one is due, `restart-failed` when the last one did not help."""
+    from cimcime import startcheck
+
+    try:
+        pid = startcheck.sessionless_shell()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        return None
+    if pid is None:
+        state.pop("no_claude", None)
+        return None
+    seen = state.get("no_claude")
+    if not isinstance(seen, dict) or seen.get("pid") != pid:  # a new shell gets its own grace
+        state["no_claude"] = seen = {"pid": pid, "since": now}
+    if now - seen["since"] < NO_CLAUDE_AFTER_S:
+        return "no-claude"
+    last = state.get("no_claude_restart_at")
+    return "restart-failed" if isinstance(last, (int, float)) and now - last < NO_CLAUDE_RETRY_S else "restart"
+
+
 def run_once() -> str:
     from cimcime.rotation import terminal_logs
 
@@ -267,18 +291,28 @@ def run_once() -> str:
     svc = "ok"
     if not service.is_running():
         svc = "restarted" if service.restart() else "restart-failed"
+    else:
+        before, now = json.dumps(state), time.time()
+        svc = claude_gone(state, now) or "ok"
+        if svc == "restart":
+            svc = "restart-failed"
+            if service.restart():
+                svc = "restarted"
+                state["no_claude_restart_at"] = now
+        if json.dumps(state) != before:
+            state_file.write_text(json.dumps(state), encoding="utf-8")
 
     token = read_token()
     chat0 = owner_chat_id()
     if token and chat0 and service_down_alert(svc, state, "down"):
-        send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed. "
+        send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed or did not help. "
                    "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini).")
         state["down_alert"] = "down"
         state_file.write_text(json.dumps(state), encoding="utf-8")
     elif svc == "restart-failed" and state.get("down_seen") != "down":
         state["down_seen"] = "down"  # first failed run: wait one more run before alerting
         state_file.write_text(json.dumps(state), encoding="utf-8")
-    elif svc != "restart-failed" and (state.get("down_alert") or state.get("down_seen")):
+    elif svc != "restart-failed" and "no_claude" not in state and (state.get("down_alert") or state.get("down_seen")):
         state.pop("down_alert", None)  # recovered: re-arm
         state.pop("down_seen", None)
         state_file.write_text(json.dumps(state), encoding="utf-8")

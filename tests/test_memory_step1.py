@@ -55,7 +55,7 @@ def test_compact_flags_carry_the_three_hooks_and_autocompact():
     text = _render(settings, extra)
     assert "delivered.' --autocompact 190000 'Session start." in text
     assert f"--settings '{settings}' --channels" in text
-    assert f"'{service.STARTUP_PROMPT}'</string>" in text  # the prompt stays the last argument
+    assert f"'{service.STARTUP_PROMPT}'; /usr/bin/pkill -P $$ -x tail; }}</string>" in text  # the prompt stays the last argument
     # same flags as `cimcime service install` renders for the channel unit
     spec = service.Spec(Path("/w"), "/bin/claude", CIM, "/bin", Path("/l"), memory_mode="compact", hard_tokens=190_000)
     assert spec.settings() == settings and spec.claude_args()[-3:-1] == ["--autocompact", "190000"]

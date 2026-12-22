@@ -31,6 +31,14 @@ def _no_real_telegram(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_service_shell(monkeypatch):
+    """The live channel service must not decide a watchdog test."""
+    from cimcime import startcheck
+
+    monkeypatch.setattr(startcheck, "sessionless_shell", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_memory_db(monkeypatch, tmp_path_factory):
     """Tests must never write summaries or handoff briefs into the real memory database."""
     monkeypatch.setenv("CIMCIME_MEMORY_DB", str(tmp_path_factory.mktemp("memory") / "memory.db"))

@@ -137,7 +137,7 @@ def test_fresh_session_gets_a_startup_prompt_as_last_argument():
 
 def test_launchd_template_passes_the_same_startup_prompt():
     template = (Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist").read_text(encoding="utf-8")
-    assert f"'{service.STARTUP_PROMPT}'</string>" in template
+    assert f"'{service.STARTUP_PROMPT}'; /usr/bin/pkill -P $$ -x tail; }}</string>" in template
 
 
 def test_main_session_model_is_pinned_in_template_and_default_spec(monkeypatch):

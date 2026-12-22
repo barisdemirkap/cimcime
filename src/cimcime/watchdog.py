@@ -421,7 +421,7 @@ def run_once() -> str:
     chat0 = owner_chat_id()
     if token and chat0 and service_down_alert(svc, state, "down"):
         send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed or did not help. "
-                   "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini)."
+                   "It may be blocked at boot (e.g. a macOS permission dialog on the computer that runs Cimcime)."
                    + (ahead if job and not job[0] else ""))
         state["down_alert"] = "down"
     elif token and chat0 and (starts or unstable_s >= UNSTABLE_ALERT_S) and not state.get("down_alert"):
@@ -430,7 +430,7 @@ def run_once() -> str:
                 "stopped again." if starts and unstable_s < UNSTABLE_ALERT_S else
                 f"Cimcime is not running: no claude has stayed up for {unstable_s / 60:.0f} min."
                 + ("" if job and not job[0] else " It seems to have stopped at every start."))
-        if send_alert(token, chat0, f"{what}{ahead} It needs a look on the Mac mini."):
+        if send_alert(token, chat0, f"{what}{ahead} It needs a look on the computer that runs Cimcime."):
             state["down_alert"] = "down"
     elif svc == "restart-failed" and state.get("down_seen") != "down":
         state["down_seen"] = "down"  # first failed run: wait one more run before alerting
@@ -484,7 +484,7 @@ def run_once() -> str:
         chat = owner_chat_id()
         if token and chat and screen_prompt_alert(signal, state, key):
             send_alert(token, chat, "Cimcime's session shows a permission/confirmation prompt and has gone "
-                       "quiet. It may be waiting for a manual yes on the Mac mini.")
+                       "quiet. It may be waiting for a manual yes on the computer that runs Cimcime.")
             state["screen_alert"] = key
             stuck = "alerted-prompt"
             state_file.write_text(json.dumps(state), encoding="utf-8")

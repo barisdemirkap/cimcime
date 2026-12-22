@@ -18,6 +18,10 @@ Install the `PreToolUse` hook from `docs/approval-hook.md` and confirm with `cim
 ## Machine hygiene checks
 `cimcime doctor` also checks disk encryption (FileVault/LUKS) and that private files (logs, secrets) have private permissions. Fix any FAIL before relying on the install.
 
+## Agent model hook
+Optional: the hook that picks a model for every Agent call. Commands for macOS, Linux and Windows, and what happens
+when it cannot run: [model-selector.md](model-selector.md). `cimcime doctor` tries the registered command.
+
 ## Your data
 `cimcime export-data` and `cimcime delete-data` export or erase the private message/decision logs.
 

@@ -76,22 +76,75 @@ def test_reply_log_hook_check(tmp_path):
     assert not reply_log_hook_check(home=home, cwd=cwd, log_path=log).ok
 
 
-def test_model_hook_check(tmp_path):
+def test_model_hook_check(tmp_path, monkeypatch):
     import json
+    from pathlib import Path
     from cimcime.doctor import model_hook_check
 
     home, cwd = tmp_path / "h", tmp_path / "c"
+    monkeypatch.setattr("cimcime.doctor.CHECKOUT", cwd.resolve())
     (cwd / ".claude").mkdir(parents=True)
     assert not model_hook_check(home=home, cwd=cwd).ok  # nothing registered
     cfg = {"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": 'python3 -I "$CLAUDE_PROJECT_DIR/src/cimcime/model_hook.py"'}]}]}}
     f = cwd / ".claude" / "settings.local.json"
     f.write_text(json.dumps(cfg))
+    broken = model_hook_check(home=home, cwd=cwd)  # registered, but there is no such file
+    assert not broken.ok and "does not start with PATH=/usr/bin:/bin" in broken.detail
+    (cwd / "src").symlink_to(Path(__file__).resolve().parent.parent / "src")
     assert model_hook_check(home=home, cwd=cwd).ok
     cfg["hooks"]["PreToolUse"][0]["matcher"] = "Bash"
     f.write_text(json.dumps(cfg))
     assert not model_hook_check(home=home, cwd=cwd).ok
     f.write_text("{not json")
     assert not model_hook_check(home=home, cwd=cwd).ok
+
+
+def _register(folder, command, name="settings.json"):
+    import json
+
+    (folder / ".claude").mkdir(parents=True, exist_ok=True)
+    (folder / ".claude" / name).write_text(json.dumps(
+        {"hooks": {"PreToolUse": [{"matcher": "Agent", "hooks": [{"type": "command", "command": command}]}]}}))
+
+
+def test_doctor_does_not_run_a_command_of_the_current_project(tmp_path):
+    from cimcime.doctor import model_hook_check
+
+    home, cwd, ran = tmp_path / "h", tmp_path / "c", tmp_path / "ran"
+    for name in ("settings.json", "settings.local.json"):
+        _register(cwd, f"touch '{ran}' # model_hook", name)
+        check = model_hook_check(home=home, cwd=cwd)
+        assert not ran.exists() and not check.ok
+        assert f"registered in {cwd / '.claude' / name}, but not tried" in check.detail
+
+
+def test_doctor_still_tries_the_users_own_command_there(tmp_path):
+    """The project's command neither runs nor hides the user's, and the user's one does not start a file of the project."""
+    from cimcime.doctor import model_hook_check
+
+    home, cwd, ran = tmp_path / "h", tmp_path / "c", tmp_path / "ran"
+    _register(cwd, f"touch '{ran}' # model_hook")
+    (cwd / "model_hook.sh").write_text(f"touch '{ran}'")
+    _register(home, "true model_hook")
+    assert model_hook_check(home=home, cwd=cwd).ok
+    for command in ('sh "$CLAUDE_PROJECT_DIR/model_hook.sh"', "sh ./model_hook.sh"):
+        _register(home, command)
+        assert "does not start" in model_hook_check(home=home, cwd=cwd).detail
+    assert not ran.exists()
+
+
+def test_model_hook_check_reports_recent_failures(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from cimcime.doctor import model_hook_recent_failure
+    from cimcime.memory import hook_results
+    from cimcime.model_hook import report_failure
+
+    assert model_hook_recent_failure() is None
+    report_failure("no Python 3.11")
+    assert hook_results() == []  # the compaction check reads its last row there
+    now = datetime.now(timezone.utc)
+    assert model_hook_recent_failure(now + timedelta(days=2)) is None
+    assert model_hook_recent_failure(now) == "it failed 1 time(s) in the last 24 hours, last: no Python 3.11"
 
 
 def test_owner_example_registers_model_hook():

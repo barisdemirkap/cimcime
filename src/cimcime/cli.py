@@ -538,6 +538,10 @@ def _local_command(argv: list[str]) -> int | None:
         return None
     if argv[0] in _MEMORY_COMMANDS:
         return _memory_command(argv)
+    if argv[0] == "model-hook":  # the PreToolUse hook on Agent, for installs without a checkout or a `python3`
+        from cimcime import model_hook
+
+        return model_hook.main()
     if argv and argv[0] == "usage-report":
         from cimcime import usage_report
 
@@ -877,7 +881,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
-    "learning-lock", "owner-settings",
+    "learning-lock", "model-hook", "owner-settings",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

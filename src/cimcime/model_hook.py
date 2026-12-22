@@ -12,22 +12,36 @@ the worker cap is the cause) so the caller queues the job. No tag and no model: 
 add the tag. No tag but an explicit model: allow unchanged, except an explicit Fable while `[models] fable` is
 off, which becomes opus. An explicit old opus/sonnet id (`claude-opus-5-5`) becomes its alias, which resolves
 to the current id (cimcime.models.MODEL_IDS, owner 2026-12-22). The active profile (`cimcime profile show`)
-applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. Internal errors fail open (allow) and are logged on stderr.
+applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. A topic-agent or
+spot-checker call that Carmack's own model gate judges keeps its model (`gated_by_carmack`); only a refusal of the
+picker, such as the usage stop, denies it.
+
+Python: a headless run starts this file with whatever `python3` its PATH has, on macOS 3.9, and Cimcime needs 3.11.
+So this file must parse and start on 3.9 (stdlib only until `_load`); it then runs itself again on a newer Python.
+
+Failure: the call goes ahead unchanged (a broken hook must not stop dispatching), but never silently: the caller and
+the user get a message, stderr gets a line, and `model-hook-errors.log` gets a row that `cimcime doctor` warns about.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-try:
-    from cimcime.cli import pick_model
-    from cimcime.models import MODEL_IDS, stale_id
-except ImportError:  # run as a bare script, package not installed
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from cimcime.cli import pick_model
-    from cimcime.models import MODEL_IDS, stale_id
+MIN_PYTHON = (3, 11)
+LOAD_ERROR = None  # why Cimcime could not be imported; main() reports it
+if sys.version_info >= MIN_PYTHON:
+    if __name__ == "__main__":  # a bare script uses its own checkout, never another installed cimcime
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    try:
+        from cimcime.cli import pick_model
+        from cimcime.models import MODEL_IDS, stale_id
+    except Exception as exc:  # noqa: BLE001 - a half-updated checkout must be reported, not end in a traceback
+        LOAD_ERROR = exc
 
 AGENT_TOOL = "Agent"
 _TAG = re.compile(r"^\s*\[([^\]]*)\]")
@@ -87,6 +101,62 @@ def _explicit_model(tool_input: dict, given: object) -> dict | None:
     return None
 
 
+# Carmack's dispatch gate (its ADR-0026) picks the model of these two agents, so that no study is checked by the
+# model that wrote it. A tier change here, after that gate judged the call, would undo it without a word.
+CARMACK_AGENTS = ("topic-agent", "spot-checker")
+CARMACK_MODELS = ("sonnet", "opus")  # what the gate can approve; it denies anything else
+CARMACK_GATE = "ops/topic-cap-hook.sh"
+CARMACK_GATE_FILES = (CARMACK_GATE, "ops/topic_cap_hook.py", "src/carmack/learner_model.py")
+
+
+def _gate_registered(root: Path) -> bool:
+    """Does this project's own settings file run Carmack's gate before an Agent call?"""
+    try:
+        entries = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        return any(
+            (entry.get("matcher") or "*") in ("*", AGENT_TOOL)
+            and any(CARMACK_GATE in str(hook.get("command", "")) for hook in entry["hooks"])
+            for entry in entries
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def gated_by_carmack(tool_input: dict) -> bool:
+    """Is this a call that Carmack's gate judges? All three must hold: the agent is one of the gate's two, the model
+    it asks for is one the gate can approve, and the session's project (CLAUDE_PROJECT_DIR, which Claude Code sets for
+    every hook) has the gate's files and registers it. The agent name alone proves nothing: any project can have a
+    `topic-agent`. The gate runs in parallel with this hook, so its answer is not visible here; its deny still wins."""
+    if tool_input.get("subagent_type") not in CARMACK_AGENTS:
+        return False
+    tag = _TAG.match(str(tool_input.get("description") or ""))
+    pin = tag.group(1).split(":", 1)[1] if tag and tag.group(1).startswith("pinned:") else None
+    asked = [m for m in (tool_input.get("model"), pin) if m]
+    if any(m not in CARMACK_MODELS or m != asked[0] for m in asked):
+        return False
+    root = os.environ.get("CLAUDE_PROJECT_DIR")
+    return bool(root) and all((Path(root) / f).is_file() for f in CARMACK_GATE_FILES) and _gate_registered(Path(root))
+
+
+def _refusal(out: dict) -> dict:
+    reason = f"model-select refused: {out.get('reason')} (usage verdict {out.get('verdict')}). Queue the job."
+    if out.get("resets_at"):
+        reason += f" resets_at: {out['resets_at']}"
+    return _out("deny", reason)
+
+
+def _gated_call(tool_input: dict) -> dict | None:
+    """A call that Carmack's gate judges: ask the picker as for a pin, take its refusal, never its model."""
+    try:
+        tag = parse_tag(tool_input.get("description")) or ("", "med", "low")
+    except ValueError:
+        tag = ("", "med", "low")
+    pin = tag[0].split(":", 1)[1] if tag[0].startswith("pinned:") else None
+    out, refused = pick_model(f"pinned:{tool_input.get('model') or pin or CARMACK_MODELS[0]}", tag[1], tag[2],
+                              quiet=False, agent=tool_input["subagent_type"])
+    return _refusal(out) if refused else None
+
+
 def decide(payload: dict) -> dict | None:
     """The hook output for a payload, or None to stay silent (allow unchanged)."""
     if payload.get("tool_name") != AGENT_TOOL:
@@ -94,6 +164,8 @@ def decide(payload: dict) -> dict | None:
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
+    if gated_by_carmack(tool_input):
+        return _gated_call(tool_input)
     given = tool_input.get("model")
     alias = stale_id(given)
     if alias:  # owner 2026-12-22: opus/sonnet always mean the current id, never an older pinned one
@@ -122,25 +194,107 @@ def decide(payload: dict) -> dict | None:
     except ValueError as exc:
         return _out("deny", f"model hook: {exc.args[0]}; {TAG_HELP}")
     if refused:
-        reason = f"model-select refused: {out.get('reason')} (usage verdict {out.get('verdict')}). Queue the job."
-        if out.get("resets_at"):
-            reason += f" resets_at: {out['resets_at']}"
-        return _out("deny", reason)
+        return _refusal(out)
     updated = dict(tool_input)
     updated["model"] = out["model"]
     return _out("allow", f"model-select: {out['model']} ({out.get('reason')})", updated)
 
 
-def main(stdin=None) -> int:
+ERROR_LOG_MAX_BYTES = 200_000
+
+
+def error_log() -> Path:
+    """Not the state dir's hooks.log: the compaction check reads the last row there as a compaction result."""
+    state = (os.environ.get("CIMCIME_HOOK_LOG_DIR") or os.environ.get("CIMCIME_STATE_DIR")
+             or Path.home() / ".local" / "state" / "cimcime")
+    return Path(state) / "model-hook-errors.log"
+
+
+def report_failure(reason: str) -> int:
+    """The hook could not do its job: let the call go ahead unchanged and say so everywhere someone looks."""
+    text = (f"Cimcime model hook failed ({reason}). This Agent call went ahead unchanged: no model was picked and the "
+            "usage stop was not checked. Run `cimcime doctor`.")
+    print(f"model_hook: allowing unchanged ({reason})", file=sys.stderr)
     try:
-        payload = json.load(stdin or sys.stdin)
+        path = error_log()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        full = path.exists() and path.stat().st_size > ERROR_LOG_MAX_BYTES
+        with path.open("w" if full else "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "detail": reason[:300]}) + "\n")
+    except (OSError, RuntimeError) as exc:
+        print(f"model_hook: cannot write its error log ({exc})", file=sys.stderr)
+    print(json.dumps({"systemMessage": text,
+                      "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
+    return 0
+
+
+def python_candidates():
+    """Where a Python 3.11+ may be, best first, without trusting PATH: this checkout's venv, the `uv tool install`
+    of cimcime, the usual names on PATH and in the usual folders, then the Pythons uv manages."""
+    env, home, windows = os.environ, Path.home(), os.name == "nt"
+    in_venv = Path("Scripts/python.exe" if windows else "bin/python")
+    if windows:
+        roaming = Path(env.get("APPDATA") or home / "AppData" / "Roaming") / "uv"
+        uv_data = [roaming, roaming / "data"]
+    else:
+        uv_data = [Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "uv"]
+    yield Path(__file__).resolve().parents[2] / ".venv" / in_venv
+    for tools in ([Path(env["UV_TOOL_DIR"])] if env.get("UV_TOOL_DIR") else [d / "tools" for d in uv_data]):
+        yield tools / "cimcime" / in_venv
+    # An empty or relative PATH entry means the current folder, which may be somebody else's project.
+    folders = [Path(d) for d in env.get("PATH", "").split(os.pathsep) if Path(d).is_absolute()]
+    folders += [home / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11", "python"):
+        for folder in folders:
+            yield folder / (name + ".exe" if windows else name)
+    managed = [Path(env["UV_PYTHON_INSTALL_DIR"])] if env.get("UV_PYTHON_INSTALL_DIR") else [d / "python" for d in uv_data]
+    for folder in managed:
+        yield from sorted(folder.glob("cpython-3.*/" + ("python.exe" if windows else "bin/python3")), reverse=True)
+
+
+def is_new_enough(python: Path) -> bool:
+    """Start it and ask: a file with that name may be old, broken or the Microsoft Store placeholder."""
+    if not python.is_file():
+        return False
+    try:
+        code = f"import sys; sys.exit(sys.version_info < {MIN_PYTHON})"
+        return subprocess.run([str(python), "-I", "-c", code], stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def relaunch() -> int:
+    """Run this file again on a Python that can import Cimcime, with the same stdin."""
+    data = sys.stdin.buffer.read()
+    python = next((p for p in python_candidates() if is_new_enough(p)), None)
+    if python is None:
+        return report_failure(f"no Python 3.11 or newer found; started with {sys.version.split()[0]} at {sys.executable}")
+    res = subprocess.run([str(python), "-I", str(Path(__file__).resolve())], input=data, capture_output=True)
+    sys.stderr.buffer.write(res.stderr)
+    if res.returncode != 0:
+        return report_failure(f"{python} ended with exit code {res.returncode}")
+    sys.stdout.buffer.write(res.stdout)
+    return 0
+
+
+def main(stdin=None) -> int:
+    if LOAD_ERROR is not None:
+        return report_failure(f"cannot import Cimcime: {type(LOAD_ERROR).__name__}: {LOAD_ERROR}")
+    try:
+        # bytes, not text: JSON is UTF-8, the console encoding of Windows is not
+        payload = json.loads((stdin or sys.stdin.buffer).read())
         result = decide(payload) if isinstance(payload, dict) else None
-        if result is not None:
-            print(json.dumps(result))
-    except Exception as exc:  # fail open: a broken hook must not stop dispatching
-        print(f"model_hook: allowing unchanged ({type(exc).__name__}: {exc})", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        return report_failure(f"{type(exc).__name__}: {exc}")
+    if result is not None:
+        print(json.dumps(result))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        code = main() if sys.version_info >= MIN_PYTHON else relaunch()
+    except Exception as error:  # noqa: BLE001
+        code = report_failure(f"{type(error).__name__}: {error}")
+    sys.exit(code)

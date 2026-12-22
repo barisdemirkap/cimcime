@@ -260,3 +260,51 @@ def test_transcription_uses_the_owner_language(engines, monkeypatch, tmp_path, l
     monkeypatch.setattr(voice, "_run", lambda cmd, timeout: engines.append(cmd) or SimpleNamespace(stdout="hi"))
     assert voice.transcribe(audio) == "hi"
     assert engines[-1][engines[-1].index("-l") + 1] == language
+
+
+# -- usage readings on a computer that has none ----------------------------------------------------------
+
+def _usage(tmp_path, **files):
+    from cimcime import usage_guard
+
+    for name, text in files.items():
+        (tmp_path / f"{name.replace('_', '-')}.json").write_text(text if isinstance(text, str) else json.dumps(text))
+    return usage_guard.check(tmp_path, NOON)
+
+
+def _statusline(five=10, seven=20, at=NOON - 60):
+    return {"captured_at": at, "data": {"rate_limits": {"five_hour": {"used_percentage": five},
+                                                        "seven_day": {"used_percentage": seven}}}}
+
+
+def test_no_usage_reading_is_unknown_with_a_next_step(monkeypatch, capsys, tmp_path):
+    from cimcime import usage_guard
+
+    monkeypatch.setattr(usage_guard.check, "__defaults__", (tmp_path / "never-created", None))
+    code, out, err = _main(monkeypatch, capsys, "usage-check")
+    seen = json.loads(out)
+    assert code == 0 and seen["verdict"] == "unknown" and seen["learning_allowed"] is False
+    assert "/usage" in seen["next_step"] and "cimcime service install" in seen["next_step"]
+    assert not {"five_hour", "seven_day", "last_seen", "age_s"} & set(seen)
+
+
+@pytest.mark.parametrize("files", [
+    {"statusline": ""}, {"statusline": "null"}, {"statusline": []}, {"statusline": {"captured_at": NOON, "data": {}}},
+    {"statusline": {"captured_at": NOON, "data": {"rate_limits": None}}},  # an API key has no limits
+    {"statusline": _statusline(five=None)}, {"statusline": _statusline(seven="20")}, {"statusline": _statusline(five=True)},
+    {"statusline": _statusline(at="soon")}, {"statusline": _statusline(at=None)},
+    {"statusline": '{"captured_at": Infinity, "data": {"rate_limits": {"five_hour": {"used_percentage": 1}, "seven_day": {"used_percentage": 1}}}}'},
+    {"statusline": '{"captured_at": %d, "data": {"rate_limits": {"five_hour": {"used_percentage": NaN}, "seven_day": {"used_percentage": 1}}}}' % NOON},
+    {"usage": {"checked_at": NOON, "percent": {"five_hour": None, "seven_day": None}}}, {"usage": 3},
+    {"usage_probe": {"checked_at": NOON, "five_hour": None, "seven_day": 3}}, {"usage_probe": "{"},
+])
+def test_an_incomplete_usage_reading_is_no_reading(tmp_path, files):
+    seen = _usage(tmp_path, **files)
+    assert seen["verdict"] == "unknown" and seen["next_step"]
+    assert not {"five_hour", "seven_day", "last_seen", "age_s"} & set(seen)
+
+
+def test_an_incomplete_reading_does_not_hide_a_good_one(tmp_path):
+    seen = _usage(tmp_path, statusline=_statusline(five=None, at=NOON),
+                  usage_probe={"checked_at": NOON - 60, "five_hour": 11, "seven_day": 22})
+    assert (seen["verdict"], seen["source"], seen["seven_day"]) == ("normal", "probe", 22)

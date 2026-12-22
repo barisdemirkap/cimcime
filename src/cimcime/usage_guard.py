@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import datetime
 from pathlib import Path
@@ -90,38 +91,56 @@ def check(state_dir: Path = STATE_DIR, now: float | None = None, *, learner: str
     return {**out, **learning(out, learner, now)}
 
 
+NO_DATA = {
+    "verdict": "unknown", "reason": "no usage data; do not start large jobs, do not quote numbers",
+    "next_step": "No reading exists on this computer yet. For now look at `/usage` in Claude Code. `cimcime service "
+                 "install` starts the background check that takes a reading every few minutes (Claude subscription "
+                 "only: an API key has no usage windows).",
+}
+
+
+def _numbers(*values: object) -> None:
+    """Raises unless every value is a finite number: half a reading is no reading."""
+    for v in values:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError(f"not a number: {v!r}")
+
+
 def _verdict(state_dir: Path, now: float | None) -> dict:
     now = time.time() if now is None else now
     best: dict | None = None
     try:
         sl = json.loads((state_dir / "statusline.json").read_text())
         rl = sl["data"]["rate_limits"]
+        _numbers(float(sl["captured_at"]), rl["five_hour"]["used_percentage"], rl["seven_day"]["used_percentage"])
         best = {
             "source": "statusline", "t": float(sl["captured_at"]),
             "five_hour": rl["five_hour"]["used_percentage"], "seven_day": rl["seven_day"]["used_percentage"],
             "resets": {"five_hour": rl["five_hour"].get("resets_at"), "seven_day": rl["seven_day"].get("resets_at")},
         }
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     try:
         u = json.loads((state_dir / "usage.json").read_text())
         # checked_at is the monitor's own run time; data_age_s is how old the underlying reading already was.
         t = float(u["checked_at"]) - max(0.0, float(u.get("data_age_s") or 0))
+        _numbers(t, u["percent"]["five_hour"], u["percent"]["seven_day"])
         if best is None or t > best["t"]:
             best = {"source": "usage.json", "t": t, "five_hour": u["percent"]["five_hour"],
                     "seven_day": u["percent"]["seven_day"], "resets": {}}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     try:
         u = json.loads((state_dir / "usage-probe.json").read_text())
         t = float(u["checked_at"])
+        _numbers(t, u["five_hour"], u["seven_day"])
         if best is None or t > best["t"]:
             best = {"source": "probe", "t": t, "five_hour": u["five_hour"], "seven_day": u["seven_day"],
                     "resets": {"five_hour": u.get("five_hour_resets_at"), "seven_day": u.get("seven_day_resets_at")}}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     if best is None:
-        return {"verdict": "unknown", "reason": "no usage data; do not start large jobs, do not quote numbers"}
+        return dict(NO_DATA)
     age = int(now - best["t"])
     if age > MAX_AGE_S:
         # `_resets_at` is for the continuity driver's inference only (continuity.infer_stale_verdict). Keys starting

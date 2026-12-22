@@ -9,6 +9,13 @@ def _no_real_session_transcripts(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _fixed_owner_settings(monkeypatch):
+    """The config of the machine that runs the tests must not decide the language of a voice test."""
+    monkeypatch.setenv("CIMCIME_OWNER_LANGUAGE", "tr")
+    monkeypatch.setenv("CIMCIME_OWNER_TIMEZONE", "Europe/Istanbul")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_refresh(monkeypatch):
     """Tests must never spawn a real `claude -p` turn."""
     from cimcime import usage_guard

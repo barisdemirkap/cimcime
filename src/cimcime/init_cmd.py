@@ -13,5 +13,10 @@ def write_config(repo: str, *, local: bool = False, force: bool = False) -> Path
     if path.exists() and not force:
         raise FileExistsError(f"{path} already exists (use --force to overwrite)")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f'repo = "{repo}"\n', encoding="utf-8")
+    path.write_text(f'''repo = "{repo}"
+
+[owner]
+language = "auto"    # the language Cimcime writes to you: "en", "tr", "de", ... or "auto" (the one you write in)
+timezone = "local"   # the time zone of clock times: "Europe/Berlin", ... or "local" (this computer's)
+''', encoding="utf-8")
     return path

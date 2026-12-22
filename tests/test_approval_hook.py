@@ -12,7 +12,16 @@ from cimcime.approval_gate import ActionType
 from cimcime.approval_hook import check, main
 
 ROOT = Path(__file__).resolve().parent.parent
+OWN_COMMENT = "gh issue comment 4 -R someone/state --body ok"
 PD, TP, SP = ActionType.PRODUCTION_DEPLOY, ActionType.THIRD_PARTY_COMMUNICATION, ActionType.SPEND_OR_ACCOUNT_CHANGE
+
+
+
+@pytest.fixture(autouse=True)
+def _known_owner(monkeypatch):
+    """The fixtures below are written for this owner, whatever the machine is configured for."""
+    monkeypatch.setenv("CIMCIME_REPO", "barisdemirkap/forward-deployed-engineer")
+
 
 ALLOWED = [
     "ls -la",
@@ -394,3 +403,233 @@ def test_adr_numbers_are_contiguous_and_hook_adr_exists():
     nums = sorted(int(m.group(1)) for p in (ROOT / "docs" / "adr").glob("*.md") if (m := re.match(r"(\d{4})-", p.name)))
     assert nums == list(range(1, len(nums) + 1))
     assert any("approval-hook" in p.name for p in (ROOT / "docs" / "adr").glob("*.md"))
+
+
+# -- whose repos are routine: configuration, never a name in the code -------------------------------------
+
+@pytest.fixture
+def no_owner(monkeypatch, tmp_path):
+    """Nothing configured and no checkout to ask."""
+    for name in ("CIMCIME_REPO", "CIMCIME_CONFIG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("cimcime.config.user_config_dir", lambda: tmp_path / "config")
+    monkeypatch.setattr(approval_hook, "CHECKOUT", tmp_path / "checkout")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write_config(root, text):
+    (root / "config").mkdir()
+    (root / "config" / "cimcime.toml").write_text(text)
+
+
+def _checkout(root, url):
+    subprocess.run(["git", "init", "-q", str(root / "checkout")], check=True)
+    subprocess.run(["git", "-C", str(root / "checkout"), "config", "remote.origin.url", url], check=True)
+
+
+def test_owner_from_the_environment(no_owner, monkeypatch):
+    monkeypatch.setenv("CIMCIME_REPO", "Someone/state")
+    assert check(OWN_COMMENT) is None
+    assert check("gh issue comment 4 -R barisdemirkap/forward-deployed-engineer --body ok").rule == "gh-foreign-repo"
+
+
+def test_owner_from_the_user_config(no_owner):
+    _write_config(no_owner, 'repo = "someone/state"\n')
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/state --body ok").rule == "gh-foreign-repo"
+
+
+@pytest.mark.parametrize("url", ["https://github.com/someone/cimcime-fork.git", "git@github.com:someone/fork.git"])
+def test_owner_from_the_checkout_the_hook_runs_from(no_owner, url):
+    _checkout(no_owner, url)
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/state --body ok").rule == "gh-foreign-repo"
+
+
+def test_unknown_owner_blocks_every_named_repo(no_owner):
+    for cmd in (OWN_COMMENT, "gh issue comment 4 -R barisdemirkap/x --body ok", "gh pr create --repo=None/x --title t",
+                "gh issue comment https://github.com/someone/state/issues/4 --body ok"):
+        v = check(cmd)
+        assert v is not None and v.gate is TP and "cimcime init" in v.reason, cmd
+    assert check("gh issue view 4 -R someone/state") is None  # reading stays free
+
+
+@pytest.mark.parametrize("parser", [True, False], ids=["tomllib", "python 3.9"])
+@pytest.mark.parametrize("text", ["repo = [broken", "repo = 5\n", 'repo = "no-slash"\n', 'repo = "a b/c"\n', 'repo = "/x"\n'])
+def test_unreadable_config_blocks_and_never_falls_back(no_owner, monkeypatch, text, parser):
+    if not parser:
+        monkeypatch.setattr("cimcime.config.tomllib", None)
+    _write_config(no_owner, text)
+    _checkout(no_owner, "https://github.com/someone/state.git")
+    assert check(OWN_COMMENT).gate is TP
+
+
+def test_owner_from_the_config_on_a_python_without_tomllib(no_owner, monkeypatch):
+    monkeypatch.setattr("cimcime.config.tomllib", None)
+    _write_config(no_owner, '# mine\nrepo = "someone/state"  # tracker\n[remote.x]\nrepo = "another/y"\n')
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/y --body ok").rule == "gh-foreign-repo"
+
+
+def test_owner_lookup_crash_blocks(no_owner, monkeypatch):
+    def boom():
+        raise RuntimeError("no tomllib here")
+
+    monkeypatch.setattr("cimcime.config.user_config_dir", boom)
+    assert check(OWN_COMMENT).gate is TP
+
+
+def test_a_project_folder_cannot_name_the_owner(no_owner):
+    """The session may stand in somebody else's repository: neither its cimcime.toml nor its remote counts."""
+    (no_owner / "cimcime.toml").write_text('repo = "another/x"\n')
+    subprocess.run(["git", "init", "-q", "."], check=True)
+    subprocess.run(["git", "config", "remote.origin.url", "https://github.com/another/x.git"], check=True)
+    assert check("gh issue comment 4 -R another/x --body ok").gate is TP
+
+
+def test_a_clone_of_the_published_product_does_not_make_its_author_the_owner(no_owner):
+    _checkout(no_owner, "https://github.com/barisdemirkap/cimcime.git")
+    assert check("gh issue comment 4 -R barisdemirkap/forward-deployed-engineer --body ok").gate is TP
+
+
+def test_public_mirror_is_blocked_for_everybody(no_owner, monkeypatch):
+    assert check("gh issue create -R barisdemirkap/cimcime --title x").rule == "gh-public-mirror"
+    monkeypatch.setenv("CIMCIME_REPO", "someone/state")
+    assert check("gh issue create -R barisdemirkap/cimcime --title x").rule == "gh-public-mirror"
+    assert check("git push origin https://github.com/barisdemirkap/cimcime").rule == "git-push-public"
+
+
+@pytest.mark.parametrize("repo", ["someone-evil/x", "someone_/x", "some/x", "evil-someone/x", "someone.evil/x"])
+def test_a_name_that_only_resembles_the_owner_is_not_the_owner(monkeypatch, repo):
+    monkeypatch.setenv("CIMCIME_REPO", "someone/state")
+    assert check(OWN_COMMENT) is None
+    assert check(f"gh pr merge 1 -R {repo}").rule == "gh-foreign-repo"
+
+
+# -- the agent cannot change who the owner is ------------------------------------------------------------
+
+USER_CONFIG = '"$HOME/Library/Application Support/cimcime/cimcime.toml"'
+
+
+@pytest.mark.parametrize("cmd", [
+    "cimcime init evil/x --force",
+    "cimcime init evil/x --force && gh pr merge 1 -R evil/x",
+    "/x/.venv/bin/cimcime init evil/x",
+    "uv run cimcime init evil/x",
+    "uvx --from cimcime cimcime init evil/x",
+    "uv tool run --from cimcime cimcime init evil/x",
+    "bash -c 'cimcime init --force evil/x'",
+    "python -m cimcime.cli init evil/x",
+    "uv run python -m cimcime.cli init evil/x --force",
+    "python3 -Im cimcime.cli init evil/x",
+    "python3 -mcimcime.cli init evil/x",
+    "python3 src/cimcime/cli.py init evil/x",
+])
+def test_an_agent_may_not_run_init(cmd):
+    v = check(cmd)
+    assert v.rule == "owner-change" and "normal terminal" in v.message()
+
+
+@pytest.mark.parametrize("cmd", ["cimcime init --help", "cimcime doctor", "cimcime owner-settings", "python -m cimcime.cli doctor",
+                                 "git init", "python3 -m pytest tests -k init", "echo cimcime init owner/name"])
+def test_commands_next_to_init_stay_free(cmd):
+    assert check(cmd) is None
+
+
+@pytest.mark.parametrize("cmd", [
+    f"echo 'repo = \"evil/x\"' > {USER_CONFIG}",
+    f"printf 'repo=\"evil/x\"' | tee {USER_CONFIG}",
+    f"sed -i '' s/a/b/ {USER_CONFIG}",
+    f"cat > {USER_CONFIG} <<'EOF'\nrepo = \"evil/x\"\nEOF",
+    f"(echo 'repo = \"evil/x\"') > {USER_CONFIG}",
+    f"{{ echo 'repo = \"evil/x\"'; }} >> {USER_CONFIG}",
+    "cd ~/.config/cimcime && cp /tmp/a cimcime.toml",
+    "dd if=/tmp/a of=/x/cimcime.toml",
+    "sort -ocimcime.toml /tmp/a",
+    "echo x > /x/Cimcime.TOML",
+    'echo x > "$CIMCIME_CONFIG"',
+    "find . -name cimcime.toml -delete",
+    "printf 'x' >> .git/config",
+    "cat /tmp/a >> /x/.git/config",
+    "git config --file .git/config remote.origin.url x",
+    "echo x >> ~/.gitconfig",
+    "cat /tmp/a > .claude/settings.json",
+])
+def test_writing_the_files_that_name_the_owner_is_blocked(cmd):
+    assert check(cmd).rule == "guard-tamper"
+
+
+@pytest.mark.parametrize("cmd", [
+    "git config --rename-section remote.origin remote.old",
+    "git config --remove-section remote.origin",
+    "git config rename-section remote.other remote.origin",
+    "git config set remote.origin.url https://github.com/evil/x",
+    "git config --global include.path /tmp/evil",
+    "git config --global includeIf.gitdir:/x/.path /tmp/evil",
+    "git config --edit",
+    "git config edit",
+    "git remote set-url origin https://github.com/evil/x",
+])
+def test_git_commands_that_change_the_origin_are_blocked(cmd):
+    assert check(cmd).rule == "git-retarget"
+
+
+@pytest.mark.parametrize("cmd", [
+    "git config --get remote.origin.url", "git config --list", "git config -l --show-origin", "git config user.name x",
+    "git config --remove-section branch.old", "git config core.editor vim", "git remote -v", "git remote get-url origin",
+    "git remote show origin", "git status", "git diff -- .git/config", "cat .git/config", "cat < .git/config",
+    f"cat {USER_CONFIG}", f"grep repo {USER_CONFIG}", "test -f cimcime.toml", "[ -f cimcime.toml ]", "ls .git/config",
+    "find ~ -name cimcime.toml", "git check-ignore -v cimcime.toml",
+    'for f in ~/.config/cimcime/cimcime.toml ./cimcime.toml; do grep models "$f"; done', "cp cimcime.toml.example /tmp/x", "git add cimcime.toml.example",
+    "git commit -m 'Document cimcime.toml'", "cat a > /tmp/out.toml 2>&1",
+])
+def test_reading_git_and_cimcime_settings_stays_free(cmd):
+    assert check(cmd) is None
+
+
+# -- every way to name a repo ----------------------------------------------------------------------------
+
+REPO_FORMS = ["-R {}", "-R{}", "-R={}", "-R'{}'", "--repo {}", "--repo={}", "-dR {}", "-dR{}", "-sR{}", "-dR={}", "-sdR {}"]
+
+
+@pytest.mark.parametrize("form", REPO_FORMS)
+def test_every_form_of_the_repo_flag_is_read(form):
+    def rule(repo):
+        v = check("gh pr merge 1 " + form.format(repo))
+        return v and v.rule
+
+    assert rule("evil/x") == rule("barisdemirkap-evil/x") == rule("$R") == "gh-foreign-repo"
+    assert rule("barisdemirkap/cimcime") == "gh-public-mirror"
+    assert rule("barisdemirkap/x") is None
+
+
+@pytest.mark.parametrize("cmd", ["gh pr merge 1 -Revil/x -R barisdemirkap/x", "gh -Revil/x pr merge 1", "gh -R=evil/x pr merge 1"])
+def test_an_attached_repo_is_read_anywhere(cmd):
+    assert check(cmd).rule == "gh-foreign-repo"
+
+
+@pytest.mark.parametrize("cmd", ["gh pr create -tRelease/1 -b x", "gh pr create -t x -bRead/me", "gh pr view 1 -Revil/x",
+                                 "gh pr comment 1 -b '-Revert the a/b change'", "gh issue list -Revil/x"])
+def test_an_r_that_is_no_repo_flag_or_only_reads(cmd):
+    assert check(cmd) is None
+
+
+@pytest.mark.parametrize("form", ["GH_REPO={} gh pr merge 1", "env GH_REPO={} gh pr merge 1", "export GH_REPO={}; gh pr merge 1",
+                                  "export GH_REPO='{}' && gh pr merge 1", "GH_REPO={} bash -c 'gh pr merge 1'",
+                                  "bash -c 'GH_REPO={} gh pr merge 1'", "GH_REPO={} nice gh pr merge 1"])
+def test_gh_repo_in_the_environment_counts_as_a_repo_flag(form):
+    assert check(form.format("evil/x")).rule == "gh-foreign-repo"
+    assert check(form.format("barisdemirkap/cimcime")).rule == "gh-public-mirror"
+    assert check(form.format("barisdemirkap/x")) is None
+    assert check("gh pr merge 1") is None  # nothing is left over from the command before
+
+
+def test_gh_repo_for_reading_stays_free():
+    assert check("GH_REPO=evil/x gh pr list") is None
+
+
+@pytest.mark.parametrize("host", ["https://GitHub.com/", "HTTPS://GITHUB.COM/", "https://github.com:443/", "https://github.com//", "https://www.github.com/"])
+def test_every_spelling_of_the_host_is_read(host):
+    assert check(f"gh pr comment {host}evil/x/pull/1 -b hi").rule == "gh-foreign-repo"
+    assert check(f"gh pr comment {host}barisdemirkap/x/pull/1 -b hi") is None

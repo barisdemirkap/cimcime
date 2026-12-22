@@ -1,7 +1,7 @@
 """`cimcime ci-audit [--owner O] [--repo R ...]`: flag GitHub Actions jobs that do not run on the self-hosted
 runner (postmortem 2026-12-08, incident 5; standing rule, decision 914). Read-only: `gh api` only.
 
-For every non-archived, non-fork repo of the owner (default barisdemirkap) that has `.github/workflows`, each workflow
+For every non-archived, non-fork repo of the owner (default: the owner of the configured repo) that has `.github/workflows`, each workflow
 file's `runs-on:` values are read. A job passes only when its `runs-on` names `self-hosted` and is not a
 `${{ ... }}` expression (a matrix such as `${{ matrix.os }}` fell back to hosted machines and burned the
 2,000 free minutes). Jobs that call a reusable workflow (`uses:`) have no `runs-on` and are not checked.
@@ -17,7 +17,6 @@ import sys
 
 from cimcime.ci_wait import Runner, run_cmd
 
-DEFAULT_OWNER = "barisdemirkap"
 RUNS_ON = re.compile(r"^(\s*)runs-on\s*:\s*(.*?)\s*(#.*)?$")
 
 
@@ -61,6 +60,15 @@ def _gh(runner: Runner, args: list[str]) -> tuple[int, str]:
     if rc == 127:
         raise GhError("gh is not installed")
     return rc, out if rc == 0 else err
+
+
+def default_owner() -> str:
+    from cimcime.config import repo_owner
+
+    owner = repo_owner()
+    if not owner:
+        raise GhError("no GitHub owner configured: run `cimcime init owner/name`, or pass --owner or --repo")
+    return owner
 
 
 def list_repos(owner: str, runner: Runner, forks: bool = False) -> list[str]:
@@ -113,12 +121,12 @@ def audit(repos: list[str], runner: Runner = run_cmd) -> dict:
 def run(argv: list[str], runner: Runner = run_cmd) -> int:
     p = argparse.ArgumentParser(prog="cimcime ci-audit",
                                 description="flag GitHub Actions jobs not on the self-hosted runner (read-only)")
-    p.add_argument("--owner", default=DEFAULT_OWNER)
+    p.add_argument("--owner", help="default: the owner of the configured repo")
     p.add_argument("--include-forks", action="store_true", help="also audit forks (skipped by default: Actions are off on forks)")
     p.add_argument("--repo", action="append", help="owner/name; repeatable (default: every repo of --owner)")
     a = p.parse_args(argv)
     try:
-        out = audit(a.repo or list_repos(a.owner, runner, a.include_forks), runner)
+        out = audit(a.repo or list_repos(a.owner or default_owner(), runner, a.include_forks), runner)
     except GhError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 3

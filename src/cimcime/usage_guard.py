@@ -9,8 +9,10 @@ from pathlib import Path
 STATE_DIR = Path.home() / ".local" / "state" / "cimcime"
 MAX_AGE_S = 15 * 60
 # Thresholds (percent used). Owner msg 2317 (2026-12-03): watch 80 -> 85, defer/stop_dev 90 -> 95.
+# Owner decision 1195 (2026-12-22): defer/stop_dev 95 -> 98; only the last 2% is reserved for answering the owner.
+# Work already running keeps using quota after the stop, so start no large job from about 95%.
 WATCH_PCT = 85
-DEFER_PCT = 95
+DEFER_PCT = 98
 # Learning siblings (Carmack, Leonardo, Columbus) read their start decision from here, never from their own
 # constants (Carmack retro P7, 2026-12-16). Ceiling = WATCH_PCT; tiers per decision 987 / tg 3910/3912.
 LEARNING_CEILING_PCT = WATCH_PCT
@@ -130,7 +132,7 @@ def _verdict(state_dir: Path, now: float | None) -> dict:
     peak = max(best["five_hour"], best["seven_day"])
     if best["seven_day"] >= DEFER_PCT:
         return {"verdict": "stop_dev", "age_s": age, "source": best["source"], "five_hour": best["five_hour"],
-                "seven_day": best["seven_day"], "reason": f"weekly limit >= {DEFER_PCT}%: stop all development work until it resets (owner msgs 975, 2317)"}
+                "seven_day": best["seven_day"], "reason": f"weekly limit >= {DEFER_PCT}%: stop all development work until it resets (owner msg 975, decision 1195)"}
     mode = "defer" if peak >= DEFER_PCT else "watch" if peak >= WATCH_PCT else "normal"
     return {"verdict": mode, "age_s": age, "source": best["source"],
             "five_hour": best["five_hour"], "seven_day": best["seven_day"], "resets_at": best["resets"]}

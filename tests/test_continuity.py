@@ -113,14 +113,14 @@ def test_usage_watch_allows(env):
 
 def test_usage_defer_sets_not_before_from_reset(env):
     reset = NOW + 7200
-    env.usage = {"verdict": "defer", "five_hour": 95, "seven_day": 10, "resets_at": {"five_hour": reset, "seven_day": NOW + 99999}}
+    env.usage = {"verdict": "defer", "five_hour": 98, "seven_day": 10, "resets_at": {"five_hour": reset, "seven_day": NOW + 99999}}
     assert "usage-defer" in env.go() and env.restarts == 0
     assert env.q.list()[0]["not_before"] == reset
     assert env.q.due(NOW) == [] and len(env.q.due(reset)) == 1
 
 
 def test_usage_defer_fallback_without_reset(env):
-    env.usage = {"verdict": "defer", "five_hour": 95, "seven_day": 10, "resets_at": {}}
+    env.usage = {"verdict": "defer", "five_hour": 98, "seven_day": 10, "resets_at": {}}
     env.go()
     assert env.q.list()[0]["not_before"] == NOW + continuity.DEFER_FALLBACK_S
 
@@ -209,7 +209,7 @@ def test_parse_when():
 
 
 def test_defer_until_from_picks_blocking_window():
-    u = {"five_hour": 10, "seven_day": 95, "resets_at": {"five_hour": NOW + 1, "seven_day": NOW + 5000}}
+    u = {"five_hour": 10, "seven_day": 98, "resets_at": {"five_hour": NOW + 1, "seven_day": NOW + 5000}}
     assert continuity.defer_until_from(u, NOW) == NOW + 5000
 
 

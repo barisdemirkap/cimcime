@@ -298,7 +298,9 @@ def snapshot(now: datetime | None = None, workdir: Path | None = None) -> str:
         out.append(f"memory index: unknown ({type(exc).__name__})")
 
     un = watchdog.oldest_unanswered(default_path(), now)
-    out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}")
+    out.append(f"oldest unanswered Telegram message: {f'{un.age_min} min' if un else 'none'}"
+               + (" (possible unseen message: id gap, run `cimcime unanswered-messages <chat>`)"
+                  if un and un.key.startswith("gap:") else ""))
     try:
         from cimcime.workqueue import ledger_summary
 

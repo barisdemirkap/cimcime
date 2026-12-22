@@ -95,6 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     recent_decisions.add_argument("--project")
     recent_decisions.add_argument("--limit", type=int, default=50)
 
+    ack_missed = subparsers.add_parser("ack-missed", help="acknowledge possible unseen messages (id gaps)")
+    ack_missed.add_argument("chat_id", nargs="?", default=None)
     unanswered_messages = subparsers.add_parser("unanswered-messages")
     unanswered_messages.add_argument("chat_id")
     unanswered_messages.add_argument("--limit", type=int, default=50)
@@ -270,12 +272,25 @@ def _handle_unanswered_messages(store: StateStore, args: argparse.Namespace) -> 
     """Read-only: inbound messages since the last reply - usage-limit recovery
     check, see MessageLog.unanswered's docstring for why this exists."""
     messages = MessageLog(default_path()).unanswered(args.chat_id, args.limit)
+    from cimcime import missed
+
     return {
         "messages": [
             {"direction": m.direction.value, "message_id": m.message_id, "sent_at": m.sent_at, "text": m.text}
             for m in messages
-        ]
+        ],
+        "missed": [
+            {"start": g.start, "end": g.end, "count": g.count, "next_sent_at": g.next_sent_at, "action": missed.describe(g)}
+            for g in missed.check(default_path()) if g.chat_id == str(args.chat_id)
+        ],
     }
+
+
+def _handle_ack_missed(store: StateStore, args: argparse.Namespace) -> dict:
+    """The session has handled possible unseen messages (see cimcime.missed)."""
+    from cimcime import missed
+
+    return {"acknowledged": missed.acknowledge(default_path(), args.chat_id)}
 
 
 def _handle_log_decision(store: StateStore, args: argparse.Namespace) -> dict:
@@ -314,6 +329,7 @@ _HANDLERS = {
     "log-decision": _handle_log_decision,
     "recent-decisions": _handle_recent_decisions,
     "unanswered-messages": _handle_unanswered_messages,
+    "ack-missed": _handle_ack_missed,
     "delegate-summarize": _handle_delegate_summarize,
     "log-delegation": _handle_log_delegation,
     "recent-delegations": _handle_recent_delegations,

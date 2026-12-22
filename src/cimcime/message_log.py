@@ -57,6 +57,18 @@ class MessageLog:
             ON messages (chat_id, direction, message_id) WHERE message_id IS NOT NULL
             """
         )
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS seen_ids (chat_id TEXT NOT NULL, message_id TEXT NOT NULL,"
+            " PRIMARY KEY (chat_id, message_id))"
+        )
+        self._conn.commit()
+
+    def mark_seen(self, chat_id: str, message_ids: list[str]) -> None:
+        """Ids known to be ours without a logged row (later parts of a long reply): not gaps."""
+        self._conn.executemany(
+            "INSERT OR IGNORE INTO seen_ids (chat_id, message_id) VALUES (?, ?)",
+            [(chat_id, str(m)) for m in message_ids],
+        )
         self._conn.commit()
 
     def log(

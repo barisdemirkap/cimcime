@@ -51,7 +51,24 @@ def _parse(ts: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _gap_unanswered(db: Path, now: datetime, strict: bool) -> Unanswered | None:
+    """No logged inbound message waits, but message ids went unseen (cimcime.missed): treat the oldest
+    unacknowledged gap as an unanswered owner message so the watchdog and driver wake a session."""
+    from cimcime import missed
+
+    gaps = missed.check(db, strict=strict)
+    if not gaps:
+        return None
+    g = min(gaps, key=lambda x: _parse(x.next_sent_at) if x.next_sent_at else now)
+    return Unanswered(g.chat_id, g.key, missed.age_min(g, now))
+
+
 def oldest_unanswered(db: Path, now: datetime | None = None) -> Unanswered | None:
+    now = now or datetime.now(timezone.utc)
+    return _first_unanswered(db, now) or _gap_unanswered(db, now, False)
+
+
+def _first_unanswered(db: Path, now: datetime) -> Unanswered | None:
     if not db.is_file():
         return None
     now = now or datetime.now(timezone.utc)
@@ -104,7 +121,7 @@ def oldest_unanswered_checked(db: Path, now: datetime | None = None) -> Unanswer
     for chat, rid, direction, sent in rows:
         if direction == "inbound" and (last_out is None or _parse(sent) > last_out):
             return Unanswered(str(chat), str(rid), int((now - _parse(sent)).total_seconds() // 60))
-    return None
+    return _gap_unanswered(db, now, True)
 
 
 def decide(age_min: int, key: str, state: dict, signal: str | None = None) -> tuple[bool, bool]:

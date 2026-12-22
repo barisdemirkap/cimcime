@@ -494,9 +494,13 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     if trace["paused"]:
         return "skip", "paused"
     trace["due"] = len(queue.due(now))
-    if not trace["due"]:
+    waiting = unanswered() if not trace["due"] else None
+    # An owner message (or an unseen-id gap, cimcime.missed) that waited IDLE_MIN+ wakes the session even with
+    # an empty queue: 12-21 two owner messages sat 16 h because only due work could wake it.
+    owner_wait = bool(waiting) and getattr(waiting, "age_min", 0) >= IDLE_MIN
+    if not trace["due"] and not owner_wait:
         return "skip", "no-due-items"
-    waiting = unanswered()
+    waiting = waiting or unanswered()
     trace["unanswered_age_min"] = f"{getattr(waiting, 'age_min', 0):.0f}" if waiting else "none"
     # A fresh message belongs to the live session/watchdog; one unanswered for IDLE_MIN+ means
     # the session missed it, so waking it is exactly what is needed (owner m2367).
@@ -541,4 +545,4 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
             return "skip", "cooldown-20m"
     if len(nudges) >= DAILY_MAX:  # driver nudges only
         return "skip", "daily-cap"
-    return "nudge", f"due-work idle_min={idle_min:.0f}"
+    return "nudge", f"{'due-work' if trace['due'] else 'owner-message'} idle_min={idle_min:.0f}"

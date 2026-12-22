@@ -125,7 +125,7 @@ def test_session_start_json_and_paused_queue(capsys):
     code, out = _local(["session-start", "7", "--json"], capsys)
     data = json.loads(out)
     assert code == 0 and data["queue_next"] == {"claimed": False, "item": None, "paused": True}
-    assert data["unanswered"] == {"chat_id": "7", "messages": []}
+    assert data["unanswered"] == {"chat_id": "7", "messages": [], "missed": []}
 
 
 def test_session_start_without_chat_uses_owner_chat_and_reports_a_missing_one(monkeypatch, capsys):

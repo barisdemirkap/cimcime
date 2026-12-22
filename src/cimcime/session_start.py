@@ -40,7 +40,15 @@ def _unanswered(chat_id: str | None, limit: int) -> dict:
         return {"chat_id": None, "error": "no chat id given and no allowlisted Telegram chat found"}
     msgs = MessageLog(default_path()).unanswered(chat_id, limit)
     return {"chat_id": chat_id, "messages": [{"message_id": m.message_id, "sent_at": m.sent_at, "text": m.text}
-                                             for m in msgs]}
+                                             for m in msgs], "missed": _missed(chat_id)}
+
+
+def _missed(chat_id: str) -> list[dict]:
+    from cimcime import missed
+    from cimcime.message_log import default_path
+
+    return [{"start": g.start, "end": g.end, "count": g.count, "next_sent_at": g.next_sent_at}
+            for g in missed.check(default_path()) if g.chat_id == str(chat_id)]
 
 
 def _brief() -> str:
@@ -114,6 +122,10 @@ def render(out: dict) -> str:
     else:
         lines.append(f"== unanswered messages (chat {u['chat_id']}): {len(u['messages'])}, oldest first")
         lines += [f"m{m['message_id']} [{(m['sent_at'] or '')[:19]}] {m['text']}" for m in u["messages"]]
+        for g in u.get("missed", []):
+            lines.append(f"!! possible unseen owner message(s): {g['count']} Telegram id(s) {g['start']}-{g['end']} "
+                         "were never logged (sent while no session handled the channel). Ask the owner what they "
+                         "sent, answer, then run `cimcime ack-missed`.")
     b = out["handoff"]
     lines.append("== handoff brief (handoff --latest)")
     lines.append(b if isinstance(b, str) else f"unavailable ({b['error']})")

@@ -72,6 +72,12 @@ def _flatten(response: object) -> str:
     return ""
 
 
+def message_ids_of(response: object) -> list[str]:
+    """Every id in 'sent 2 parts (ids: 123, 124)'; [] when none."""
+    m = re.search(r"\(ids?:\s*([\d,\s]+)", _flatten(response))
+    return re.findall(r"\d+", m.group(1)) if m else []
+
+
 def message_id_of(response: object) -> str | None:
     """The reply tool answers like 'sent (id: 123)', or 'sent 2 parts (ids: 123, 124)' for a long
     text; the first part's id is returned. None when no id can be found."""
@@ -88,6 +94,7 @@ def handle(payload: dict, log: MessageLog) -> bool:
         return False
     text = take_staged_english(str(chat_id)) or text
     log.log(str(chat_id), Direction.OUTBOUND, text, message_id=message_id_of(payload.get("tool_response")))
+    log.mark_seen(str(chat_id), message_ids_of(payload.get("tool_response")))
     return True
 
 

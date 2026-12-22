@@ -15,6 +15,7 @@ from cimcime.workqueue import WorkQueue
 
 NOW = 1_800_000_000.0
 gather = background.gather  # conftest replaces it for every other test
+finished_children_s = getattr(background, "_finished_children_s", None)
 
 
 def iso(t):
@@ -205,11 +206,52 @@ def test_an_old_owner_message_waits_until_the_session_was_silent_for_a_quarter_o
     assert driver.restarts == [15]
 
 
-def test_garbage_in_the_state_file(driver):
+def sample(**changes):
+    return {"background": {"at": NOW + 300, "progress_at": NOW, "cpu": {"7": 1.0}, **changes}}
+
+
+@pytest.mark.parametrize("damaged", [
+    [], "x", 7, None, {"background": []}, sample(at="x"), sample(cpu={"7": "x"}), sample(cpu={"7": None}), sample(cpu=[1]),
+    sample(cpu={"7": float("nan")}), sample(progress_at=float("inf")), sample(progress_at=NOW + 1e9),
+    {"nudges": "x"}, {"nudges": ["x", None]}, {"nudges": [NOW + 1e9]}, {"rotation_restarts": 5},
+    {"background_item": {"id": 1, "since": "x"}, "stall_busy_at": NOW + 1e9, "last_alarm_at": NOW + 1e9},
+])
+def test_a_damaged_state_file_counts_as_missing(driver, damaged):
     driver.due()
     driver.dir.mkdir(exist_ok=True)
-    (driver.dir / "continuity.state.json").write_text(json.dumps({"background": {"at": "x"}}))
-    assert "background-quiet" in driver.go(10, gate(10))
+    (driver.dir / "continuity.state.json").write_text(json.dumps(damaged))
+    assert "background-" in driver.go(10, hung(10))
+    driver.run(45, hung, start=15)
+    assert driver.restarts == [45]
+
+
+def test_a_damaged_state_file_does_not_silence_the_alarm(driver):
+    driver.due()
+    driver.dir.mkdir(exist_ok=True)
+    (driver.dir / "continuity.state.json").write_text(json.dumps({"stall_busy_at": NOW + 1e9, "last_alarm_at": NOW + 1e9}))
+    driver.run(120, gate, start=95)
+    assert len(driver.alarms) == 1
+
+
+@pytest.mark.parametrize("apart, nudged", [(20, 60), (60, 120)])
+def test_passes_far_apart_still_find_a_hung_command(driver, apart, nudged):
+    driver.due()
+    for m in range(apart, nudged + 1, apart):
+        driver.go(m, hung(m))
+    assert driver.restarts == [nudged]
+
+
+def test_passes_far_apart_still_see_a_working_gate(driver):
+    driver.due()
+    lines = [driver.go(m, gate(m)) for m in range(20, 121, 20)]
+    assert driver.restarts == [] and "background-working" in lines[-1]
+
+
+def test_a_slow_wait_loop_is_not_progress_however_long_the_gap(driver):
+    driver.due()
+    for m in range(20, 61, 20):  # 0.1 s of CPU in 5 minutes
+        driver.go(m, Evidence(shells=1, cpu={"7": m * 0.02 * 1.2}))
+    assert driver.restarts == [60]
 
 
 def test_the_drill_looks_but_changes_nothing(driver):
@@ -238,6 +280,7 @@ def ps(*rows, unit=UNIT, rc=0, table_rc=0):
 @pytest.fixture
 def session(tmp_path, monkeypatch):
     monkeypatch.setattr(background.sys, "platform", "darwin")
+    monkeypatch.setattr(background, "_finished_children_s", lambda pid: 0.0)  # the PIDs below are made up
     root = tmp_path / "root"
     (root / "s1" / "subagents").mkdir(parents=True)
     main = root / "s1.jsonl"
@@ -260,6 +303,12 @@ REPORTED = {"type": "user", "message": {"content": []}, "toolUseResult": {"succe
 def test_commands_are_the_shells_under_claude_with_everything_below_them(session, tmp_path):
     e = gather(NOW, ps("70 54 15:00 0:00.10 /bin/zsh", "71 70 15:00 1:01.50 python3.12"), session[0], tmp_path)
     assert e == Evidence(1, 0, {"70": 0.1, "71": 61.5})
+
+
+def test_cpu_of_finished_children_counts_for_their_parent(session, tmp_path, monkeypatch):
+    monkeypatch.setattr(background, "_finished_children_s", lambda pid: {70: 40.0}.get(pid, 0.0))
+    assert gather(NOW, ps("70 54 15:00 0:00.10 /bin/zsh", "71 70 00:01 0:00.50 python3.12"), session[0], tmp_path).cpu \
+        == {"70": 40.1, "71": 0.5}
 
 
 def test_the_plugin_servers_are_not_work(session, tmp_path):
@@ -304,8 +353,10 @@ def test_the_newest_task_output_of_this_session(session, tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="reads the launchd job's processes")
-def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path):
+def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path, monkeypatch):
     """Stand-ins started here: sh (the job) > zsh (claude) > zsh (a command)."""
+    monkeypatch.setattr(background, "_finished_children_s", finished_children_s)
+
     def evidence(command):
         inner = f"/bin/zsh -c '{command}; true' & wait"
         job = subprocess.Popen(["/bin/sh", "-c", f'/bin/zsh -c "{inner}"; true'], start_new_session=True)
@@ -323,7 +374,8 @@ def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path
             os.killpg(job.pid, 9)
             job.wait()
 
-    for command, expected in (("while true; do :; done", "working"), ("sleep 30", "quiet")):
+    many_short = "while true; do /usr/bin/perl -e \\\"for(1..3000000){}\\\"; done"
+    for command, expected in (("while true; do :; done", "working"), ("sleep 30", "quiet"), (many_short, "working")):
         first, second = evidence(command)
         assert first.shells == second.shells == 1
         state = {}

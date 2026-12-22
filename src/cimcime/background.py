@@ -5,7 +5,8 @@ The main transcript is not enough: of the commands killed by nudges 12-04..12-22
 and an agent that waits for its own background command is already reported as completed. So the evidence is:
 - shells: the shells claude runs its commands in (foreground, background or an agent's), its direct children;
 - agents: transcripts of this session's subagents that do not end with a finished turn or a delivered report;
-- progress: between two passes the commands used CPU or a task's output file grew.
+- progress: between two passes the commands used CPU (children that already finished included) or a task's output
+  file grew.
 
 Every hold ends (`over_limit`). That clock runs from the last thing the MAIN session wrote, because a subagent, or
 an event queued for a main turn that hangs, would otherwise renew the hold for ever.
@@ -14,14 +15,17 @@ Below the limits (`check`), counting silence from the newest write to any transc
 - progress: `working`. A test gate is silent for 30-60 min but burns CPU.
 - shells or unfinished agents without progress: `quiet`, held for QUIET_MAX_S after the last progress. A remote
   job, a `sleep` or a long model call looks like this, but so does a hung `find ~` (0.03 s CPU in 28 min).
-- first look, or none for SAMPLE_MAX_AGE_S: nothing to compare with, `measuring`, held for one pass.
+- first look in this silence: nothing to compare with, `measuring`, held for one pass.
 - processes unreadable: `unknown`, held like `quiet`.
 - otherwise None. That covers a finished agent whose result nobody picked up (it is on disk), and records of an
   earlier session: another session's directory, or last written before this claude started.
 """
 from __future__ import annotations
 
+import ctypes
+import functools
 import json
+import math
 import os
 import sys
 import time
@@ -39,8 +43,8 @@ MAIN_MAX_S = 150 * 60
 OWNER_MAX_S = 30 * 60  # for an owner message, when the main session wrote nothing either for this long
 OWNER_AGE_MAX_S = 45 * 60  # for an owner message this old, even if the main session has written since it came
 MAIN_CALL_S = 15 * 60  # but not within one foreground call: 10 min at most, the rest is margin
-SAMPLE_MAX_AGE_S = 15 * 60  # three driver passes
-CPU_PROGRESS_S = 1.0  # between two passes; a loop around `sleep` uses about 0.1 s in 5 min, a gate minutes
+CPU_PROGRESS_S = 1.0  # in PASS_S, more after a longer gap; a loop around `sleep` uses about 0.1 s in 5 min, a gate minutes
+PASS_S = 300
 SHELLS = ("sh", "bash", "zsh", "dash", "fish")
 _TAIL_BYTES = 512 * 1024
 
@@ -61,6 +65,32 @@ def _seconds(text: str) -> float:
     for part in clock.split(":"):
         total = total * 60 + float(part)
     return total + int(days or 0) * 86400
+
+
+class _Rusage(ctypes.Structure):  # struct rusage_info_v1 of <sys/resource.h>
+    _fields_ = [("uuid", ctypes.c_uint8 * 16)] + [(n, ctypes.c_uint64) for n in (
+        "user system pkg_wkups interrupt_wkups pageins wired resident footprint start exit child_user child_system "
+        "child_pkg_wkups child_interrupt_wkups child_pageins child_elapsed").split()]
+
+
+@functools.lru_cache(maxsize=1)
+def _libsystem() -> tuple[ctypes.CDLL, float]:
+    """The library and the seconds in one tick of its clock."""
+    lib, base = ctypes.CDLL("/usr/lib/libSystem.B.dylib"), (ctypes.c_uint32 * 2)()
+    lib.mach_timebase_info(base)
+    return lib, base[0] / base[1] / 1e9
+
+
+def _finished_children_s(pid: int) -> float:
+    """CPU seconds of the children `pid` has already waited for: a gate of many short processes shows up nowhere
+    else (`ps -S` does not add them on macOS). 0 when that cannot be read."""
+    try:
+        (lib, tick), info = _libsystem(), _Rusage()
+        if lib.proc_pid_rusage(pid, 1, ctypes.byref(info)):
+            return 0.0
+        return (info.child_user + info.child_system) * tick
+    except (OSError, AttributeError, ZeroDivisionError):
+        return 0.0
 
 
 def _commands(runner: Runner) -> tuple[int, dict[str, float], float | None] | None:
@@ -89,7 +119,7 @@ def _commands(runner: Runner) -> tuple[int, dict[str, float], float | None] | No
     if claude is None:
         return 0, {}, None
     shells = [r for r in children.get(claude[0], []) if r[4] in SHELLS]
-    cpu = {r[0]: _seconds(r[3]) for s in shells for r in [s, *below(s[0])]}
+    cpu = {r[0]: _seconds(r[3]) + _finished_children_s(int(r[0])) for s in shells for r in [s, *below(s[0])]}
     return len(shells), cpu, _seconds(claude[2])
 
 
@@ -175,23 +205,31 @@ def gather(now: float | None = None, runner: Runner = run_cmd, root: Path | None
     return Evidence(shells, len(agents), cpu, max(map(_mtime, outputs), default=None), commands is not None)
 
 
+def _sample(state: dict, silent_since: float, now: float) -> tuple[float, float, dict[str, float]] | None:
+    """(at, progress_at, cpu) of the last look; None when there is none from this silence or it is damaged."""
+    last = state.get("background")
+    try:
+        at, progress_at = float(last["at"]), float(last["progress_at"])
+        cpu = {pid: float(used) for pid, used in last["cpu"].items()}
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+    sound = silent_since <= at <= now and progress_at <= at and all(map(math.isfinite, cpu.values()))
+    return (at, progress_at, cpu) if sound else None
+
+
 def check(evidence: Evidence, silent_since: float, state: dict, now: float,
           over: bool = False) -> tuple[str | None, str]:
     """(why a nudge has to wait or None, note for the log). `over`: see over_limit. Keeps its last sample in state["background"]."""
-    last = state.get("background")
-    try:
-        fresh = 0 <= now - last["at"] <= SAMPLE_MAX_AGE_S
-        before, progress_at = dict(last["cpu"]), float(last["progress_at"])
-    except (TypeError, KeyError, ValueError):
-        fresh = False
-    if not fresh:
-        before, progress_at = {}, silent_since
+    silent_since = min(silent_since, now)
+    last = _sample(state, silent_since, now)
+    at, progress_at, before = last or (now, silent_since, {})
     e = evidence
     if e.readable and not e.shells and not e.agents:
         state.pop("background", None)
         return None, "none"
-    used = sum(max(0.0, s - before.get(pid, 0.0)) for pid, s in e.cpu.items()) if fresh else 0.0
-    progress = fresh and e.readable and (used >= CPU_PROGRESS_S or (e.output_at or 0) > last["at"])
+    used = sum(max(0.0, s - before.get(pid, 0.0)) for pid, s in e.cpu.items()) if last else 0.0
+    enough = CPU_PROGRESS_S * max(1.0, (now - at) / PASS_S)
+    progress = bool(last) and e.readable and (used >= enough or (e.output_at or 0) > at)
     progress_at = now if progress else max(progress_at, silent_since)
     state["background"] = {"at": now, "progress_at": progress_at, "cpu": e.cpu if e.readable else before}
     note = f"shells:{e.shells},agents:{e.agents},cpu:+{used:.1f}s,silent:{(now - silent_since) / 60:.0f}m"
@@ -201,4 +239,4 @@ def check(evidence: Evidence, silent_since: float, state: dict, now: float,
         return "working", note
     if now - progress_at < QUIET_MAX_S:
         return ("quiet" if e.readable else "unknown"), note
-    return ("measuring", note) if not fresh else (None, f"given-up:{note}")
+    return ("measuring", note) if not last else (None, f"given-up:{note}")

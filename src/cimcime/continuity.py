@@ -159,10 +159,22 @@ def _default_activity_files() -> list[Path]:
 
 
 def _load(path: Path) -> dict:
+    """The state file; {} when it is missing or damaged, because a pass that crashes on it stops the driver."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _between(value, start: float, end: float) -> bool:
+    return isinstance(value, (int, float)) and start <= value <= end
+
+
+def _last_day(state: dict, key: str, now: float) -> list[float]:
+    """The times in state[key] within the last 24 h; anything else there is damage."""
+    times = state.get(key)
+    return [t for t in times if _between(t, now - 86400, now)] if isinstance(times, list) else []
 
 
 def run_once(
@@ -192,7 +204,7 @@ def run_once(
     queue = WorkQueue(d)
     state_file = d / "continuity.state.json"
     state = _load(state_file)
-    nudges = [t for t in state.get("nudges", []) if now - t < 86400]
+    nudges = _last_day(state, "nudges", now)
     unanswered = unanswered or (lambda: watchdog.oldest_unanswered(default_path()))
     activity_files = activity_files or _default_activity_files
     usage = usage or (lambda: usage_guard.check(d, now))
@@ -207,7 +219,7 @@ def run_once(
 
     # Rotation restarts (ADR-0022) are kept apart from the driver's nudges: they start the same grace and
     # cooldown, but never count toward DAILY_MAX (a rotation must not cause daily-cap skips).
-    rotation_restarts = [t for t in state.get("rotation_restarts", []) if now - t < 86400]
+    rotation_restarts = _last_day(state, "rotation_restarts", now)
     trace: dict[str, object] = {}
     queue_unreadable = False
     try:
@@ -333,7 +345,7 @@ def _background_normal(reason: str, trace: dict) -> bool:
 def _held_too_long(oldest: dict, reason: str, state: dict, now: float) -> bool:
     """The same item has been first in line behind background work for BACKGROUND_ITEM_S."""
     held = state.get("background_item")
-    if not (isinstance(held, dict) and held.get("id") == oldest["id"] and isinstance(held.get("since"), (int, float))):
+    if not (isinstance(held, dict) and held.get("id") == oldest["id"] and _between(held.get("since"), 0, now)):
         if not reason.startswith("background-"):
             return False
         state["background_item"] = held = {"id": oldest["id"], "since": now}
@@ -342,7 +354,7 @@ def _held_too_long(oldest: dict, reason: str, state: dict, now: float) -> bool:
 
 def _alarm_gap_open(state: dict, now: float) -> bool:
     last = state.get("last_alarm_at")
-    return not isinstance(last, (int, float)) or now - last >= STALL_ALARM_GAP_S
+    return not _between(last, now - STALL_ALARM_GAP_S + 1e-3, now)
 
 
 def _send(send, text: str) -> bool:
@@ -405,7 +417,7 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
         return ""
     due_since = queue.due_at(oldest, now)
     busy_at = state.get("stall_busy_at")
-    clock_start = max(due_since, busy_at) if isinstance(busy_at, (int, float)) else due_since
+    clock_start = max(due_since, busy_at) if _between(busy_at, 0, now) else due_since
     if not held and now - clock_start <= STALL_AFTER_S:
         return ""
     text = (f"Cimcime: queue item {oldest['id']} has been due for {(now - due_since) / 60:.0f} min and nothing has "
@@ -532,8 +544,7 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
                 json.loads(queue_file.read_text(encoding="utf-8"))  # strict: unreadable is a failure
                 (Path(tmp) / "queue.json").write_text(queue_file.read_text(encoding="utf-8"), encoding="utf-8")
             state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
-            nudges = [t for t in state.get("nudges", []) if now - t < 86400]
-            rotation_restarts = [t for t in state.get("rotation_restarts", []) if now - t < 86400]
+            nudges, rotation_restarts = _last_day(state, "nudges", now), _last_day(state, "rotation_restarts", now)
             decision, reason = _decide(
                 WorkQueue(Path(tmp)), now, nudges,
                 unanswered or (lambda: watchdog.oldest_unanswered(default_path())),

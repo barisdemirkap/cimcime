@@ -41,6 +41,14 @@ bot, HTTP writes to localhost such as the Ollama API).
 There is no override. To proceed with a blocked command, the owner approves it and runs it himself
 (for example with `!` in the session).
 
+## Whose repositories are routine
+
+`gh issue`, `gh pr` and similar writes with a named repository pass only for the owner's own account. The
+account is read from `$CIMCIME_REPO`, then `repo` in the user's own `cimcime.toml` (`cimcime init owner/name`),
+then the `origin` of the checkout the hook runs from. A `cimcime.toml` or remote in the current folder does not
+count. When the account is unknown or the file cannot be read, every named repository is blocked. The published
+repository `barisdemirkap/cimcime` is always blocked.
+
 ## Known bypasses (not exhaustive)
 
 - Any file the hook does not read: `bash deploy.sh`, `python publish.py`, `make deploy`, a

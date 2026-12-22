@@ -58,3 +58,36 @@ def test_another_missing_file_is_not_blamed_on_gh(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["cimcime", "get-phase"])
     with pytest.raises(FileNotFoundError):
         cli.main()
+
+
+# -- ci-audit looks at the configured owner's repos ------------------------------------------------------
+
+def _gh_listing(seen):
+    def runner(cmd, *a, **k):
+        seen.append(cmd)
+        return (0, "someone/a\nbarisdemirkap/b\n", "") if "user/repos" in " ".join(cmd) else (1, "", "404 Not Found")
+    return runner
+
+
+def test_ci_audit_uses_the_configured_owner(monkeypatch, capsys):
+    from cimcime import ci_audit
+
+    monkeypatch.setenv("CIMCIME_REPO", "someone/state")
+    seen = []
+    assert ci_audit.run([], _gh_listing(seen)) == 0
+    assert json.loads(capsys.readouterr().out)["repos"] == 1
+    assert any("repos/someone/a/" in part for cmd in seen for part in cmd)
+    assert not any("barisdemirkap" in part for cmd in seen for part in cmd)
+
+
+def test_ci_audit_without_an_owner_says_so(monkeypatch, capsys, tmp_path):
+    from cimcime import ci_audit
+
+    monkeypatch.delenv("CIMCIME_REPO", raising=False)
+    monkeypatch.setattr("cimcime.config.config_paths", lambda: [])
+    monkeypatch.chdir(tmp_path)
+    seen = []
+    assert ci_audit.run([], _gh_listing(seen)) == 3 and not seen
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False and "--owner" in out["error"]
+    assert ci_audit.run(["--repo", "o/r"], _gh_listing(seen)) == 0  # named repos need no owner

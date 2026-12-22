@@ -213,7 +213,7 @@ def run(argv: list[str]) -> int:
         from cimcime import ci_audit
 
         try:
-            out["ci_audit"] = ci_audit.audit(ci_audit.list_repos(ci_audit.DEFAULT_OWNER, run_cmd), run_cmd)
+            out["ci_audit"] = ci_audit.audit(ci_audit.list_repos(ci_audit.default_owner(), run_cmd), run_cmd)
         except ci_audit.GhError as exc:
             out["ci_audit"] = {"ok": False, "error": str(exc)}
         out["ok"] = out["ok"] and out["ci_audit"]["ok"]

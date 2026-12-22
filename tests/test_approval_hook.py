@@ -12,7 +12,16 @@ from cimcime.approval_gate import ActionType
 from cimcime.approval_hook import check, main
 
 ROOT = Path(__file__).resolve().parent.parent
+OWN_COMMENT = "gh issue comment 4 -R someone/state --body ok"
 PD, TP, SP = ActionType.PRODUCTION_DEPLOY, ActionType.THIRD_PARTY_COMMUNICATION, ActionType.SPEND_OR_ACCOUNT_CHANGE
+
+
+
+@pytest.fixture(autouse=True)
+def _known_owner(monkeypatch):
+    """The fixtures below are written for this owner, whatever the machine is configured for."""
+    monkeypatch.setenv("CIMCIME_REPO", "barisdemirkap/forward-deployed-engineer")
+
 
 ALLOWED = [
     "ls -la",
@@ -394,3 +403,98 @@ def test_adr_numbers_are_contiguous_and_hook_adr_exists():
     nums = sorted(int(m.group(1)) for p in (ROOT / "docs" / "adr").glob("*.md") if (m := re.match(r"(\d{4})-", p.name)))
     assert nums == list(range(1, len(nums) + 1))
     assert any("approval-hook" in p.name for p in (ROOT / "docs" / "adr").glob("*.md"))
+
+
+# -- whose repos are routine: configuration, never a name in the code -------------------------------------
+
+@pytest.fixture
+def no_owner(monkeypatch, tmp_path):
+    """Nothing configured and no checkout to ask."""
+    for name in ("CIMCIME_REPO", "CIMCIME_CONFIG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("cimcime.config.user_config_dir", lambda: tmp_path / "config")
+    monkeypatch.setattr(approval_hook, "CHECKOUT", tmp_path / "checkout")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write_config(root, text):
+    (root / "config").mkdir()
+    (root / "config" / "cimcime.toml").write_text(text)
+
+
+def _checkout(root, url):
+    subprocess.run(["git", "init", "-q", str(root / "checkout")], check=True)
+    subprocess.run(["git", "-C", str(root / "checkout"), "config", "remote.origin.url", url], check=True)
+
+
+def test_owner_from_the_environment(no_owner, monkeypatch):
+    monkeypatch.setenv("CIMCIME_REPO", "Someone/state")
+    assert check(OWN_COMMENT) is None
+    assert check("gh issue comment 4 -R barisdemirkap/forward-deployed-engineer --body ok").rule == "gh-foreign-repo"
+
+
+def test_owner_from_the_user_config(no_owner):
+    _write_config(no_owner, 'repo = "someone/state"\n')
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/state --body ok").rule == "gh-foreign-repo"
+
+
+@pytest.mark.parametrize("url", ["https://github.com/someone/cimcime-fork.git", "git@github.com:someone/fork.git"])
+def test_owner_from_the_checkout_the_hook_runs_from(no_owner, url):
+    _checkout(no_owner, url)
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/state --body ok").rule == "gh-foreign-repo"
+
+
+def test_unknown_owner_blocks_every_named_repo(no_owner):
+    for cmd in (OWN_COMMENT, "gh issue comment 4 -R barisdemirkap/x --body ok", "gh pr create --repo=None/x --title t",
+                "gh issue comment https://github.com/someone/state/issues/4 --body ok"):
+        v = check(cmd)
+        assert v is not None and v.gate is TP and "cimcime init" in v.reason, cmd
+    assert check("gh issue view 4 -R someone/state") is None  # reading stays free
+
+
+@pytest.mark.parametrize("parser", [True, False], ids=["tomllib", "python 3.9"])
+@pytest.mark.parametrize("text", ["repo = [broken", "repo = 5\n", 'repo = "no-slash"\n', 'repo = "a b/c"\n', 'repo = "/x"\n'])
+def test_unreadable_config_blocks_and_never_falls_back(no_owner, monkeypatch, text, parser):
+    if not parser:
+        monkeypatch.setattr("cimcime.config.tomllib", None)
+    _write_config(no_owner, text)
+    _checkout(no_owner, "https://github.com/someone/state.git")
+    assert check(OWN_COMMENT).gate is TP
+
+
+def test_owner_from_the_config_on_a_python_without_tomllib(no_owner, monkeypatch):
+    monkeypatch.setattr("cimcime.config.tomllib", None)
+    _write_config(no_owner, '# mine\nrepo = "someone/state"  # tracker\n[remote.x]\nrepo = "another/y"\n')
+    assert check(OWN_COMMENT) is None
+    assert check("gh pr comment 4 -R another/y --body ok").rule == "gh-foreign-repo"
+
+
+def test_owner_lookup_crash_blocks(no_owner, monkeypatch):
+    def boom():
+        raise RuntimeError("no tomllib here")
+
+    monkeypatch.setattr("cimcime.config.user_config_dir", boom)
+    assert check(OWN_COMMENT).gate is TP
+
+
+def test_a_project_folder_cannot_name_the_owner(no_owner):
+    """The session may stand in somebody else's repository: neither its cimcime.toml nor its remote counts."""
+    (no_owner / "cimcime.toml").write_text('repo = "another/x"\n')
+    subprocess.run(["git", "init", "-q", "."], check=True)
+    subprocess.run(["git", "config", "remote.origin.url", "https://github.com/another/x.git"], check=True)
+    assert check("gh issue comment 4 -R another/x --body ok").gate is TP
+
+
+def test_a_clone_of_the_published_product_does_not_make_its_author_the_owner(no_owner):
+    _checkout(no_owner, "https://github.com/barisdemirkap/cimcime.git")
+    assert check("gh issue comment 4 -R barisdemirkap/forward-deployed-engineer --body ok").gate is TP
+
+
+def test_public_mirror_is_blocked_for_everybody(no_owner, monkeypatch):
+    assert check("gh issue create -R barisdemirkap/cimcime --title x").rule == "gh-public-mirror"
+    monkeypatch.setenv("CIMCIME_REPO", "someone/state")
+    assert check("gh issue create -R barisdemirkap/cimcime --title x").rule == "gh-public-mirror"
+    assert check("git push origin https://github.com/barisdemirkap/cimcime").rule == "git-push-public"

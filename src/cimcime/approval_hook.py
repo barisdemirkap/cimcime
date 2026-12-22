@@ -25,7 +25,8 @@ except ImportError:  # run as a bare script, package not installed
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from cimcime.approval_gate import ActionType, requires_approval
 
-OWNER = "barisdemirkap"
+CHECKOUT = Path(__file__).resolve().parents[2]
+# The published product itself, whoever runs this: only its own CI writes there (ADR-0014).
 PUBLIC_MIRROR = re.compile(r"(?i)\bbarisdemirkap/cimcime(\.git)?(?![\w-])")
 MAX_DEPTH = 8
 SUB = "\x00"  # marks a command/process substitution inside a word: its value is unknown
@@ -658,6 +659,19 @@ _GH_READ = frozenset({"view", "list", "status", "diff", "checks", "browse", "dow
 _GH_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
+def _owner() -> str | None:
+    """The GitHub account whose repos are routine to write to. None when it is not configured or cannot be read:
+    then no repo counts as the owner's, so the hook only gets stricter."""
+    try:
+        from cimcime.config import guard_repo, owner_of
+
+        repo = guard_repo(CHECKOUT)
+        # A clone of the published product says who wrote it, not who uses it.
+        return None if PUBLIC_MIRROR.fullmatch(str(repo)) else owner_of(repo)
+    except Exception:  # noqa: BLE001 - also ImportError: a Python without tomllib
+        return None
+
+
 def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
     pos = _positionals(args, {"-R", "--repo", "--hostname"})
     group = pos[0] if pos else ""
@@ -689,10 +703,13 @@ def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
     if any(PUBLIC_MIRROR.search(a) for a in args) and verb not in _GH_READ:
         return _v(ActionType.PRODUCTION_DEPLOY, "gh-public-mirror", "Writing to the public mirror repo is done only by the ADR-0014 CI workflow.")
     if verb not in _GH_READ and group in ("issue", "pr", "release", "label", "project"):
+        mine = _owner() if candidates else None
         for c in candidates:
             owner = c.split("/")[0].lower()
-            if owner and owner != OWNER:
-                return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-foreign-repo", f"Writing to a repo not owned by {OWNER} is communication with a third party.")
+            if mine is None:
+                return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-foreign-repo", "It is not known which GitHub account is the owner's, so every named repo counts as a third party's. The owner can set it once with `cimcime init owner/name`.")
+            if owner and owner != mine:
+                return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-foreign-repo", f"Writing to a repo not owned by {mine} is communication with a third party.")
     table = {
         "repo": {"create", "delete", "edit", "rename", "archive", "unarchive", "transfer", "fork", "sync", "deploy-key"},
         "release": {"create", "edit", "delete", "upload", "delete-asset"},

@@ -63,8 +63,8 @@ The constants live in `continuity.py`; this is what they say today.
 
 - **Cooldown and cap:** at most one nudge per 20 minutes (`COOLDOWN_S`) and 30 per 24 hours (`DAILY_MAX`;
   8 ran out by 23:30 on 12-03). A nudged session still gets 10 minutes to show activity (`STARTUP_GRACE_S`).
-- **`stop_dev`** (fresh weekly reading at or above 95 %): skip, queue untouched, re-evaluated every pass.
-- **`defer`** (fresh five-hour reading at or above 95 %): due items get `not_before` = that window's reset.
+- **`stop_dev`** (fresh weekly reading at or above 98 %): skip, queue untouched, re-evaluated every pass.
+- **`defer`** (fresh five-hour reading at or above 98 %): due items get `not_before` = that window's reset.
   A reset that is missing, past, or further ahead than the window's length plus slack (5 h 30 min; 7 days 6 h)
   is ignored and the fallback of 30 minutes is used.
 - **`unknown`** (stale reading) no longer blocks: only a running session refreshes usage, so blocking
@@ -73,12 +73,21 @@ The constants live in `continuity.py`; this is what they say today.
 - **Stale inference** (`infer_stale_verdict`, driver only): when the stale reading is at most 5 hours old and
   every reset time is plausible (finite, positive, within window length plus slack of now):
   - each window last seen at 85 % or more has reset since: treat as `normal` (10 idle minutes);
-  - a window last seen at 95 % or more has not reset: skip this pass like `stop_dev`. The queue is never
+  - a window last seen at 98 % or more has not reset: skip this pass like `stop_dev`. The queue is never
     written, and the stall alarm treats it like `defer`/`stop_dev`;
-  - otherwise (window at 85-94 % not reset, or anything implausible or too old): the 30-minute rule above.
+  - otherwise (window from 85 % to below 98 % not reset, or anything implausible or too old): the 30-minute rule above.
   A window last seen below 85 % counts as fine even if not reset; the woken session re-checks usage, and
   cooldown, grace and the daily cap still bound wakes. Stale reset times are kept under the internal
   `_resets_at` key, which `cimcime usage-check` strips, so they are never shown or quoted.
   A reset time more than 5 minutes before the reading was taken is impossible and counts as implausible.
   An inferred skip therefore lasts at most 5 hours from the last reading; after that the 30-minute rule
   wakes the session, which re-checks usage.
+
+## Amendment 2026-12-22: usage stop at 98 % (decision 1195)
+
+Owner decision 1195: only the last 2 % of a window is reserved for answering the owner. `usage_guard.DEFER_PCT`
+moves from 95 to 98 for both windows (`defer` on five-hour, `stop_dev` on weekly); the numbers in the addendum
+above are updated. The 85 % watch threshold and learning ceiling are unchanged.
+
+The stop only refuses new work. Agents already running can use more than the remaining 2 %, so start no large job
+from about 95 %. This is a working rule for the session, not enforced by code.

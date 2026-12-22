@@ -16,7 +16,7 @@ def test_stale_is_unknown(tmp_path):
 
 
 def test_fresh_defer(tmp_path):
-    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 96, "seven_day": 73}})
+    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 98, "seven_day": 73}})
     assert check(tmp_path, now=1100)["verdict"] == "defer"
 
 
@@ -31,22 +31,23 @@ def test_no_data(tmp_path):
     assert check(tmp_path, now=1)["verdict"] == "unknown"
 
 
-def test_weekly_95_stops_dev(tmp_path):
-    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 5, "seven_day": 96}})
+def test_weekly_98_stops_dev(tmp_path):
+    _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": 5, "seven_day": 98}})
     assert check(tmp_path, now=1100)["verdict"] == "stop_dev"
 
 
-def test_thresholds_owner_msg_2317(tmp_path):
-    """watch from 85, defer from 95, weekly stop_dev from 95 (was 80/90/90)."""
+def test_thresholds_owner_decision_1195(tmp_path):
+    """watch from 85 (msg 2317); defer and weekly stop_dev from 98 (decision 1195, was 95)."""
     def v(five, seven):
         _w(tmp_path, "usage.json", {"checked_at": 1000, "percent": {"five_hour": five, "seven_day": seven}})
         return check(tmp_path, now=1100)["verdict"]
     assert v(84, 10) == "normal"
     assert v(85, 10) == "watch"
-    assert v(94, 10) == "watch"
-    assert v(95, 10) == "defer"
-    assert v(10, 94) == "watch"
-    assert v(10, 95) == "stop_dev"
+    assert v(95, 10) == v(97.9, 10) == "watch"
+    assert v(98, 10) == "defer"
+    assert v(10, 95) == v(10, 97.9) == "watch"
+    assert v(10, 98) == "stop_dev"
+    assert v(98, 98) == "stop_dev"
 
 
 EVENT = json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
@@ -77,7 +78,7 @@ def test_refresh_skips_fresh_paused_and_at_limit(tmp_path):
     assert refresh_if_stale(tmp_path, 1100, spawn=boom) == "refresh-skip-fresh"
     assert refresh_if_stale(tmp_path, 5000, paused=True, spawn=boom) == "refresh-skip-paused"
     _w(tmp_path, "statusline.json", {"captured_at": 1000, "data": {"rate_limits": {
-        "five_hour": {"used_percentage": 97, "resets_at": 9}, "seven_day": {"used_percentage": 10, "resets_at": 9}}}})
+        "five_hour": {"used_percentage": 98, "resets_at": 9}, "seven_day": {"used_percentage": 10, "resets_at": 9}}}})
     assert refresh_if_stale(tmp_path, 5000, spawn=boom) == "refresh-skip-at-limit"
 
 
@@ -120,7 +121,7 @@ def test_learning_fields_single_threshold_model(tmp_path):
     assert low["learning_allowed"] is True and low["concurrency_tier"] == "low"
     assert low["learning_ceiling_pct"] == 85
     assert r(10, 60)["concurrency_tier"] == "single" and r(10, 84)["learning_allowed"] is True
-    for five, seven in ((10, 85), (85, 10), (96, 10), (10, 96)):
+    for five, seven in ((10, 85), (85, 10), (98, 10), (10, 98)):
         out = r(five, seven)
         assert out["learning_allowed"] is False and out["concurrency_tier"] == "closed", (five, seven)
         assert out["learning_reason"]
@@ -165,19 +166,19 @@ def test_temp_exemption_expiry_is_0100_utc():
 
 
 @pytest.mark.parametrize("window", ["five_hour", "seven_day"])
-@pytest.mark.parametrize("pct", [84, 85, 94, 95])
+@pytest.mark.parametrize("pct", [84, 85, 97.9, 98])
 @pytest.mark.parametrize("offset", [-1, 0, 1])
 @pytest.mark.parametrize("learner", [*TEMP, "leonardo", "mercury", None])
 def test_ceiling_matrix(tmp_path, learner, offset, pct, window):
     five, seven = (pct, 10) if window == "five_hour" else (10, pct)
     r = _at(tmp_path, UNTIL + offset, five, seven, learner)
     exempt = learner == "leonardo" or (learner in TEMP and offset < 0)
-    stop = 95 if exempt else 85
+    stop = 98 if exempt else 85
     assert r["learning_allowed"] is (pct < stop)
     assert r["learning_ceiling_pct"] == stop and r["learning_ceiling_reason"]
     # the verdict itself never depends on the learner or the exemption
     at_stop = "stop_dev" if window == "seven_day" else "defer"
-    assert r["verdict"] == {84: "normal", 85: "watch", 94: "watch", 95: at_stop}[pct]
+    assert r["verdict"] == {84: "normal", 85: "watch", 97.9: "watch", 98: at_stop}[pct]
 
 
 @pytest.mark.parametrize("learner", TEMP)
@@ -211,6 +212,6 @@ def test_usage_check_cli_states_the_ceiling(tmp_path, monkeypatch, capsys):
         return json.loads(capsys.readouterr().out)
 
     r = run("--learner", "carmack")
-    assert r["learning_allowed"] is True and r["learning_ceiling_pct"] == 95 and "until 2026-12-25T04:00" in r["learning_ceiling_reason"]
+    assert r["learning_allowed"] is True and r["learning_ceiling_pct"] == 98 and "until 2026-12-25T04:00" in r["learning_ceiling_reason"]
     r = run()
     assert r["learning_allowed"] is False and r["learning_ceiling_pct"] == 85 and "names no learner" in r["learning_ceiling_reason"]

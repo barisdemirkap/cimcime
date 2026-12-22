@@ -310,9 +310,9 @@ def test_temp_exempt_learners_until_expiry(tmp_path, monkeypatch, system):
     """Queue 613: granted above 85% before the expiry, one holder at a time, never on defer/stop/unknown."""
     now = usage_guard._expiry_ts(usage_guard.TEMP_EXEMPT_UNTIL) - 10
     for verdict in ("defer", "stop_dev", "unknown"):
-        set_usage(monkeypatch, 95, verdict)
+        set_usage(monkeypatch, 98, verdict)
         assert not ll.acquire(system, os.getpid(), tmp_path, now=now)["granted"]
-    set_usage(monkeypatch, 94, "watch")
+    set_usage(monkeypatch, 97.9, "watch")
     r = ll.acquire(system, os.getpid(), tmp_path, now=now)
     assert r["granted"] and r["tier"] == "single"
     assert "tier-single" in ll.acquire("leonardo", os.getpid(), tmp_path, now=now)["reason"]

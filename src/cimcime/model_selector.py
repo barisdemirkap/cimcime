@@ -18,7 +18,7 @@ KIND_TIER = {
     "planning": "opus", "review": "opus", "security": "opus",
 }
 
-# Owner msg 975: at stop_dev (weekly >= 95%) no new dev agents; only work needed to answer messages runs.
+# Owner msg 975: at stop_dev (weekly >= usage_guard.DEFER_PCT) no new dev agents; only work needed to answer messages runs.
 SMALL_OK_AT_STOP_DEV = ("translation", "lookup", "formatting")
 LADDER = ("haiku", "sonnet", "opus", "fable")
 

@@ -38,3 +38,25 @@ Add to `.claude/agents/cimcime.md` under "The Telegram bridge" / Outbound:
 > `edit_message` progress update about every 5 minutes. Silence on long work looks like a hang to the
 > watchdog and to the user. This is a status heartbeat, not a milestone, so it is the one exception to
 > the "no routine outbound" rule. Always log these outbound messages with `log-message`.
+
+## 5. Cimcime: usage stop at 98% (owner decision 1195, 2026-12-22)
+
+In `.claude/agents/cimcime.md`, replace the "Usage guard" bullet:
+
+```
+- **Usage guard (owner msg 857, thresholds msg 2317)**: before a large operation (big background agent,
+  build, eval, bulk dispatch) check the verdict. `defer` (a window >= 95%): do not start it, queue it
+  until `defer_until`. `watch` (>= 85%): one large job at a time. `stop_dev` (weekly >= 95%, msg 975):
+  no new dev agents, wind running ones down at a safe point, only answer messages. Small replies always
+  continue.
+```
+
+with:
+
+```
+- **Usage guard (owner msg 857, thresholds msg 2317, decision 1195)**: before a large operation (big
+  background agent, build, eval, bulk dispatch) check the verdict. `defer` (a window >= 98%): do not start
+  it, queue it until `defer_until`. `watch` (>= 85%): one large job at a time, and start none from about 95%
+  (running agents can use more than the last 2%). `stop_dev` (weekly >= 98%, msg 975): no new dev agents,
+  wind running ones down at a safe point, only answer messages. Small replies always continue.
+```

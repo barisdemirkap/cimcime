@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 from cimcime import pronounce
+from cimcime.config import owner_language
 
 VOICE_DISABLED_ENV = "CIMCIME_VOICE"  # set to "off" to disable
 VOICE_DISABLED_FLAG = Path.home() / ".cache" / "cimcime" / "voice.off"
@@ -102,10 +103,11 @@ def audio_duration_seconds(path: Path) -> float:
         raise VoiceError("could not read audio duration") from exc
 
 
-def transcribe(audio_path: Path, language: str = "tr") -> str:
-    """Local whisper.cpp transcription. Language is forced (no auto-detect) because Turkish
-    misdetected as another language produces confident nonsense."""
+def transcribe(audio_path: Path, language: str | None = None) -> str:
+    """Local whisper.cpp transcription, in the owner's language unless `language` is given. A named language is
+    forced (no auto-detect) because Turkish misdetected as another language produces confident nonsense."""
     _require_enabled()
+    language = language or owner_language()[0]
     audio_path = Path(audio_path)
     if not audio_path.is_file():
         raise VoiceError(f"audio file not found: {audio_path}")
@@ -377,16 +379,38 @@ def _synthesize_mixed(spans: list[tuple[str, str]], out: Path, tmp: Path) -> str
     return "+".join(engines)
 
 
+_TURKISH_LETTERS = re.compile("[ğışĞİŞ]")
+
+
+def _speaks_turkish(text: str) -> bool:
+    language = owner_language()[0]
+    return language == "tr" or language == "auto" and bool(_TURKISH_LETTERS.search(text))
+
+
+def _synthesize_owner_language(text: str, out: Path, tmp: Path) -> str:
+    """The whole text in one voice, for an owner who does not read Turkish."""
+    language = owner_language()[0]
+    if language in ("en", "auto"):
+        return _synthesize_english(text, out, tmp)
+    voice = os.environ.get(TTS_VOICE_ENV)
+    if not voice:
+        raise VoiceError(f"no voice chosen for language {language}: set {TTS_VOICE_ENV} to one of `edge-tts --list-voices`")
+    _synthesize_edge_natural(text, voice, out, tmp)
+    return "edge"
+
+
 def synthesize(text: str, out_ogg: Path) -> str:
     """Text -> ogg/opus voice note. Returns which engine produced it. The neural voice sends
     the text to Microsoft's online service; on any failure it falls back to the local macOS voice.
 
     Mixed language (owner m2234): English spans, marked {en}...{/en} or found by the conservative
     auto-detector in pronounce.py, are spoken by an English voice; the rest stays Turkish. Text with no
-    English span takes the unchanged single-voice path."""
+    English span takes the unchanged single-voice path. All of this for Turkish text only: an owner with another
+    language hears one voice."""
     _require_enabled()
     text = _prepare_speech_text(text)
-    spans = pronounce.split_spans(text)
+    turkish = _speaks_turkish(text)
+    spans = pronounce.split_spans(text) if turkish else [("", pronounce.strip_markers(text))]
     spans = [(l, pronounce.apply(t) if l == "tr" else t) for l, t in spans]
     spoken = "".join(t for _l, t in spans)
     if not spoken.strip():
@@ -396,7 +420,9 @@ def synthesize(text: str, out_ogg: Path) -> str:
     ffmpeg = _find_tool("ffmpeg")
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "speech.wav"
-        if any(l == "en" for l, _t in spans):
+        if not turkish:
+            engine = _synthesize_owner_language(spoken, src, Path(tmp))
+        elif any(l == "en" for l, _t in spans):
             engine = _synthesize_mixed(spans, src, Path(tmp))
         else:
             engine = _synthesize_turkish(spoken, src, Path(tmp))

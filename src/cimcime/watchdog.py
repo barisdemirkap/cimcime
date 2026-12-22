@@ -26,7 +26,7 @@ from pathlib import Path
 
 from cimcime import service
 from cimcime.config import channel_log_dir, data_dir
-from cimcime.message_log import default_path
+from cimcime.message_log import MessageLog, default_path
 
 ALERT_AFTER_MIN = 10  # unanswered this long: tell the user once (never a restart by itself)
 FAST_AFTER_MIN = 3  # unanswered this long AND a permission/password prompt on screen -> restart
@@ -44,6 +44,7 @@ STARTS_WINDOW_S = 1800
 STARTS_SPREAD_S = 600
 PASS_GAP_S = 180  # the watchdog runs every minute: a longer gap means it (or the Mac) was not running
 KICKSTARTS_MAX = 3  # kickstarts of a job without a PID per outage, then one per NO_CLAUDE_RETRY_S
+GAP_RETRY_S = 600  # a notice of a gap that could not be sent is tried again after this long, not every minute
 LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
 LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
@@ -71,20 +72,42 @@ def is_gap(un) -> bool:
     return str(getattr(un, "key", "")).startswith("gap:")
 
 
+def _gap_end(key: str) -> tuple[str, int]:
+    """(chat id, last unseen id) of a gap's key, `gap:<chat>:<start>-<end>`."""
+    chat, _, ids = key.removeprefix("gap:").rpartition(":")
+    return chat, int(ids.split("-")[1])
+
+
+def gap_is_new(un, state: dict, mark: str) -> bool:
+    """Is this gap later than the last one noted under `mark`? A gap stays open until somebody acknowledges it, and
+    its start moves when a missing id turns up; its end does not."""
+    chat, end = _gap_end(un.key)
+    noted = state.get(mark)
+    last = noted.get(chat) if isinstance(noted, dict) else None
+    return not isinstance(last, int) or end > last
+
+
+def note_gap(un, state: dict, mark: str) -> None:
+    chat, end = _gap_end(un.key)
+    noted = state.get(mark)
+    state[mark] = {**(noted if isinstance(noted, dict) else {}), chat: end}
+
+
 def _parse(ts: str) -> datetime:
     dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 def _gap_unanswered(db: Path, now: datetime, strict: bool) -> Unanswered | None:
-    """No logged inbound message waits, but message ids went unseen (cimcime.missed): treat the oldest
-    unacknowledged gap as an unanswered owner message so the watchdog and driver wake a session."""
+    """No logged inbound message waits, but message ids went unseen (cimcime.missed): treat the newest
+    unacknowledged gap as an unanswered owner message so the watchdog and driver wake a session. The newest, because
+    each gap counts once (gap_is_new) and an older one must not hide it."""
     from cimcime import missed
 
     gaps = missed.check(db, strict=strict)
     if not gaps:
         return None
-    g = min(gaps, key=lambda x: _parse(x.next_sent_at) if x.next_sent_at else now)
+    g = max(gaps, key=lambda x: (_parse(x.next_sent_at) if x.next_sent_at else now, x.end))
     return Unanswered(g.chat_id, g.key, missed.age_min(g, now))
 
 
@@ -240,10 +263,26 @@ def read_token() -> str | None:
 def send_alert(token: str, chat_id: str, text: str) -> bool:
     data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
     try:
-        urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data, timeout=10).read()
-        return True
+        answer = urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data, timeout=10).read()
     except OSError:
         return False
+    _mark_own(chat_id, answer)
+    return True
+
+
+def _mark_own(chat_id: str, answer: bytes) -> None:
+    """Note the id of a notice just sent, or it looks like a missed message. Not as an outbound row: that would count
+    as an answer to a waiting message. The notice is out, so nothing here may fail it."""
+    try:
+        message_id = json.loads(answer)["result"]["message_id"]
+        if isinstance(message_id, int) and default_path().is_file():  # an empty new log would read as "nobody waits"
+            log = MessageLog(default_path())
+            try:
+                log.mark_seen(str(chat_id), [str(message_id)])
+            finally:
+                log.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def api_ok(token: str | None) -> bool:
@@ -471,11 +510,17 @@ def run_once() -> str:
         state_file.write_text(json.dumps(state), encoding="utf-8")
 
     else:
-        if un and token and decide(un.age_min, un.key, state)[0]:
-            send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
+        tried = _number(state.get("gap_tried_at"))
+        waits = tried is not None and 0 <= now - tried < GAP_RETRY_S
+        if un and token and not waits and gap_is_new(un, state, "gap_told") and decide(un.age_min, un.key, state)[0]:
+            sent = send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
                        f"arrived (about {un.age_min} min ago). If you sent something without an answer, please send it again.")
-            state["notified"] = un.key
-            stuck = "alerted-gap"
+            if sent:
+                note_gap(un, state, "gap_told")
+                state.pop("gap_tried_at", None)
+            else:
+                state["gap_tried_at"] = now
+            stuck = "alerted-gap" if sent else "gap-alert-failed"
             state_file.write_text(json.dumps(state), encoding="utf-8")
         try:
             key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"

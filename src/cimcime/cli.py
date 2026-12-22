@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
 
 from cimcime.approval_gate import ActionType
-from cimcime.config import get_repo
+from cimcime.config import ConfigError, get_repo
 from cimcime.delegation import (
     Backend,
     DelegationLog,
@@ -363,7 +364,7 @@ def _queue_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", parents=[quiet])
     a.add_argument("task")
     a.add_argument("--priority", type=int, default=0)
-    a.add_argument("--not-before", dest="not_before", help="iso | epoch | +30m / +2h | '21:30 TR'")
+    a.add_argument("--not-before", dest="not_before", help="iso | epoch | +30m / +2h | '21:30 local' (owner's time zone) | '21:30 TR'")
     a.add_argument("--project")
     a.add_argument("--source", help="provenance only, e.g. owner:m2309, cimcime, agent:<name> (default unknown)")
     ls = sub.add_parser("list")
@@ -382,7 +383,7 @@ def _queue_parser() -> argparse.ArgumentParser:
     note_args(d)
     df = sub.add_parser("defer", parents=[quiet])
     df.add_argument("id", type=int)
-    df.add_argument("--until", required=True, help="iso | epoch | +30m / +2h / +1h30m / +1d | '21:30 TR'")
+    df.add_argument("--until", required=True, help="iso | epoch | +30m / +2h / +1h30m / +1d | '21:30 local' (owner's time zone) | '21:30 TR'")
     note_args(df)
     aw = sub.add_parser("await", parents=[quiet], help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
     aw.add_argument("id", type=int)
@@ -602,6 +603,11 @@ def _local_command(argv: list[str]) -> int | None:
         return _owner_data_command(argv)
     if argv and argv[0] in {"open-decisions", "decision"}:
         return _decision_command(argv)
+    if argv[0] == "owner-settings":
+        from cimcime.config import owner_settings
+
+        print(json.dumps(owner_settings()))
+        return 0
     if argv[0] == "voice":
         return _voice_command(argv[1:])
     if argv[0] == "learning-lock":
@@ -871,7 +877,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
-    "learning-lock",
+    "learning-lock", "owner-settings",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
@@ -996,7 +1002,7 @@ def _voice_command(argv: list[str]) -> int:
     sub = p.add_subparsers(dest="action", required=True)
     t = sub.add_parser("transcribe")
     t.add_argument("file")
-    t.add_argument("--language", default="tr")
+    t.add_argument("--language", default=None, help="default: the owner's language (`cimcime owner-settings`)")
     s = sub.add_parser("speak")
     s.add_argument("chat_id")
     s.add_argument("text")
@@ -1129,12 +1135,36 @@ def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: s
     return out, r.refused
 
 
+def _store_failure(exc: Exception) -> str | None:
+    """What to tell the user when the GitHub store cannot be used; None when `exc` is something else."""
+    if isinstance(exc, ConfigError):
+        return f"cimcime: {exc} `cimcime init owner/name` writes that file."
+    if isinstance(exc, FileNotFoundError):
+        if exc.filename != "gh":
+            return None
+        return "cimcime: the GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run `gh auth login`."
+    if not exc.cmd or exc.cmd[0] != "gh":
+        return None
+    said = (exc.stderr or "").strip()
+    if exc.returncode == 4 or "gh auth login" in said or "HTTP 401" in said:  # 4: gh's own code for "log in first"
+        return "cimcime: GitHub is not logged in on this computer. Run `gh auth login`, then try again."
+    return (f"cimcime: GitHub refused the request: {said or f'gh exit code {exc.returncode}'}\n"
+            "Check the repository name (`repo` in cimcime.toml or $CIMCIME_REPO), your access to it, and `gh auth status`.")
+
+
 def main() -> None:
     code = _local_command(sys.argv[1:])
     if code is not None:
         sys.exit(code)
-    store = GitHubIssuesStore(repo=get_repo())
-    print(run(sys.argv[1:], store))
+    try:
+        store = GitHubIssuesStore(repo=get_repo())
+        print(run(sys.argv[1:], store))
+    except (ConfigError, subprocess.CalledProcessError, FileNotFoundError) as exc:
+        message = _store_failure(exc)
+        if message is None:
+            raise
+        print(message, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

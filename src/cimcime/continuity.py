@@ -155,7 +155,7 @@ def terminal_busy_min() -> float:
 
 
 def _default_activity_files() -> list[Path]:
-    return watchdog.activity_files(rotation.terminal_logs())
+    return watchdog.activity_files(rotation.terminal_logs(), rotation.session_workdir())
 
 
 def _load(path: Path) -> dict:

@@ -12,10 +12,15 @@ Standard library only, so it can run as a plain script: `python3 -I approval_hoo
 """
 from __future__ import annotations
 
+import io
+import itertools
 import json
 import os
+import posixpath
 import re
+import signal
 import sys
+import tokenize
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -30,6 +35,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 PUBLIC_MIRROR = re.compile(r"(?i)\bbarisdemirkap/cimcime(\.git)?(?![\w-])")
 MAX_DEPTH = 8
 SUB = "\x00"  # marks a command/process substitution inside a word: its value is unknown
+VAR, QVAR = "\x01", "\x02"  # the `$` of a variable outside and inside double quotes; a literal `$` stays `$`
 
 _GATE_NUMBER = {
     ActionType.PRODUCTION_DEPLOY: 1,
@@ -80,23 +86,26 @@ class Cmd:
     words: list[str] = field(default_factory=list)
     redirs: list[str] = field(default_factory=list)  # file names; one that is only read starts with "<"
     stdin: list[str] = field(default_factory=list)  # heredoc and here-string bodies
+    scope: tuple[int, ...] = ()  # the subshells around it, outermost first
+    piped: bool = False  # left side of a `|`
 
 
 class _Parser:
     """Quote-aware splitter. Pulls commands out of chains, subshells, substitutions and heredocs."""
 
-    def __init__(self, s: str, i: int = 0, depth: int = 0):
+    def __init__(self, s: str, i: int = 0, depth: int = 0, scope: tuple[int, ...] = ()):
         if depth > MAX_DEPTH:
             raise ParseError("nesting too deep")
-        self.s, self.i, self.depth = s, i, depth
+        self.s, self.i, self.depth, self.scope = s, i, depth, scope
+        self.cases = 0  # open `case` statements
         self.cmds: list[Cmd] = []
-        self.cur = Cmd()
+        self.cur = Cmd(scope=scope)
         self.pending: list[tuple[str, bool, bool, Cmd]] = []
 
     def end(self) -> None:
         if self.cur.words or self.cur.redirs or self.cur.stdin:
             self.cmds.append(self.cur)
-        self.cur = Cmd()
+        self.cur = Cmd(scope=self.scope)
 
     def run(self, in_paren: bool = False) -> None:
         s, paren = self.s, 0
@@ -118,14 +127,31 @@ class _Parser:
                 self.i += 1
                 self._redirect()
             elif c in ";|&":
+                self.cur.piped = c == "|" and s[self.i + 1 : self.i + 2] != "|"
                 self.i += 1
                 self.end()
+                if c == ";" and self.cases and s[self.i : self.i + 1] in (";", "&"):
+                    self.i += 1
+                    if s[self.i : self.i + 1] == "&":
+                        self.i += 1
+                    self._case_pattern()
             elif c == "(":
+                if not _strip_prefix(self.cur.words) and s.startswith("((", self.i):
+                    end = self._arithmetic(self.i + 2)
+                    if end:
+                        self.i = end
+                        continue
+                if self.cur.words and s[self.i - 1] == "=" and _ASSIGN.fullmatch(self.cur.words[-1]):
+                    self.cur.words[-1] += SUB  # an array: `x=(a b)`
                 paren += 1
                 self.i += 1
                 self.end()
+                self.scope += (self.i,)
+                self.cur.scope = self.scope
             elif c == ")":
                 self.i += 1
+                if paren > 0:
+                    self.scope = self.scope[:-1]
                 self.end()
                 if paren > 0:
                     paren -= 1
@@ -133,18 +159,91 @@ class _Parser:
                     return
             elif c in "<>":
                 self._redirect()
+            elif re.match(r"\[\[\s", s[self.i : self.i + 3]) and not _strip_prefix(self.cur.words):
+                self._condition()
             else:
                 w = self._word()
                 if w.isdigit() and self.i < n and s[self.i] in "<>":
                     continue  # file descriptor number such as the 2 in 2>&1
                 self.cur.words.append(w)
+                words = _strip_prefix(self.cur.words)
+                if words[:1] == ["case"] and len(words) == 3 and w == "in":
+                    self.cases += 1
+                    self.end()
+                    self._case_pattern()
+                elif self.cases and w == "esac" and not words:
+                    self.cases -= 1
         if in_paren:
             raise ParseError("unclosed substitution")
         self._heredocs()
         self.end()
 
+    def _case_pattern(self) -> None:
+        """Skip `a | b)`, the pattern before the commands of a case branch. A substitution in it is still read."""
+        s, n = self.s, len(self.s)
+        while self.i < n:
+            c = s[self.i]
+            if c == "#":
+                j = s.find("\n", self.i)
+                self.i = n if j < 0 else j
+            elif c in " \t\n":
+                self.i += 1
+            else:
+                break
+        if re.match(r"esac(?!\w)", s[self.i : self.i + 5]):
+            return
+        if s[self.i : self.i + 1] == "(":
+            self.i += 1
+        while self.i < n:
+            c = s[self.i]
+            if c == ")":
+                self.i += 1
+                return
+            if c in " \t|":
+                self.i += 1
+            elif c in "\n;&()<>":
+                break
+            else:
+                self._word()
+        raise ParseError("unclosed case pattern")
+
+    def _condition(self) -> None:
+        """Skip `[[ ... ]]`: its `&&`, `<` and `(` are not shell operators. A substitution in it is still read."""
+        s, n = self.s, len(self.s)
+        while self.i < n:
+            if s[self.i] in " \t\n;|&()<>":
+                self.i += 1
+            elif self._word() == "]]":
+                self.cur.words.append("[[")
+                return
+        raise ParseError("unclosed [[")
+
+    def _arithmetic(self, start: int) -> int:
+        """The index after `))` when the text from `start` is arithmetic, else 0: then it is read as commands."""
+        s, i, level = self.s, start, 0
+        cmds = len(self.cmds)
+        text: list[str] = []
+        while i < len(s):
+            c = s[i]
+            if c == ")" and not level:
+                if s[i + 1 : i + 2] == ")" and not re.search(r"\w\s+-*\w*[A-Za-z_]|[;`'\"\\]", "".join(text)):
+                    return i + 2
+                break
+            if s.startswith("$(", i):
+                try:
+                    i = self._sub(i + 2)
+                except ParseError:
+                    break
+                text.append("0")
+                continue
+            level += (c == "(") - (c == ")")
+            text.append(c)
+            i += 1
+        del self.cmds[cmds:]
+        return 0
+
     def _sub(self, start: int) -> int:
-        p = _Parser(self.s, start, self.depth + 1)
+        p = _Parser(self.s, start, self.depth + 1, (*self.scope, start))
         p.run(True)
         self.cmds.extend(p.cmds)
         return p.i
@@ -159,8 +258,14 @@ class _Parser:
             i += 1
         if i >= len(s):
             raise ParseError("unclosed backtick")
-        self.cmds.extend(parse("".join(inner), self.depth + 1))
+        self._nested("".join(inner))
         self.i = i + 1
+
+    def _nested(self, text: str) -> None:
+        scope = (*self.scope, self.i)
+        for c in parse(text, self.depth + 1):
+            c.scope = scope + c.scope
+            self.cmds.append(c)
 
     def _redirect(self) -> None:
         s, n = self.s, len(self.s)
@@ -226,12 +331,12 @@ class _Parser:
             j = text.find("$(", i)
             if j < 0:
                 break
-            p = _Parser(text, j + 2, self.depth + 1)
+            p = _Parser(text, j + 2, self.depth + 1, (*self.scope, self.i, j))
             p.run(True)
             self.cmds.extend(p.cmds)
             i = p.i
         for m in re.finditer(r"`([^`]*)`", text):
-            self.cmds.extend(parse(m.group(1), self.depth + 1))
+            self._nested(m.group(1))
 
     def _word(self) -> str:
         s, n = self.s, len(self.s)
@@ -256,15 +361,13 @@ class _Parser:
             elif c == "$":
                 nx = s[self.i + 1 : self.i + 2]
                 if nx == "(":
-                    out.append(SUB)
-                    self.i = self._sub(self.i + 2)
+                    self._dollar_paren(out)
                 elif nx == "'":
                     out.append(self._ansi_c())
                 elif nx == '"':
                     self.i += 1
                 else:
-                    out.append("$")
-                    self.i += 1
+                    self._variable(out, VAR)
             elif c == "`":
                 self._backtick()
                 out.append(SUB)
@@ -272,6 +375,50 @@ class _Parser:
                 out.append(c)
                 self.i += 1
         return "".join(out)
+
+    def _dollar_paren(self, out: list[str]) -> None:
+        end = self._arithmetic(self.i + 3) if self.s.startswith("$((", self.i) else 0
+        out.append("0" if end else SUB)
+        self.i = end or self._sub(self.i + 2)
+
+    def _variable(self, out: list[str], mark: str) -> None:
+        """`$` at the current index: `$name`, `${...}` as one piece, or a plain dollar sign."""
+        s = self.s
+        nx = s[self.i + 1 : self.i + 2]
+        self.i += 1
+        if nx != "{":
+            out.append(mark if nx == "_" or nx.isalpha() else "$")
+            return
+        out.append(mark + "{")
+        self.i += 1
+        while self.i < len(s):
+            c = s[self.i]
+            if c == "}":
+                out.append(c)
+                self.i += 1
+                return
+            if c == "\\":
+                out.append(s[self.i : self.i + 2])
+                self.i += 2
+            elif c == "'" and mark == VAR:
+                j = s.find("'", self.i + 1)
+                if j < 0:
+                    break
+                out.append(s[self.i + 1 : j])
+                self.i = j + 1
+            elif c == '"':
+                self._dquote(out)
+            elif s.startswith("$(", self.i):
+                self._dollar_paren(out)
+            elif c == "$":
+                self._variable(out, mark)
+            elif c == "`":
+                self._backtick()
+                out.append(SUB)
+            else:
+                out.append(c)
+                self.i += 1
+        raise ParseError("unclosed ${")
 
     def _ansi_c(self) -> str:
         s = self.s
@@ -283,9 +430,12 @@ class _Parser:
         raw = s[self.i + 2 : j]
         self.i = j + 1
         try:
-            return raw.encode("utf-8").decode("unicode_escape")
+            text = raw.encode("utf-8").decode("unicode_escape")
         except (UnicodeError, ValueError):
             return raw
+        if re.search("[\x00-\x02]", text):
+            raise ParseError("control character")
+        return text
 
     def _dquote(self, out: list[str]) -> None:
         s, n = self.s, len(self.s)
@@ -305,8 +455,9 @@ class _Parser:
                     out.append("\\" + nx)
                 self.i += 2
             elif c == "$" and s[self.i + 1 : self.i + 2] == "(":
-                out.append(SUB)
-                self.i = self._sub(self.i + 2)
+                self._dollar_paren(out)
+            elif c == "$":
+                self._variable(out, QVAR)
             elif c == "`":
                 self._backtick()
                 out.append(SUB)
@@ -316,6 +467,8 @@ class _Parser:
 
 
 def parse(command: str, depth: int = 0) -> list[Cmd]:
+    if re.search("[\x00-\x02]", command):
+        raise ParseError("control character")
     p = _Parser(command, 0, depth)
     p.run(False)
     return p.cmds
@@ -332,7 +485,8 @@ ROUTINE_COMMANDS = frozenset(
     "which whoami uname pytest ruff mypy black make jq yq tee xxd base64 shasum md5 sha256sum "
     "tar zip unzip gzip gunzip less more bat".split()
 )
-_RESERVED = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "time", "esac"})
+_RESERVED = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "esac",
+                       "noglob", "nocorrect", "coproc"})
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "fish", "ash"})
 _INTERPRETERS = frozenset({"python", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "lua"})
@@ -348,10 +502,12 @@ _OPT_VALUES = {
     "watch": {"-n", "-d"},
     "exec": {"-a"},
     "caffeinate": {"-t", "-w"},
+    "time": {"-o", "-f"},
+    "arch": {"-arch", "-d", "-e"},
 }
 _SIMPLE_WRAPPERS = frozenset(
     {"sudo", "doas", "env", "nohup", "nice", "ionice", "timeout", "stdbuf", "xargs", "watch", "exec", "builtin",
-     "command", "setsid", "caffeinate", "unbuffer", "chronic"}
+     "command", "setsid", "caffeinate", "unbuffer", "chronic", "time", "arch"}
 )
 _UV_VALUE_OPTS = {"--with", "--python", "-p", "--directory", "--project", "--env-file", "--extra", "--group",
                   "--package", "--from", "--with-requirements", "--with-editable", "--index", "-w"}
@@ -402,6 +558,7 @@ def _strip_prefix(words: list[str]) -> list[str]:
 
 def _norm(name: str) -> str:
     base = os.path.basename(name).lower()
+    base = re.sub(r"(?<=\w)(@|[=~<>!]=).*", "", base)  # `uvx tool@latest`, `pipx run tool==1.2`
     if base.endswith(".exe"):
         base = base[:-4]
     m = re.fullmatch(r"(python|pip|ruby|perl|php|node|lua)[\d.\-]*", base)
@@ -439,9 +596,11 @@ def _skip_npx(args: list[str]) -> list[str]:
     return args[i:]
 
 
-def check(command: str) -> Verdict | None:
-    """Return a Verdict if the command crosses an approval gate (or cannot be verified), else None."""
+def check(command: str, cwd: str = "") -> Verdict | None:
+    """Return a Verdict if the command crosses an approval gate (or cannot be verified), else None.
+    `cwd` is the folder the command starts in: a relative path is judged from there."""
     _GH_REPO.clear()
+    _CWD[:] = [cwd]
     try:
         cmds = parse(command)
     except ParseError as exc:
@@ -450,15 +609,141 @@ def check(command: str) -> Verdict | None:
 
 
 _GH_REPO: list[str] = []  # what the command being checked sets GH_REPO to: gh writes there as with `-R`
+_CWD: list[str] = [""]  # the folder the command being checked runs in, as far as `cd` tells
 
 
 def _check_cmds(cmds: list[Cmd], depth: int) -> Verdict | None:
-    _GH_REPO.extend(w.partition("=")[2] for c in cmds for w in c.words if w.startswith(("GH_REPO=", "GH_REPO+=")))
-    for c in cmds:
-        v = _check_words(list(c.words), c.redirs, c.stdin, depth)
-        if v:
-            return v
+    variables = _Variables(cmds)
+    start = _CWD[0]
+    folders: list[tuple[tuple[int, ...], str]] = []
+    try:
+        for i, c in enumerate(cmds):
+            _CWD[0] = next((d for scope, d in reversed(folders) if scope == c.scope[: len(scope)]), start)
+            for n, (words, redirs, stdin) in enumerate(variables.expand(i, c)):
+                _GH_REPO.extend(w.partition("=")[2] for w in words if w.startswith(("GH_REPO=", "GH_REPO+=")))
+                v = _check_words(words, redirs, stdin, depth) or _git_environment(words) or _xargs(words, cmds[i:])
+                if v:
+                    return v
+                moved = _strip_prefix(words)
+                if (moved[:2] == ["cd", "-"] or moved[:1] == ["popd"]) and not n:
+                    folders.append((c.scope, folders[-2][1] if len(folders) > 1 else start))
+                elif moved[:1] in (["cd"], ["pushd"]) and not n:
+                    to = ([a for a in moved[1:] if not re.fullmatch(r"-[A-Za-z]*|--", a)] or ["~"])[0]
+                    folders.append((c.scope, to if to.startswith(("/", "~", "$", SUB)) else posixpath.join(_CWD[0], to)))
+    finally:
+        _CWD[0] = start
     return None
+
+
+class _Variables:
+    """Values that the command line itself gives its variables, so that `S=/x; $S/run.sh` is judged as `/x/run.sh`.
+
+    Only a plain `$name` or `${name}` is replaced. Every value the name can have is tried and one bad value blocks. A
+    name that is not set before its use, or not in this command line, stays `$name`: unknown, as before."""
+
+    _USE = re.compile(f"([{VAR}{QVAR}])(?:([A-Za-z_]\\w*)(?![\\w:\\[])|\\{{([A-Za-z_]\\w*)\\}})")
+    _SETTERS = frozenset({"read", "mapfile", "readarray", "printf", "getopts", "select", "let", "vared", "unset"})
+    _DECLARE = frozenset({"export", "local", "declare", "typeset", "readonly"})
+    _ENV = {"HOME": ["~"], "PWD": ["."], "TMPDIR": ["/tmp"]}
+    MAX_VARIANTS = 128
+
+    def __init__(self, cmds: list[Cmd]):
+        self.values: dict[str, list[tuple[int, tuple[int, ...], str]]] = {}
+        self.frozen = False  # an `eval` may set anything
+        for i, c in enumerate(cmds):
+            words = _strip_prefix(c.words)
+            for m in re.finditer(r"\{([A-Za-z_]\w*):?=", "\n".join([*c.words, *c.redirs])):
+                self._set(m.group(1), i, c, SUB)  # ${x:=value}
+            if not words:
+                for w in c.words if not c.piped else ():
+                    if _ASSIGN.match(w):
+                        name, _, value = w.partition("=")
+                        self._set(name.rstrip("+"), i, c, SUB if name.endswith("+") else value)
+                continue
+            name, args = words[0], words[1:]
+            if name == "for" and args:
+                if args[1:2] == ["in"]:
+                    for item in args[2:] or [""]:
+                        self._set(args[0], i, c, item, item=True)
+                else:
+                    for a in args:
+                        self._set(a, i, c, SUB)
+            elif name in self._DECLARE:
+                for a in args:
+                    if _ASSIGN.match(a):
+                        key, _, value = a.partition("=")
+                        self._set(key.rstrip("+"), i, c, SUB if key.endswith("+") else value)
+                    else:
+                        self._set(a, i, c, SUB)
+            elif name in self._SETTERS:
+                for a in args:
+                    self._set(re.split(r"\W", a)[0], i, c, SUB)
+            elif name in ("eval", "builtin") and "=" in " ".join(args):
+                self.frozen = True
+
+    def _set(self, name: str, i: int, c: Cmd, value: str, item: bool = False) -> None:
+        self.values.setdefault(name, []).append((i, c.scope, value if not item else "\n" + value))
+
+    def _lookup(self, name: str, i: int, scope: tuple[int, ...], seen: tuple[str, ...]) -> list[str] | None:
+        if self.frozen or name in seen or len(seen) > 5:
+            return None
+        found = [(at, v) for at, where, v in self.values.get(name, ()) if where == scope[: len(where)]]
+        if not found:
+            return self._ENV.get(name) if name not in self.values else None
+        if min(at for at, _ in found) >= i:
+            return None
+        out: list[str] = []
+        for _, value in found:
+            loop_item = value.startswith("\n")
+            for text in self._texts(value[1:] if loop_item else value, i, scope, (*seen, name)):
+                out.append(text)
+                if loop_item and VAR in value:
+                    out += text.split()  # `for x in $list`
+        return list(dict.fromkeys(out))
+
+    def _texts(self, value: str, i: int, scope: tuple[int, ...], seen: tuple[str, ...]) -> list[str]:
+        names = list(dict.fromkeys(m.group(2) or m.group(3) for m in self._USE.finditer(value)))
+        known = {n: v for n in names if (v := self._lookup(n, i, scope, seen)) is not None}
+        return [self._USE.sub(lambda m, e=env: e.get(m.group(2) or m.group(3), "$" + m.group(0)[1:]), value)
+                for env in self._choices(known)]
+
+    def _choices(self, known: dict[str, list[str]]) -> list[dict[str, str]]:
+        total = 1
+        for v in known.values():
+            total *= len(v)
+        if total <= self.MAX_VARIANTS:
+            return [dict(zip(known, combo)) for combo in itertools.product(*known.values())]
+        first = {n: v[0] for n, v in known.items()}
+        return [{**first, n: value} for n, v in known.items() for value in v]
+
+    def expand(self, i: int, c: Cmd) -> list[tuple[list[str], list[str], list[str]]]:
+        """(words, redirects, stdin) for every value; a value with blanks once split (bash) and once whole (zsh)."""
+        plain = lambda ws: [w.replace(VAR, "$").replace(QVAR, "$") for w in ws]  # noqa: E731
+        names = list(dict.fromkeys(m.group(2) or m.group(3) for w in [*c.words, *c.redirs, *c.stdin] for m in self._USE.finditer(w)))
+        known = {n: v for n in names if (v := self._lookup(n, i, c.scope, ())) is not None}
+        if not known:
+            return [(plain(c.words), plain(c.redirs), plain(c.stdin))]
+        out = []
+        for env in self._choices(known):
+            for split in (True, False) if any(re.search(r"\s", v) for v in env.values()) else (True,):
+                def put(w: str) -> str:
+                    def one(m: re.Match) -> str:
+                        value = env.get(m.group(2) or m.group(3))
+                        if value is None:
+                            return m.group(0)
+                        return re.sub(r"\s+", VAR + " ", value) if split and m.group(1) == VAR else value
+                    return self._USE.sub(one, w)
+
+                words = []
+                for w in c.words:
+                    text = put(w)
+                    if _ASSIGN.match(w):
+                        words.append(text.replace(VAR + " ", " "))
+                    elif text or not w.startswith(VAR):
+                        words += [t for t in text.split(VAR + " ") if t] if VAR + " " in text else [text]
+                rest = [[put(w).replace(VAR + " ", " ") for w in ws] for ws in (c.redirs, c.stdin)]
+                out.append((plain(words), plain(rest[0]), plain(rest[1])))
+        return out
 
 
 def _check_string(text: str, depth: int) -> Verdict | None:
@@ -473,7 +758,7 @@ def _check_string(text: str, depth: int) -> Verdict | None:
 def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: int) -> Verdict | None:
     if depth > MAX_DEPTH:
         return _unverifiable("nesting too deep")
-    if any(_SETTINGS_PATH.search(f) for f in redirs if not f.startswith("<")):
+    if any(_protected(f) for f in redirs if not f.startswith("<")):
         return _TAMPER  # whatever writes there: `cat > file`, `(...) > file`
     words = _strip_prefix(words)
     if not words:
@@ -481,7 +766,7 @@ def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: i
     name = words[0]
     if name in ("[", "[["):
         return None
-    if SUB in name or any(ch in name for ch in "$*?[{"):
+    if any(ch in name for ch in (SUB, "$", "{")) or any(ch in os.path.basename(name) for ch in "*?["):
         return _unverifiable("the command name is built from a variable, glob or substitution")
     base = _norm(name)
     args = words[1:]
@@ -502,6 +787,7 @@ def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: i
         return _check_words(rest, redirs, stdin, depth + 1)
     rest = _runner_rest(base, args)
     if rest is not None:
+        rest = [re.sub(r"(?<=\w)[=~<>!]=.*", "", w) for w in rest[:1]] + rest[1:]  # `tool==1.2` is no assignment
         return _check_words(rest, redirs, stdin, depth + 1)
     if base == "find":
         for i, a in enumerate(args):
@@ -549,6 +835,8 @@ def _shell(args: list[str], stdin: list[str], depth: int) -> Verdict | None:
     pos = _positionals(args, {"-o", "-O", "--rcfile", "--init-file"})
     if pos and "-s" not in args:
         return None  # `bash script.sh`: the script body is not inspected (known gap)
+    if args and all(a in ("-n", "--version", "--help") for a in args):
+        return None  # `bash -n` checks the syntax and runs nothing
     if stdin:
         for body in stdin:
             v = _check_string(body, depth)
@@ -571,11 +859,33 @@ def _ssh(args: list[str], stdin: list[str], depth: int) -> Verdict | None:
 
 _INLINE_FLAGS = {"-c", "-e", "-E", "-p", "--eval", "--print", "-r"}
 _NET_CODE = re.compile(
-    r"\b(requests|httpx|urllib\d?|http\.client|httplib|aiohttp|smtplib|imaplib|ftplib|poplib|paramiko|boto3|"
+    r"\b(requests|httpx|urllib\d?(?!\.parse\b)|http\.client|httplib|aiohttp|smtplib|imaplib|ftplib|poplib|paramiko|boto3|"
     r"botocore|stripe|twilio|sendgrid|socket|telebot|nodemailer|axios|XMLHttpRequest|child_process|subprocess|"
     r"os\.system|os\.popen|Net::HTTP|LWP|IO::Socket)\b|\bfetch\s*\(|\bhttps?\.request|\bexecSync\b|\bspawn\w*\(|"
-    r"\bsystem\s*\(|\bProcess\.spawn|`"
+    r"\bsystem\s*\(|\bProcess\.spawn|\bgetattr\s*\([^)]*['\"](system|popen|exec\w*|spawn\w*)['\"]"
 )
+_RUNS_BACKTICKS = frozenset({"perl", "ruby", "php"})  # elsewhere a backtick is text (Python) or a string (Node)
+# Python that can run a string as code: then its strings are read as well.
+_RUNS_STRINGS = re.compile(r"\b(exec|eval|compile|getattr|globals|locals|vars|builtins|__\w+__|importlib|import_module|runpy|pickle|marshal|ctypes|"
+                           r"types|code|codeop|pty|posix|cffi|modules)\b")
+
+
+def _python_without_text(code: str) -> str:
+    """Python source without its plain strings and comments: a word in a text that is written to a file is no
+    network use. The whole source when it does not tokenize or can run a string as code."""
+    keep = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type == tokenize.COMMENT:
+                continue
+            if tok.type == tokenize.STRING and not re.match(r"(?i)[rb]*[ft]", tok.string):
+                keep.append('""')
+            else:
+                keep.append(tok.string)
+    except (tokenize.TokenError, SyntaxError, ValueError):
+        return code
+    text = re.sub(r" ?\. ?", ".", " ".join(keep))
+    return code if _RUNS_STRINGS.search(re.sub(r"\b__(name|file|main|init|future)__", "", text)) else text
 
 
 def _own_cli_args(args: list[str]) -> list[str]:
@@ -595,6 +905,11 @@ def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Ve
         if i + 1 < len(args):
             return _check_words(args[i + 1 :], [], stdin, depth + 1)
     if base == "python":
+        for i, a in enumerate(args):
+            if not a.startswith("-") or a == "-":
+                break
+            if m := re.fullmatch(r"-[bBdEiIOPqsSuvx]*m\s*(\S.*)", a):  # `-mtwine`
+                return _check_words([*m.group(1).split(), *args[i + 1 :]], [], stdin, depth + 1)
         v = _cimcime(_own_cli_args(args), stdin)
         if v:
             return v
@@ -602,8 +917,12 @@ def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Ve
     for i, a in enumerate(args):
         if a in _INLINE_FLAGS and i + 1 < len(args):
             code.append(args[i + 1])
+        elif base == "python" and re.fullmatch(r"-[A-Za-ln-z]*c", a) and i + 1 < len(args):
+            code.append(args[i + 1])  # `python -Ic`
     for text in code:
-        if _NET_CODE.search(text):
+        if _NET_CODE.search(_python_without_text(text) if base == "python" else text) or (
+            base in _RUNS_BACKTICKS and "`" in text
+        ):
             return _v(
                 ActionType.THIRD_PARTY_COMMUNICATION,
                 "inline-network-code",
@@ -620,32 +939,125 @@ def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Ve
 _OWNER_FILE = (r"(?i:(^(-\w)?|[/=\\])(cimcime\.toml|\.git/config(\.worktree)?|\.gitconfig|\.config/git/config)$"
                r"|\$\{?CIMCIME_CONFIG\}?$)")
 _OWNER_PATH = re.compile(_OWNER_FILE)
-_SETTINGS_PATH = re.compile(r"\.claude/(settings[^/\s]*\.json|hooks/)|(^|/)approval_hook\.py$|" + _OWNER_FILE)
+_SETTINGS_PATH = re.compile(r"\.claude/(settings[^/\s]*\.json(?![\w.-])|hooks/)|(^|/)approval_hook\.py$|" + _OWNER_FILE)
 _READONLY_FOR_TAMPER = frozenset(
     "cat less more head tail grep egrep fgrep rg ls diff cmp jq wc file stat bat python pytest cimcime".split()
 )
 
 
 # These only read or print what they are given; what they are redirected to is checked before.
-_OWNER_PATH_READERS = frozenset({"test", "echo", "printf", "find", "for"})
+_PATH_READERS = frozenset(
+    "test echo printf find for case shasum md5 md5sum sha1sum sha256sum cksum od hexdump nl cut tac column strings "
+    "realpath readlink basename dirname cimcime.cli".split()
+)
 _FIND_WRITES = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+_GIT_READERS = frozenset({"diff", "log", "show", "status", "blame", "grep", "ls-files", "ls-tree", "cat-file", "rev-parse", "check-ignore"})
+_GIT_INDEX = frozenset({"add", "commit"})  # they copy the file into the repository and leave it as it is
 _TAMPER = _v(None, "guard-tamper", "This command touches Claude Code settings, the approval hook itself or the files that say whose "
              "repositories are routine (cimcime.toml, git config), which the guard protects. Reading them with `cat` is fine.")
+
+
+def _protected(word: str) -> bool:
+    """Does the word name a protected file, as written or seen from the current folder?"""
+    if _SETTINGS_PATH.search(word):
+        return True
+    path = word.rpartition("=")[2]
+    if not path or path.startswith("-") or re.search(r"\s", path):
+        return False
+    if not path.startswith(("/", "~", "$")):
+        path = posixpath.join(_CWD[0], path)
+    return bool(_SETTINGS_PATH.search(posixpath.normpath(path)))
+
+
+def _without_text(args: list[str], flags: str, long: tuple[str, ...]) -> list[str]:
+    """The arguments without message texts such as `-m "..."`, `-am "..."`, `--body=...`: a text names no file."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            return out + args[i:]
+        if a in long or re.fullmatch(f"-[a-zA-Z]*[{flags}]", a):
+            i += 2
+        elif a.startswith(tuple(f"{name}=" for name in long)) or re.match(f"-[{flags}].", a):
+            i += 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
+def _sed_awk_writes(base: str, args: list[str]) -> list[str]:
+    """The arguments of sed or awk that may write: all of them unless it plainly reads its input files."""
+    program: list[str] = []
+    i = 0
+    while i < len(args) and args[i].startswith("-") and len(args[i]) > 1:
+        a = args[i]
+        if a == "--":
+            i += 1
+            break
+        if base == "sed" and (m := re.fullmatch(r"-[nErsuz]*(e?)|--quiet|--silent|--regexp-extended", a)):
+            if m.group(1):
+                program += args[i + 1 : i + 2]
+                i += 1
+        elif base == "awk" and (m := re.fullmatch(r"-([Fv])(.*)", a)):
+            if not m.group(2):
+                i += 1
+        else:
+            return args  # `-i`, a program file, or an option not known here
+        i += 1
+    if not program:
+        program = args[i : i + 1]
+    if any(re.match(r"-[a-zA-Z-]", a) for a in args[i:]):
+        return args  # GNU also takes options after the program
+    if base == "sed":  # `w file`, also as a flag of `s`
+        program += [name for text in program for name in re.findall(r"w\s*([^\s;}]+)", text)]
+    if base == "awk" and re.search(r"[>|]|system|ARGV", " ".join(program)):
+        return args
+    return program
+
+
+def _copy_writes(args: list[str]) -> list[str]:
+    """`cp a b` only reads a."""
+    pos = _positionals(args)
+    return pos[-1:] if len(pos) > 1 and all(re.fullmatch(r"-[pRrfavnc]+", a) for a in args if a.startswith("-")) else args
+
+
+def _xargs(words: list[str], pipeline: list[Cmd]) -> Verdict | None:
+    """`echo .git/config | xargs rm`: the command behind xargs gets the names that the pipe prints."""
+    names = [w for w in words if _protected(w)] if pipeline[0].piped else []
+    for before, c in zip(pipeline, pipeline[1:]) if names else ():
+        if not before.piped:
+            break
+        words = _strip_prefix(c.words)
+        if words and _norm(words[0]) == "xargs":
+            rest = _skip_opts("xargs", words[1:]) or ["echo"]
+            args = [w for a in rest[1:] for w in ([a, *names] if "{}" in a else [a])]
+            if v := _tamper(_norm(rest[0]), [*args, *names], []):
+                return v
+    return None
 
 
 def _tamper(base: str, args: list[str], redirs: list[str]) -> Verdict | None:
     if base in _READONLY_FOR_TAMPER:
         return None
-    if base == "git" and _positionals(args, {"-C", "-c"})[:1] and _positionals(args, {"-C", "-c"})[0] in (
-        "diff", "log", "show", "status", "blame", "grep", "ls-files"
-    ):
+    if base == "git":
+        sub, rest = _git_command(args)
+        if not any(a.startswith("--ou") for a in rest):  # `--output=file`, also shortened
+            if sub in _GIT_READERS or sub in _GIT_INDEX or sub == "config" and _git_config_reads(rest):
+                return None
+        if sub in ("tag", "merge", "notes", "stash"):
+            args = _without_text(args, "m", ("--message",))
+    elif base == "gh":
+        args = _gh_without_text(args)
+    elif base in ("sed", "awk"):
+        args = _sed_awk_writes(base, args)
+    elif base == "cp":
+        args = _copy_writes(args)
+    elif base == "json.tool":
+        args = _positionals(args)[1:]  # the output file
+    elif base in _PATH_READERS and not any(a in _FIND_WRITES for a in args):
         return None
-    found = [w for w in [*args, *(f.removeprefix("<") for f in redirs)] if _SETTINGS_PATH.search(w)]
-    if base == "git" and _positionals(args, {"-C", "-c"})[:1] == ["check-ignore"] or (
-        base in _OWNER_PATH_READERS and not any(a in _FIND_WRITES for a in args)
-    ):
-        found = [w for w in found if not _OWNER_PATH.search(w)]
-    return _TAMPER if found else None
+    return _TAMPER if any(_protected(w) for w in args) else None
 
 
 def _cimcime(args: list[str], stdin: list[str]) -> Verdict | None:
@@ -655,22 +1067,60 @@ def _cimcime(args: list[str], stdin: list[str]) -> Verdict | None:
               "The user runs it himself in a normal terminal, outside Claude Code: `cimcime init owner/name`.")
 
 
-def _git(args: list[str], stdin: list[str]) -> Verdict | None:
-    i, sub, rest = 0, None, []
+_GIT_VALUE_OPTS = frozenset({"-c", "-C", "--config-env", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix", "--attr-source"})
+_RETARGET = re.compile(r"(?i)(alias\.|remote\..*\.(push)?url\b|remote\..*\.vcs\b|url\..*insteadof|include(if\..*)?\.path\b)")
+_PUSH_TARGET = re.compile(r"(?i)(remote\.pushdefault|branch\..*\.(push)?remote)$")
+
+
+def _git_command(args: list[str]) -> tuple[str | None, list[str]]:
+    i = 0
     while i < len(args):
-        a = args[i]
-        if a in ("-c", "--config-env") and i + 1 < len(args):
-            val = args[i + 1].lower()
-            if re.match(r"(alias\.|.*pushurl|url\..*insteadof|remote\..*\.url|include(if\..*)?\.path)", val):
-                return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Per-command git config that aliases commands or retargets a remote.")
-            i += 2
-        elif a in ("-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"):
-            i += 2
-        elif a.startswith("-"):
+        if not args[i].startswith("-"):
+            return args[i], args[i + 1 :]
+        i += 2 if args[i] in _GIT_VALUE_OPTS else 1
+    return None, []
+
+
+_CONFIG_READS = frozenset({"-l", "--list", "--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool"})
+_CONFIG_NEUTRAL = frozenset({"--global", "--system", "--local", "--worktree", "-z", "--null", "--name-only", "--show-origin", "--show-scope",
+                             "--includes", "--no-includes", "--bool", "--int", "--bool-or-int", "--path", "--expiry-date", "--all", "--regexp"})
+_CONFIG_VALUES = frozenset({"-f", "--file", "--blob", "--type", "--default"})
+
+
+def _git_config_reads(rest: list[str]) -> bool:
+    """Git reads options only up to the first name: in `git config name value -l` the `-l` is one more argument of a write."""
+    i, reads = 0, False
+    while i < len(rest) and rest[i].startswith("-"):
+        a = rest[i]
+        if a in _CONFIG_VALUES:
             i += 1
-        else:
-            sub, rest = a, args[i + 1 :]
-            break
+        elif a in _CONFIG_READS:
+            reads = True
+        elif a not in _CONFIG_NEUTRAL and a.partition("=")[0] not in ("--file", "--blob", "--type", "--default"):
+            return False
+        i += 1
+    pos = rest[i:]
+    return reads or len(pos) == 1 and pos[0] != "edit" or pos[:1] == ["get"]
+
+
+def _git_environment(words: list[str]) -> Verdict | None:
+    """`GIT_CONFIG_KEY_0=remote.origin.url ... git push` is `git -c` in another form."""
+    for w in words:
+        m = re.match(r"GIT_CONFIG_(KEY_\d+|PARAMETERS)=(.*)", w, re.S)
+        if m and (_RETARGET.search(m.group(2)) or re.search(r"(?i)pushdefault|branch\..*remote", m.group(2))):
+            return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Git config from the environment that aliases commands or retargets a remote.")
+    return None
+
+
+def _git(args: list[str], stdin: list[str]) -> Verdict | None:
+    for a, following in zip(args, [*args[1:], ""]):
+        if not a.startswith("-"):
+            break  # the subcommand, or the value of an option that is checked with it
+        setting = following if a in ("-c", "--config-env") else a.partition("=")[2] if a.startswith("--config-env=") else ""
+        key, _, value = setting.partition("=")
+        if _RETARGET.match(key) or _PUSH_TARGET.match(key) and value != "origin":
+            return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Per-command git config that aliases commands or retargets a remote.")
+    sub, rest = _git_command(args)
     if sub == "push":
         return _git_push(rest)
     if sub == "send-email":
@@ -679,13 +1129,13 @@ def _git(args: list[str], stdin: list[str]) -> Verdict | None:
         pos = _positionals(rest)
         if pos[:1] and pos[0] in ("add", "set-url", "rename", "remove", "rm"):
             return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Changing a git remote can redirect pushes to the public mirror or another repo.")
-    if sub == "config" and not any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest):
+    if sub == "config" and not _git_config_reads(rest):
         pos = _positionals(rest)
         if any(a in ("-e", "--edit") for a in rest) or pos[:1] == ["edit"]:
             return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Editing the whole git config can change a remote.")
         section = any(a in ("--rename-section", "--remove-section") for a in rest) or pos[:1] in (["rename-section"], ["remove-section"])
-        for a in pos:
-            if re.match(r"(?i)(alias\.|.*\.(push)?url$|url\..*insteadof|include(if\..*)?\.path$)", a) or (
+        for a, following in zip(pos, [*pos[1:], ""]):
+            if _RETARGET.match(a) or _PUSH_TARGET.match(a) and following != "origin" or (
                 section and re.match(r"(?i)(remote|url|include|includeif)(\.|$)", a)
             ):
                 return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Setting a git alias or remote URL can hide or redirect a push.")
@@ -728,6 +1178,20 @@ def _owner() -> str | None:
 _GH_VALUE_FLAGS = frozenset("ABDFHLOSTbinqt")  # short flags that take a value in every issue/pr/release/label/project command
 
 
+_GH_TEXT = ("--title", "--body", "--body-file", "--notes", "--subject", "--jq", "--json", "--label", "--search")
+
+
+def _gh_without_text(args: list[str]) -> list[str]:
+    """The arguments without titles, bodies and other texts, which may mention any repo or file."""
+    return _without_text(args, "tbFqlS", _GH_TEXT)
+
+
+def _gh_owner(repo: str) -> str:
+    """The account in `owner/name`, `github.com/owner/name` or a URL, lower case. On another host the host itself."""
+    m = re.match(r"(?i)(?:[a-z][a-z+]*://)?(?:[^/@\s]*@)?(?:www\.)?github\.com\.?(?::\d+)?[/:]+([^/\s]*)", repo)
+    return (m.group(1) if m else repo.split("/")[0]).lower()
+
+
 def _gh_repos(args: list[str]) -> list[str]:
     """Every repo the command names: GH_REPO, `-R x`, `--repo x`, `--repo=x`, `-Rx`, `-R=x` and, after short flags
     that may be switches, `-dR x`, `-dRx`. In `-tRelease` the R belongs to the title."""
@@ -767,13 +1231,18 @@ def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
             return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-api-write", "A non-GET GitHub API call changes remote state (use `gh issue`/`gh pr` for routine work).")
         return None
     candidates = _gh_repos(args)
-    if any(PUBLIC_MIRROR.search(a) for a in [*args, *candidates]) and verb not in _GH_READ:
+    targets = _gh_without_text(args)
+    if group == "search":
+        return None
+    if any(PUBLIC_MIRROR.search(a) for a in [*targets, *candidates]) and verb not in _GH_READ:
         return _v(ActionType.PRODUCTION_DEPLOY, "gh-public-mirror", "Writing to the public mirror repo is done only by the ADR-0014 CI workflow.")
-    candidates += [m.group(1) for a in args for m in re.finditer(r"(?i)github\.com(?::\d*)?/+([^/\s]+)/", a)]
+    candidates += [m.group(1) for a in targets for m in re.finditer(r"(?i)github\.com\.?(?::\d*)?/+([^/\s]+)/", a)]
+    if group == "issue" and verb == "transfer":
+        candidates += pos[3:]
     if verb not in _GH_READ and group in ("issue", "pr", "release", "label", "project"):
         mine = _owner() if candidates else None
         for c in candidates:
-            owner = c.split("/")[0].lower()
+            owner = _gh_owner(c)
             if mine is None:
                 return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-foreign-repo", "It is not known which GitHub account is the owner's, so every named repo counts as a third party's. The owner can set it once with `cimcime init owner/name`.")
             if owner and owner != mine:
@@ -821,6 +1290,7 @@ def _curl(args: list[str], stdin: list[str]) -> Verdict | None:
     if _COMM_ENDPOINT.search(joined):
         return _v(ActionType.THIRD_PARTY_COMMUNICATION, "http-comm-endpoint", "That endpoint sends messages to real third parties.")
     write = False
+    query = any(a == "--get" or re.fullmatch(r"-[sSkLfiv]*G[sSkLfiv]*", a) for a in args)  # the data goes into the URL of a GET
     for i, a in enumerate(args):
         nxt = args[i + 1].upper() if i + 1 < len(args) else ""
         if a in ("-X", "--request"):
@@ -829,6 +1299,8 @@ def _curl(args: list[str], stdin: list[str]) -> Verdict | None:
             write |= a.split("=", 1)[1].upper() not in ("GET", "HEAD", "OPTIONS")
         elif re.fullmatch(r"-X[A-Za-z]+", a):
             write |= a[2:].upper() not in ("GET", "HEAD", "OPTIONS")
+        elif query and re.match(r"-d|--data", a):
+            continue
         elif a.startswith("--") and re.match(r"--(data|data-\w+|form|form-string|upload-file|json)(=|$)", a):
             write = True
         elif re.fullmatch(r"-[A-Za-z]*[dFT][A-Za-z]*", a) and not a.startswith("--"):
@@ -891,7 +1363,7 @@ def _osascript(args: list[str], stdin: list[str]) -> Verdict | None:
 def _launchctl(args: list[str], stdin: list[str]) -> Verdict | None:
     pos = _positionals(args)
     sub = pos[0] if pos else ""
-    if sub in ("list", "print", "print-cache", "print-disabled", "blame", "version", "help", "managerpid", "manageruid", "managername", "hostinfo", "error", "") and not (sub == "" and args):
+    if sub in ("list", "print", "print-cache", "print-disabled", "blame", "getenv", "version", "help", "managerpid", "manageruid", "managername", "hostinfo", "error", "") and not (sub == "" and args):
         return None
     if sub == "kickstart":
         target = pos[-1] if len(pos) > 1 else ""
@@ -991,8 +1463,13 @@ def _cloud_rule(base: str):
 
 
 def _remote_copy(args: list[str], stdin: list[str]) -> Verdict | None:
+    remote = re.compile(r"^(rsync|scp|sftp|ssh)://|^[^/\s:.~][^/\s]*:")
+    if len(args) > 1 and not args[-1].startswith("-") and not remote.match(args[-1]) and remote.match(args[-2]) and not any(
+        a.startswith(("--remove", "--rsync-path")) for a in args
+    ):
+        return None  # `scp host:file .` fetches: the target comes last and is local
     for a in _positionals(args, {"-e", "-P", "-i", "-o", "-F", "-J", "-c", "-l", "-S"}):
-        if re.match(r"^(rsync|scp|sftp|ssh)://|^[^/\s:.~][^/\s]*:", a):
+        if remote.match(a):
             return _v(ActionType.PRODUCTION_DEPLOY, "remote-copy", "Copying files to a remote host is a deploy-like action.")
     return None
 
@@ -1022,6 +1499,19 @@ _RULES["uv"] = _uv_pub
 # --------------------------------------------------------------------------- hook entry point
 
 
+TIME_LIMIT_S = 10  # shorter than the `timeout` in the settings: a hook that Claude Code stops lets the command run
+
+
+def _limit_time() -> None:
+    """Block instead of running into the timeout of Claude Code. Without a signal alarm (Windows) nothing is set."""
+    def late(*_) -> None:
+        raise TimeoutError
+
+    if __name__ == "__main__" and hasattr(signal, "alarm"):
+        signal.signal(signal.SIGALRM, late)
+        signal.alarm(TIME_LIMIT_S)
+
+
 def main(argv: list[str] | None = None, stdin=None, stderr=None) -> int:
     stdin = stdin or sys.stdin
     stderr = stderr or sys.stderr
@@ -1031,6 +1521,7 @@ def main(argv: list[str] | None = None, stdin=None, stderr=None) -> int:
         return 2
 
     try:
+        _limit_time()
         payload = json.loads(stdin.read())
         if not isinstance(payload, dict):
             return block(_unverifiable("hook input is not a JSON object"))
@@ -1042,7 +1533,8 @@ def main(argv: list[str] | None = None, stdin=None, stderr=None) -> int:
             return block(_unverifiable("the Bash tool call has no command string"))
         if not command.strip():
             return 0
-        verdict = check(command)
+        cwd = payload.get("cwd")
+        verdict = check(command, cwd if isinstance(cwd, str) else "")
     except Exception as exc:  # fail closed on any bug or odd input
         return block(_unverifiable(f"hook error {type(exc).__name__}"))
     if verdict is None:

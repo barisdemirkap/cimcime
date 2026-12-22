@@ -381,3 +381,88 @@ def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path
         state = {}
         background.check(first, NOW - 600, state, NOW)
         assert background.check(second, NOW - 600, state, NOW + 300)[0] == expected
+
+
+# -- transcripts whose last turn lies far back ------------------------------------------------------------
+
+MB = 1024 * 1024
+
+
+def event(t, size=1000):
+    return {"type": "queue-operation", "operation": "enqueue", "timestamp": iso(t), "content": "x" * size}
+
+
+def write(path, *records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+    return path
+
+
+def turn(t, kind="assistant", size=0, **more):
+    return {"type": kind, "timestamp": iso(t), "message": {"stop_reason": "tool_use", "content": "x" * size}, **more}
+
+
+@pytest.fixture
+def main(tmp_path):
+    return lambda *records: write(tmp_path / "s.jsonl", {"type": "agent-setting", "agentSetting": "cimcime"}, *records)
+
+
+@pytest.mark.parametrize("after", [
+    pytest.param([event(NOW + i) for i in range(1500)], id="many-events"),
+    pytest.param([event(NOW + 60, 2 * MB)], id="one-long-event"),
+])
+def test_the_last_turn_is_found_before_a_long_tail(main, tmp_path, after):
+    """Events queued for a hung turn pile up behind it; the file's mtime would renew the clock for ever."""
+    main(turn(NOW - 9000), turn(NOW - 7200), *after)
+    assert background.main_write_at(tmp_path) == NOW - 7200
+
+
+def test_a_last_turn_longer_than_the_first_read_is_found(main, tmp_path):
+    """A picture in a tool result makes one line of megabytes."""
+    main(turn(NOW - 9000), turn(NOW - 7200, "user", 3 * MB))
+    assert background.main_write_at(tmp_path) == NOW - 7200
+
+
+def test_a_quoted_turn_is_not_a_turn(main, tmp_path):
+    main(turn(NOW - 7200), {**event(NOW), "content": json.dumps(turn(NOW))})
+    assert background.main_write_at(tmp_path) == NOW - 7200
+
+
+def test_the_search_stops_at_a_limit_with_the_oldest_time_seen(main, tmp_path, monkeypatch):
+    """The turn is at least that old; the mtime (now) would say the session has just written."""
+    monkeypatch.setattr(background, "_SCAN_MAX", MB)
+    main(turn(NOW - 7200), *[event(NOW - 6000 + i) for i in range(5000)])
+    found = background.main_write_at(tmp_path)
+    assert NOW - 6000 < found < NOW - 6000 + 4500
+
+
+def test_a_normal_transcript_costs_one_read_of_its_end(main, tmp_path, monkeypatch):
+    path = main(*[turn(NOW - 9000 + i, size=1000) for i in range(3000)])
+    lines = list(background._lines_backwards(path, reads := []))
+    assert len(lines) == 3001 and len(reads) > 1
+    lazy = background._lines_backwards(path, reads := [])
+    assert json.loads(next(lazy))["timestamp"] == iso(NOW - 9000 + 2999) and reads == [background._CHUNK]
+
+
+@pytest.mark.parametrize("last, finished", [
+    (turn(NOW, message={"stop_reason": "end_turn"}), True),
+    (turn(NOW, "user", toolUseResult={"message": "Report delivered to the caller"}), True),
+    (turn(NOW), False),
+])
+def test_a_finished_agent_is_known_before_a_long_tail(tmp_path, last, finished):
+    path = write(tmp_path / "agent.jsonl", turn(NOW - 60), last, event(NOW, 2 * MB))
+    assert background._finished(path) is finished
+
+
+def test_an_agent_whose_last_turn_is_out_of_reach_counts_as_running(tmp_path, monkeypatch):
+    monkeypatch.setattr(background, "_SCAN_MAX", MB)
+    done = turn(NOW, message={"stop_reason": "end_turn"})
+    assert background._finished(write(tmp_path / "agent.jsonl", done, event(NOW, 3 * MB))) is False
+
+
+@pytest.mark.parametrize("text, lines", [("", []), ("a", ["a"]), ("a\n", ["a"]), ("a\nb", ["b", "a"]), ("\n\na\n\nbcdefg\n", ["bcdefg", "a"])])
+@pytest.mark.parametrize("chunk", [1, 2, 3, 100])
+def test_lines_backwards_at_every_chunk_border(tmp_path, monkeypatch, text, lines, chunk):
+    monkeypatch.setattr(background, "_CHUNK", chunk)
+    (tmp_path / "f").write_text(text)
+    assert [x.decode() for x in background._lines_backwards(tmp_path / "f")] == lines

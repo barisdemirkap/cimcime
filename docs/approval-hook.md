@@ -31,7 +31,7 @@ Blocks, naming the gate (exit 2, reason on stderr):
 Fails closed (blocks with "unverifiable"): invalid hook input, shell parse errors, a command name
 from a variable, glob or substitution (`$CMD push`), a shell or interpreter reading code from a
 pipe (`curl ... | sh`), nesting deeper than 8, any internal error. Also blocks Bash edits of
-`.claude/settings*.json` and of the hook file.
+`.claude/settings*.json`, of the hook file and of the files that name the owner (below).
 
 Allowed without a prompt: everything else, in particular local routine work (`git add/commit/pull`,
 `git push` / `git push origin <branch>`, `gh issue ...`, `gh pr ...`, `gh api` GET calls such as the
@@ -49,6 +49,14 @@ then the `origin` of the checkout the hook runs from. A `cimcime.toml` or remote
 count. When the account is unknown or the file cannot be read, every named repository is blocked. The published
 repository `barisdemirkap/cimcime` is always blocked.
 
+A named repository is read from `-R`/`--repo` in every form gh accepts (`-Rx/y`, `-R=x/y`, `-dR x/y`), from
+`GH_REPO=x/y` in the same command line and from a github.com URL.
+
+An agent may not change that account. Blocked are `cimcime init`, every write to a `cimcime.toml`, `.git/config` or
+`~/.gitconfig` (any program or `>` redirect; use `cat` or `grep` to read one), and `git config`/`git remote` commands
+that change a remote, a URL rewrite or an include. So a setting such as `[models] fable` is also changed by the user.
+The hook acts only inside Claude Code: in a normal terminal `cimcime init owner/name` works as before.
+
 ## Known bypasses (not exhaustive)
 
 - Any file the hook does not read: `bash deploy.sh`, `python publish.py`, `make deploy`, a
@@ -59,6 +67,8 @@ repository `barisdemirkap/cimcime` is always blocked.
   `perl -MLWP`, a language not in the list).
 - Config-driven redirects the hook cannot see: a changed `origin` URL set earlier, `~/.gitconfig`
   aliases, `GIT_SSH_COMMAND`, `PATH` or shell aliases/functions that shadow `git` or `curl`.
+- Other ways to the files that name the owner: a script or inline Python that writes them, a path hidden in a
+  variable or glob, copying or moving a whole folder over them.
 - `curl -K config` style indirection.
 - `gh` flags the parser does not model, `gh api graphql` with a mutation read from a file the
   heuristic misses.

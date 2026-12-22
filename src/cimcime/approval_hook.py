@@ -78,7 +78,7 @@ class ParseError(ValueError):
 @dataclass
 class Cmd:
     words: list[str] = field(default_factory=list)
-    redirs: list[str] = field(default_factory=list)
+    redirs: list[str] = field(default_factory=list)  # file names; one that is only read starts with "<"
     stdin: list[str] = field(default_factory=list)  # heredoc and here-string bodies
 
 
@@ -190,13 +190,14 @@ class _Parser:
             quoted = any(ch in raw for ch in "'\"\\")
             self.pending.append((re.sub(r"['\"\\]", "", raw), strip, quoted, self.cur))
             return
+        read = "<" if c == "<" and nxt != ">" else ""
         while self.i < n and s[self.i] in "<>&|":
             self.i += 1
         self._skip_ws()
         if self.i < n and s[self.i] not in "\n;|&()<>":
             w = self._word()
             if w:
-                self.cur.redirs.append(w)
+                self.cur.redirs.append(read + w)
 
     def _skip_ws(self) -> None:
         while self.i < len(self.s) and self.s[self.i] in " \t":
@@ -353,7 +354,9 @@ _SIMPLE_WRAPPERS = frozenset(
      "command", "setsid", "caffeinate", "unbuffer", "chronic"}
 )
 _UV_VALUE_OPTS = {"--with", "--python", "-p", "--directory", "--project", "--env-file", "--extra", "--group",
-                  "--package", "--with-requirements", "--with-editable", "--index", "-w"}
+                  "--package", "--from", "--with-requirements", "--with-editable", "--index", "-w"}
+
+_OPT_VALUES["uvx"] = _UV_VALUE_OPTS
 
 
 def _positionals(args: list[str], value_opts: set[str] | frozenset[str] = frozenset()) -> list[str]:
@@ -413,7 +416,7 @@ def _runner_rest(base: str, args: list[str]) -> list[str] | None:
     if base == "uv" and pos[:2] == ["tool", "run"]:
         return _skip_after(args, "run")
     if base in {"uvx", "npx", "bunx", "pnpx"}:
-        return _skip_opts("x", args) if base != "npx" else _skip_npx(args)
+        return _skip_opts("uvx" if base == "uvx" else "x", args) if base != "npx" else _skip_npx(args)
     if base in {"pnpm", "yarn"} and pos[:1] in (["dlx"], ["exec"]):
         return _skip_after(args, pos[0])
     if base == "npm" and pos[:1] in (["exec"], ["x"]):
@@ -438,6 +441,7 @@ def _skip_npx(args: list[str]) -> list[str]:
 
 def check(command: str) -> Verdict | None:
     """Return a Verdict if the command crosses an approval gate (or cannot be verified), else None."""
+    _GH_REPO.clear()
     try:
         cmds = parse(command)
     except ParseError as exc:
@@ -445,7 +449,11 @@ def check(command: str) -> Verdict | None:
     return _check_cmds(cmds, 0)
 
 
+_GH_REPO: list[str] = []  # what the command being checked sets GH_REPO to: gh writes there as with `-R`
+
+
 def _check_cmds(cmds: list[Cmd], depth: int) -> Verdict | None:
+    _GH_REPO.extend(w.partition("=")[2] for c in cmds for w in c.words if w.startswith(("GH_REPO=", "GH_REPO+=")))
     for c in cmds:
         v = _check_words(list(c.words), c.redirs, c.stdin, depth)
         if v:
@@ -465,6 +473,8 @@ def _check_string(text: str, depth: int) -> Verdict | None:
 def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: int) -> Verdict | None:
     if depth > MAX_DEPTH:
         return _unverifiable("nesting too deep")
+    if any(_SETTINGS_PATH.search(f) for f in redirs if not f.startswith("<")):
+        return _TAMPER  # whatever writes there: `cat > file`, `(...) > file`
     words = _strip_prefix(words)
     if not words:
         return None
@@ -568,11 +578,26 @@ _NET_CODE = re.compile(
 )
 
 
+def _own_cli_args(args: list[str]) -> list[str]:
+    """What Cimcime's own command line gets from `python -Im cimcime.cli ...`, `-mcimcime.cli` or its file name."""
+    for i, a in enumerate(args):
+        m = re.fullmatch(r"-[A-Za-ln-z]*m(.*)", a)
+        if m and (m.group(1) or "".join(args[i + 1 : i + 2])) == "cimcime.cli":
+            return args[i + (1 if m.group(1) else 2) :]
+        if re.search(r"(^|/)cimcime/cli\.py$", a):
+            return args[i + 1 :]
+    return []
+
+
 def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Verdict | None:
     if base == "python" and "-m" in args:
         i = args.index("-m")
         if i + 1 < len(args):
             return _check_words(args[i + 1 :], [], stdin, depth + 1)
+    if base == "python":
+        v = _cimcime(_own_cli_args(args), stdin)
+        if v:
+            return v
     code = list(stdin)
     for i, a in enumerate(args):
         if a in _INLINE_FLAGS and i + 1 < len(args):
@@ -590,10 +615,22 @@ def _interpreter(base: str, args: list[str], stdin: list[str], depth: int) -> Ve
     return None
 
 
-_SETTINGS_PATH = re.compile(r"\.claude/(settings[^/\s]*\.json|hooks/)|(^|/)approval_hook\.py$")
+# The files that say whose repositories are routine (`_owner`): the user's cimcime.toml, and the git config that holds
+# or rewrites the `origin` of the checkout. A path, not a sentence that ends in one.
+_OWNER_FILE = (r"(?i:(^(-\w)?|[/=\\])(cimcime\.toml|\.git/config(\.worktree)?|\.gitconfig|\.config/git/config)$"
+               r"|\$\{?CIMCIME_CONFIG\}?$)")
+_OWNER_PATH = re.compile(_OWNER_FILE)
+_SETTINGS_PATH = re.compile(r"\.claude/(settings[^/\s]*\.json|hooks/)|(^|/)approval_hook\.py$|" + _OWNER_FILE)
 _READONLY_FOR_TAMPER = frozenset(
     "cat less more head tail grep egrep fgrep rg ls diff cmp jq wc file stat bat python pytest cimcime".split()
 )
+
+
+# These only read or print what they are given; what they are redirected to is checked before.
+_OWNER_PATH_READERS = frozenset({"test", "echo", "printf", "find", "for"})
+_FIND_WRITES = ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls")
+_TAMPER = _v(None, "guard-tamper", "This command touches Claude Code settings, the approval hook itself or the files that say whose "
+             "repositories are routine (cimcime.toml, git config), which the guard protects. Reading them with `cat` is fine.")
 
 
 def _tamper(base: str, args: list[str], redirs: list[str]) -> Verdict | None:
@@ -603,9 +640,19 @@ def _tamper(base: str, args: list[str], redirs: list[str]) -> Verdict | None:
         "diff", "log", "show", "status", "blame", "grep", "ls-files"
     ):
         return None
-    if any(_SETTINGS_PATH.search(w) for w in [*args, *redirs]):
-        return _v(None, "guard-tamper", "This command touches Claude Code settings or the approval hook itself, which the guard protects.")
-    return None
+    found = [w for w in [*args, *(f.removeprefix("<") for f in redirs)] if _SETTINGS_PATH.search(w)]
+    if base == "git" and _positionals(args, {"-C", "-c"})[:1] == ["check-ignore"] or (
+        base in _OWNER_PATH_READERS and not any(a in _FIND_WRITES for a in args)
+    ):
+        found = [w for w in found if not _OWNER_PATH.search(w)]
+    return _TAMPER if found else None
+
+
+def _cimcime(args: list[str], stdin: list[str]) -> Verdict | None:
+    if args[:1] != ["init"] or any(a in ("-h", "--help") for a in args):
+        return None
+    return _v(None, "owner-change", "`cimcime init` sets whose GitHub repositories count as the owner's, so an agent may not run it. "
+              "The user runs it himself in a normal terminal, outside Claude Code: `cimcime init owner/name`.")
 
 
 def _git(args: list[str], stdin: list[str]) -> Verdict | None:
@@ -614,7 +661,7 @@ def _git(args: list[str], stdin: list[str]) -> Verdict | None:
         a = args[i]
         if a in ("-c", "--config-env") and i + 1 < len(args):
             val = args[i + 1].lower()
-            if re.match(r"(alias\.|.*pushurl|url\..*insteadof|remote\..*\.url)", val):
+            if re.match(r"(alias\.|.*pushurl|url\..*insteadof|remote\..*\.url|include(if\..*)?\.path)", val):
                 return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Per-command git config that aliases commands or retargets a remote.")
             i += 2
         elif a in ("-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--super-prefix"):
@@ -633,8 +680,14 @@ def _git(args: list[str], stdin: list[str]) -> Verdict | None:
         if pos[:1] and pos[0] in ("add", "set-url", "rename", "remove", "rm"):
             return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Changing a git remote can redirect pushes to the public mirror or another repo.")
     if sub == "config" and not any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp") for a in rest):
-        for a in _positionals(rest):
-            if re.match(r"(?i)(alias\.|.*\.(push)?url$|url\..*insteadof)", a):
+        pos = _positionals(rest)
+        if any(a in ("-e", "--edit") for a in rest) or pos[:1] == ["edit"]:
+            return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Editing the whole git config can change a remote.")
+        section = any(a in ("--rename-section", "--remove-section") for a in rest) or pos[:1] in (["rename-section"], ["remove-section"])
+        for a in pos:
+            if re.match(r"(?i)(alias\.|.*\.(push)?url$|url\..*insteadof|include(if\..*)?\.path$)", a) or (
+                section and re.match(r"(?i)(remote|url|include|includeif)(\.|$)", a)
+            ):
                 return _v(ActionType.PRODUCTION_DEPLOY, "git-retarget", "Setting a git alias or remote URL can hide or redirect a push.")
     return None
 
@@ -672,6 +725,27 @@ def _owner() -> str | None:
         return None
 
 
+_GH_VALUE_FLAGS = frozenset("ABDFHLOSTbinqt")  # short flags that take a value in every issue/pr/release/label/project command
+
+
+def _gh_repos(args: list[str]) -> list[str]:
+    """Every repo the command names: GH_REPO, `-R x`, `--repo x`, `--repo=x`, `-Rx`, `-R=x` and, after short flags
+    that may be switches, `-dR x`, `-dRx`. In `-tRelease` the R belongs to the title."""
+    out = list(_GH_REPO)
+    for i, a in enumerate(args):
+        following = args[i + 1 : i + 2]
+        if a == "--repo":
+            out += following
+        elif a.startswith("--repo="):
+            out.append(a.split("=", 1)[1])
+        elif (m := re.fullmatch(r"-([A-Za-z]*?)R(=?)(\S*)", a)) and not _GH_VALUE_FLAGS & set(m.group(1)):
+            if not m.group(2) and not m.group(3):
+                out += following
+            elif any(ch in m.group(3) for ch in ("/", "$", SUB)):
+                out.append(m.group(3))
+    return [r for r in out if r]
+
+
 def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
     pos = _positionals(args, {"-R", "--repo", "--hostname"})
     group = pos[0] if pos else ""
@@ -692,16 +766,10 @@ def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
         if (method in _GH_WRITE_METHODS) or (method is None and has_fields):
             return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-api-write", "A non-GET GitHub API call changes remote state (use `gh issue`/`gh pr` for routine work).")
         return None
-    repo_opt = None
-    for i, a in enumerate(args):
-        if a in ("-R", "--repo") and i + 1 < len(args):
-            repo_opt = args[i + 1]
-        elif a.startswith("--repo="):
-            repo_opt = a.split("=", 1)[1]
-    candidates = [repo_opt] if repo_opt else []
-    candidates += [m.group(1) for a in args for m in re.finditer(r"github\.com/([^/\s]+)/", a)]
-    if any(PUBLIC_MIRROR.search(a) for a in args) and verb not in _GH_READ:
+    candidates = _gh_repos(args)
+    if any(PUBLIC_MIRROR.search(a) for a in [*args, *candidates]) and verb not in _GH_READ:
         return _v(ActionType.PRODUCTION_DEPLOY, "gh-public-mirror", "Writing to the public mirror repo is done only by the ADR-0014 CI workflow.")
+    candidates += [m.group(1) for a in args for m in re.finditer(r"(?i)github\.com(?::\d*)?/+([^/\s]+)/", a)]
     if verb not in _GH_READ and group in ("issue", "pr", "release", "label", "project"):
         mine = _owner() if candidates else None
         for c in candidates:
@@ -934,6 +1002,7 @@ _RULES: dict = {
     "httpie": _httpie, "nc": _netcat, "ncat": _netcat, "netcat": _netcat, "socat": _netcat, "telnet": _netcat,
     "sendmail": _mail, "mail": _mail, "mailx": _mail, "mutt": _mail, "msmtp": _mail, "ssmtp": _mail, "swaks": _mail,
     "s-nail": _mail, "osascript": _osascript, "launchctl": _launchctl, "systemctl": _systemctl, "svc.sh": _svc,
+    "cimcime": _cimcime, "cimcime.cli": _cimcime,
     "scp": _remote_copy, "rsync": _remote_copy, "sftp": _remote_copy,
 }
 for _b in _PUBLISH:

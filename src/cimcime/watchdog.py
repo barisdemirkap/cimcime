@@ -44,6 +44,7 @@ STARTS_WINDOW_S = 1800
 STARTS_SPREAD_S = 600
 PASS_GAP_S = 180  # the watchdog runs every minute: a longer gap means it (or the Mac) was not running
 KICKSTARTS_MAX = 3  # kickstarts of a job without a PID per outage, then one per NO_CLAUDE_RETRY_S
+GAP_RETRY_S = 600  # a notice of a gap that could not be sent is tried again after this long, not every minute
 LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
 LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
@@ -509,11 +510,17 @@ def run_once() -> str:
         state_file.write_text(json.dumps(state), encoding="utf-8")
 
     else:
-        if un and token and gap_is_new(un, state, "gap_told") and decide(un.age_min, un.key, state)[0]:
-            send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
+        tried = _number(state.get("gap_tried_at"))
+        waits = tried is not None and 0 <= now - tried < GAP_RETRY_S
+        if un and token and not waits and gap_is_new(un, state, "gap_told") and decide(un.age_min, un.key, state)[0]:
+            sent = send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
                        f"arrived (about {un.age_min} min ago). If you sent something without an answer, please send it again.")
-            note_gap(un, state, "gap_told")
-            stuck = "alerted-gap"
+            if sent:
+                note_gap(un, state, "gap_told")
+                state.pop("gap_tried_at", None)
+            else:
+                state["gap_tried_at"] = now
+            stuck = "alerted-gap" if sent else "gap-alert-failed"
             state_file.write_text(json.dumps(state), encoding="utf-8")
         try:
             key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"

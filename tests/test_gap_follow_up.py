@@ -165,6 +165,36 @@ def test_the_owner_hears_of_a_gap_once_even_after_another_alert():
     assert watchdog.gap_is_new(watchdog.Unanswered("-2", "gap:-2:11-13", 60), state, "told")
 
 
+def test_a_gap_notice_that_was_not_sent_is_tried_again_later(db, tmp_path, monkeypatch):
+    """Telegram is down: not told, so not marked as told, and no attempt every minute either."""
+    from cimcime import rotation
+
+    monkeypatch.setenv("CIMCIME_DATA_DIR", str(tmp_path / "data"))
+    MessageLog(db).log("1", Direction.OUTBOUND, "r", "14", (datetime.now(timezone.utc) - timedelta(minutes=60)).isoformat())
+    attempts, clock, online = [], [NOW.timestamp()], [False]
+    monkeypatch.setattr(watchdog.time, "time", lambda: clock[0])
+    monkeypatch.setattr(watchdog.service, "is_running", lambda: True)
+    monkeypatch.setattr(watchdog, "read_token", lambda: "t")
+    monkeypatch.setattr(watchdog, "owner_chat_id", lambda: "1")
+    monkeypatch.setattr(watchdog, "activity_files", lambda outs: [])
+    monkeypatch.setattr(rotation, "terminal_logs", lambda: [])
+    monkeypatch.setattr(watchdog, "send_alert", lambda *a: attempts.append(clock[0]) or online[0])
+
+    def minutes(n):
+        lines = []
+        for _ in range(n):
+            clock[0] += 60
+            lines.append(watchdog.run_once().split("stuck=")[1].split()[0])
+        return lines
+
+    assert minutes(1) == ["gap-alert-failed"]
+    assert minutes(9) == ["none"] * 9 and len(attempts) == 1
+    assert minutes(21).count("gap-alert-failed") == 3 and len(attempts) == 4
+    online[0] = True
+    lines = minutes(30)
+    assert lines.count("alerted-gap") == 1 and set(lines) == {"alerted-gap", "none"} and len(attempts) == 5
+
+
 # -- S2: a gap without a time ----------------------------------------------------------------------------
 
 def test_a_gap_before_an_own_notice_gets_older(db, monkeypatch):

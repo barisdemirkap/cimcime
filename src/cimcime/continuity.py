@@ -3,8 +3,9 @@
 When due work sits in the queue and the channel session is idle, restart the session so a fresh
 one runs its startup protocol (`unanswered-messages`, then `queue next`). All of these must hold:
 queue not paused; a due item exists; no unanswered owner message (the watchdog owns that case);
-the service is running; terminal AND transcript idle >= IDLE_MIN (any activity = busy = never
-restart, running background agents must not be killed); usage verdict normal/watch and fresh;
+the service is running; transcripts (subagents included) idle >= IDLE_MIN, and the terminal too, but
+output there without a transcript write counts for TERMINAL_BUSY_MIN only (a hung call keeps its spinner
+running); any activity = busy = never restart, running background agents must not be killed; usage verdict normal/watch and fresh;
 a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
 cooldowns (1 per 20 min, 30 per 24 h, and 10 min for a new session to show activity).
 Before a nudge restarts the session, a fresh handoff brief is stored (the `cimcime handoff` path), so
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -30,6 +32,10 @@ from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
 
 IDLE_MIN = 10
+# Terminal output alone means busy until this long after the last transcript write. The longest legitimate
+# silence is one foreground Bash call, 10 min at most (its result is a transcript write); the rest is margin.
+# Override: CIMCIME_TERMINAL_BUSY_MIN or [continuity] terminal_busy_min in cimcime.toml.
+TERMINAL_BUSY_MIN = 15.0
 STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
 DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
@@ -128,6 +134,18 @@ def newest_activity(files: list[Path]) -> float | None:
         except OSError:
             continue
     return max(mt) if mt else None
+
+
+def terminal_busy_min() -> float:
+    """TERMINAL_BUSY_MIN or its override; a value that is not a finite number >= 0 keeps the default."""
+    from cimcime.config import load_config
+
+    try:
+        value = os.environ.get("CIMCIME_TERMINAL_BUSY_MIN") or load_config()["continuity"]["terminal_busy_min"]
+        minutes = float(value)
+    except (OSError, ValueError, TypeError, KeyError):
+        return TERMINAL_BUSY_MIN
+    return minutes if math.isfinite(minutes) and minutes >= 0 else TERMINAL_BUSY_MIN
 
 
 def _default_activity_files() -> list[Path]:
@@ -292,12 +310,11 @@ STALL_EXEMPT_REASONS = {"unanswered-owner-message", "service-not-running"}
 
 
 def _session_busy(reason: str, trace: dict) -> bool:
-    """The session showed activity within IDLE_MIN. With a stale usage verdict _decide logs
+    """A transcript was written within IDLE_MIN; terminal output alone does not count (a hung call's spinner
+    would hold the stall clock back forever). With a stale usage verdict _decide logs
     `usage-unknown` below STALE_USAGE_IDLE_MIN, but under IDLE_MIN that session is just as busy."""
-    if reason.split()[0] == "busy":
-        return True
-    idle = trace.get("_idle_min")
-    return reason.startswith("usage-unknown") and idle is not None and idle < IDLE_MIN
+    idle = trace.get("_transcript_idle_min")
+    return idle is not None and idle < IDLE_MIN and (reason.split()[0] == "busy" or reason.startswith("usage-unknown"))
 
 
 def _alarm_gap_open(state: dict, now: float) -> bool:
@@ -583,12 +600,22 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
         if inferred == "defer":  # like stop_dev: skip and re-evaluate next pass; the queue is never touched
             return "skip", f"usage-unknown inferred=defer until={_iso(until)}"
         stale_ok = inferred == "stale"
-    newest = newest_activity(activity_files())
+    files = activity_files()
+    newest, transcript = newest_activity(files), newest_activity([f for f in files if f.suffix == ".jsonl"])
     if newest is None:
         return "skip", "no-activity-data"
+    terminal_idle = (now - newest) / 60
+    if transcript is not None:
+        transcript_idle = (now - transcript) / 60
+        trace["_transcript_idle_min"] = transcript_idle  # exact value for the stall alarm; not logged
+        if transcript_idle >= terminal_busy_min():
+            newest = transcript
     idle_min = (now - newest) / 60
     trace["idle_min"] = f"{idle_min:.0f}"
-    trace["_idle_min"] = idle_min  # exact value for the stall alarm; not logged
+    if transcript is not None and idle_min < transcript_idle:  # busy on terminal output alone
+        trace["transcript_idle_min"] = f"{transcript_idle:.0f}"
+    elif terminal_idle < idle_min:  # output goes on, but nothing has been written for too long: a hung turn
+        trace["terminal_idle_min"] = f"{terminal_idle:.0f}"
     if idle_min < (STALE_USAGE_IDLE_MIN if stale_ok else IDLE_MIN):
         return "skip", f"busy idle_min={idle_min:.0f}" if not stale_ok else f"usage-unknown idle_min={idle_min:.0f}"
     last = max([*nudges, *other_restarts], default=None)  # any restart starts grace and cooldown

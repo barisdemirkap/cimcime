@@ -37,6 +37,11 @@ repo = "owner/name"   # GitHub repo that holds the tracked issues
 # mode = "compact"
 # hard_tokens = 190000
 
+# Continuity driver: how long after the last transcript write terminal output alone still counts as a busy
+# session (default 15; one foreground Bash call can be silent for 10). Env override: CIMCIME_TERMINAL_BUSY_MIN.
+# [continuity]
+# terminal_busy_min = 15
+
 # Repeated-job scripts (script audit 2026-12-08). `deploy-verify` and `verify-work --live` compare this
 # checkout (default: the repo the cimcime package runs from). `health` checks every non-vendor LaunchAgent;
 # include/exclude narrow it by label prefix.

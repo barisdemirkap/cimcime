@@ -91,3 +91,11 @@ above are updated. The 85 % watch threshold and learning ceiling are unchanged.
 
 The stop only refuses new work. Agents already running can use more than the remaining 2 %, so start no large job
 from about 95 %. This is a working rule for the session, not enforced by code.
+
+## Addendum 2026-12-22: terminal output alone is busy for 15 minutes only
+
+A tool call that never returns keeps its spinner writing to the terminal, so a hung turn looked busy forever.
+Without a transcript write (subagents' transcripts count), terminal output now keeps the session busy for
+`TERMINAL_BUSY_MIN` = 15 minutes: one foreground Bash call can be silent for 10, the rest is margin. After that the
+driver nudges. Only transcript writes hold back the stall alarm's clock. `CIMCIME_TERMINAL_BUSY_MIN` or
+`[continuity] terminal_busy_min` changes the limit; an MCP call or a script that is legitimately silent for longer needs it.

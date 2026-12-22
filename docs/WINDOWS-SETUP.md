@@ -3,6 +3,9 @@
 This guide sets up Cimcime on Windows 10 or 11 for someone who is not a developer. It is written
 **for Claude Code to follow together with the user**, one step at a time, and people can read it too.
 
+**Not yet tried on a real Windows computer.** We have no record of anyone running the steps below on
+Windows, and the automated tests run only on macOS. If a step behaves differently, stop and report it.
+
 How a new user starts (also at the top of the README's Windows section):
 
 1. Open **PowerShell** from the Start menu. A normal window, **not** "Run as Administrator".
@@ -136,8 +139,15 @@ cimcime init <user>/cimcime-state
 This step is required: without `cimcime init`, Cimcime falls back to the repository it was cloned
 from, which belongs to someone else.
 
-Optional, ask first because it creates about a hundred issues in that repository:
-`cimcime seed --dry-run`, show the summary, then `cimcime seed`.
+Then set the working mode, so that Cimcime only works when asked (this cannot be undone for this
+repository):
+
+```sh
+cimcime set-phase runtime
+```
+
+`cimcime seed` (about a hundred study-topic issues) is not needed. It also does not work with the
+installed command; it only runs inside the code folder as `uv run cimcime seed`.
 
 ## Step 7. Check everything
 
@@ -161,8 +171,9 @@ Tell them, briefly:
 
 - Claude Code asks before running commands or changing files. Read the question; choose "Yes" for one
   time. Use "don't ask again" only for things that clearly only read information.
-- In its first phase Cimcime researches about a hundred topics on its own. That uses the user's
-  Claude plan limits. Press `Esc` to interrupt at any time.
+- Cimcime only works when asked. Work uses the user's Claude plan limits. Press `Esc` to interrupt
+  at any time.
+- At the first start, say: "I am a new user, not the original author. Answer me in English."
 - Permissions and safety are explained in [PERMISSIONS.md](PERMISSIONS.md).
 - Not recommended for a first install: `cimcime service install` (always-on mode) and the Telegram bridge.
 

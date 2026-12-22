@@ -4,6 +4,10 @@
 the ADR-0001 approval gates on agent shell commands. It is a **guard against model mistakes, not a
 security boundary**: it stops honest errors, not a determined same-user process.
 
+**If you are not the project owner:** the owner's GitHub account name is written into the hook
+(`OWNER` in `src/cimcime/approval_hook.py`), so it also blocks `gh issue` and `gh pr` writes in your
+own repositories, including Cimcime's to-do list. Change that name to yours before you install it.
+
 ## Install (owner step)
 
 Cimcime does not edit live settings. Merge the `hooks` block from

@@ -35,7 +35,11 @@ user's permission.
 ## Usage limits
 Use `cimcime usage-check` rather than any cached number; stale data (older than 15 minutes) is reported as `unknown`, and large jobs should wait for a fresh reading.
 
-## Owner-only settings live in settings.local.json (action needed before merging the least-privilege change)
+## The project owner's own settings (other users can skip this section)
+
+Only the optional Telegram reply hook below is useful to other users (README, "Telegram").
+
+### Owner-only settings live in settings.local.json (action needed before merging the least-privilege change)
 The shared `.claude/settings.json` is least-privilege for every user (see [PERMISSIONS.md](PERMISSIONS.md)).
 Everything specific to the owner's always-on Mac moved to `.claude/settings.owner.example.json`:
 `Bash(launchctl:*)`, the actions-runner `svc.sh` rules, `mcp__claude-in-chrome__*`, and the

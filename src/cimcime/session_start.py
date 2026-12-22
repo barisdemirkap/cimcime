@@ -35,11 +35,22 @@ def _cut(text: str | None, n: int) -> str:
     return text if len(text) <= n else text[:n] + "..."
 
 
+NO_TELEGRAM = "Telegram is not set up"
+
+
+def _telegram_set_up() -> bool:
+    from cimcime import watchdog
+
+    return watchdog.ACCESS_FILE.exists()
+
+
 def _unanswered(chat_id: str | None, limit: int) -> dict:
     from cimcime import arrivals
     from cimcime.message_log import MessageLog, default_path
 
     if not chat_id:
+        if not _telegram_set_up():
+            return {"chat_id": None, "skipped": NO_TELEGRAM}
         return {"chat_id": None, "error": "no chat id given and no allowlisted Telegram chat found"}
     arrivals.ingest_quietly()  # what reached the previous session but was never logged
     msgs = MessageLog(default_path()).unanswered(chat_id, limit)
@@ -84,6 +95,8 @@ def _recent_messages(chat_id: str | None, limit: int = FULL_MESSAGES) -> dict:
     from cimcime.message_log import MessageLog, default_path
 
     if not chat_id:
+        if not _telegram_set_up():
+            return {"skipped": NO_TELEGRAM}
         return {"error": "no chat id given and no allowlisted Telegram chat found"}
     return {"chat_id": chat_id, "messages": [
         {"dir": "in" if m.direction.value == "inbound" else "out", "message_id": m.message_id,
@@ -127,7 +140,9 @@ def gather(chat_id: str | None, limit: int = 50, full: bool = False) -> tuple[di
 def render(out: dict) -> str:
     lines: list[str] = []
     u = out["unanswered"]
-    if u.get("error"):
+    if u.get("skipped"):
+        lines.append(f"== unanswered messages: skipped ({u['skipped']})")
+    elif u.get("error"):
         lines.append(f"== unanswered messages: unavailable ({u['error']})")
     else:
         lines.append(f"== unanswered messages (chat {u['chat_id']}): {len(u['messages'])}, oldest first")
@@ -159,7 +174,9 @@ def render(out: dict) -> str:
         lines.append("== queue next: nothing claimed (" + ("queue paused" if n["paused"] else "no item due") + ")")
     if "recent_messages" in out:
         r = out["recent_messages"]
-        if r.get("error"):
+        if r.get("skipped"):
+            lines.append(f"== recent messages: skipped ({r['skipped']})")
+        elif r.get("error"):
             lines.append(f"== recent messages: unavailable ({r['error']})")
         else:
             lines.append(f"== recent messages: last {len(r['messages'])}, oldest first (cut at {MESSAGE_CHARS} chars)")

@@ -1,18 +1,163 @@
 # Cimcime
 
-Cimcime is an autonomous **forward-deployed-engineer (FDE) agent system** built on
-[Claude Code](https://claude.com/claude-code). It first teaches itself the FDE skillset from
-[roadmap.sh](https://roadmap.sh/forward-deployed-engineer), then does FDE-style work when you ask it
-to, either from a terminal session or from your phone over Telegram.
+Cimcime is an assistant built on [Claude Code](https://claude.com/claude-code) that does
+forward-deployed-engineer work (understanding a problem, then building and checking a solution) when
+you ask it. It keeps its to-do list as issues in a private GitHub repository of yours, and it asks you
+before it deploys to production, contacts other people or spends money. You talk to it in a terminal,
+and later, if you like, from Telegram on your phone.
 
-It runs on **macOS, Linux and Windows**.
+It is made for **macOS and Windows**, and also has Linux support. Windows has had much less real use
+than macOS.
+
+**New here? Follow [Quick start](#quick-start-first-install-7-steps) from top to bottom.** If someone is
+helping you, they can use [docs/FIRST-INSTALL-CHECKLIST.md](docs/FIRST-INSTALL-CHECKLIST.md).
+
+## What you need
+
+| You need | Notes |
+|---|---|
+| A paid Claude plan (Pro or Max), or an Anthropic API account | Cimcime runs on Claude Code and uses your usage limits or your API credit. Check current prices on anthropic.com. |
+| A free GitHub account | https://github.com/signup |
+| git | macOS: run `xcode-select --install`. Windows: see step 1. |
+| GitHub CLI `gh` | https://cli.github.com (macOS with Homebrew: `brew install gh`) |
+| Claude Code `claude` | https://claude.com/claude-code |
+| [uv](https://docs.astral.sh/uv) and Python 3.11+ | The Cimcime installer gets both if they are missing. |
+| About 150 MB of free disk | For Cimcime, uv, Python and the code folder. git, `gh` and Claude Code are extra. |
+
+You do **not** need Telegram, a server or an administrator account for Cimcime itself. The installers
+of git or `gh` may ask for your computer password.
+
+## Quick start (first install, 7 steps)
+
+1. **Install git, `gh` and Claude Code** with the links above. Start `claude` once and sign in with
+   your own account, then type `/exit`.
+
+   Windows: open a normal PowerShell window (not "Run as Administrator") and run:
+
+   ```powershell
+   winget install --id Git.Git -e --source winget
+   winget install --id GitHub.cli -e --source winget
+   irm https://claude.ai/install.ps1 | iex
+   ```
+
+   If you would rather have Claude walk you through the whole Windows setup, use
+   [docs/WINDOWS-SETUP.md](docs/WINDOWS-SETUP.md) instead of the steps below.
+
+2. **Install the `cimcime` command.**
+
+   macOS / Linux:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.sh | sh
+   ```
+
+   Windows:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.ps1 | iex
+   ```
+
+   Then open a **new** terminal window. If `cimcime` is not found, run `uv tool update-shell` and
+   open a new window again.
+
+3. **Sign in to GitHub** (choose GitHub.com, HTTPS, "Login with a web browser"):
+
+   ```sh
+   gh auth login
+   ```
+
+4. **Create your own repository** for Cimcime's to-do list and tell Cimcime about it (replace
+   `YOU` with your GitHub user name):
+
+   ```sh
+   gh repo create cimcime-state --private
+   cimcime init YOU/cimcime-state
+   ```
+
+   Do not skip `cimcime init`. Without it, Cimcime uses the repository its code was downloaded from,
+   which is not yours.
+
+5. **Check the install.**
+
+   ```sh
+   cimcime doctor
+   ```
+
+   "Green" means **no `FAIL` line**. `WARN` lines are optional extras and are normal on a new install.
+
+6. **Download the code folder and choose the working mode.** The agents and skills live in this
+   folder, so you need it even though the command is already installed.
+
+   ```sh
+   cd ~
+   git clone https://github.com/barisdemirkap/cimcime
+   cd cimcime
+   cimcime set-phase runtime
+   ```
+
+   `runtime` means Cimcime only works when you ask. The other mode, `learning`, is how the project
+   first studied the subject; the notes are already in `docs/topics/`, so you do not need it. This
+   choice cannot be undone for this repository.
+
+7. **Start it** (from inside the `cimcime` folder):
+
+   ```sh
+   claude --agent cimcime
+   ```
+
+   Claude Code asks whether you trust the folder; answer yes. Then tell it, for example:
+
+   > I am a new user, not the original author of this project. Answer me in English. I have not set up
+   > Telegram. My project is in the folder ... and I want help with ...
+
+   Claude Code asks before running commands or changing files. Read each question before you answer.
+   Press `Esc` to interrupt, type `/exit` to stop.
+
+## Installed command or code folder?
+
+- **The installed `cimcime` command is enough for:** `doctor`, `init`, `get-phase`, `set-phase`,
+  `usage-check`, `queue`, `service`.
+- **You need the code folder for:** starting Cimcime with `claude --agent cimcime` (agents and skills),
+  `cimcime seed` and `cimcime phase-check` (they read files from `docs/`; run them as
+  `uv run cimcime seed` inside the folder), the approval hook and the Telegram setup.
+
+To update later: run `git pull` in the folder, and run step 2 again.
+
+## Telegram (optional, do this later)
+
+Do this only after the steps above work. Use **your own** bot; never share a bot or its token.
+These steps follow the Telegram plugin's own commands; they were not re-run for this page.
+
+1. Install [bun](https://bun.sh) (the plugin needs it).
+2. In Telegram, open **@BotFather**, send `/newbot` and copy the token. The token is a password: do
+   not paste it into a chat, an issue or a file in the code folder.
+3. In a terminal: `claude plugin install telegram@claude-plugins-official`.
+4. Start `claude`, run `/telegram:configure <your token>`, then `/exit`.
+5. In the `cimcime` folder, start:
+   `claude --agent cimcime --channels plugin:telegram@claude-plugins-official`
+6. Send any message to your bot. It answers with a pairing code. In the Claude window run
+   `/telegram:access pair <code>`, then `/telegram:access policy allowlist` so nobody else can use it.
+7. macOS / Linux: to let Cimcime record its own replies, create `.claude/settings.local.json` in the
+   folder with the `hooks` > `PostToolUse` block (only that block) from
+   `.claude/settings.owner.example.json`.
+
+Only one running Claude session can receive a bot's messages. If the bot stops answering, close your
+other Claude Code windows and start the command from step 5 again.
+
+### Always-on mode (not for your first week)
+
+`cimcime service install` (then `status`, `restart`, `uninstall`) keeps a session and a watchdog
+running in the background. It needs Telegram set up first. Nobody sits at that session to answer
+permission questions, so read [docs/PERMISSIONS.md](docs/PERMISSIONS.md) and
+[docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) before you use it. On Windows it is experimental.
 
 ## How it works
 
 - **Three-level agent hierarchy** (ADR-0002/0008): the `cimcime` orchestrator dispatches
   category-agents; each category-agent dispatches its own topic-agents. Never sideways.
-- **Two phases** (ADR-0003): *Learning* (autonomously research all 97 roadmap topics) and then
-  *Runtime* (act only when asked).
+- **Two phases** (ADR-0003): *Learning* (research all 97
+  [roadmap.sh](https://roadmap.sh/forward-deployed-engineer) topics) and then *Runtime* (act only when
+  asked). A new user starts in Runtime (install step 6).
 - **Three approval gates** (ADR-0001): Cimcime works autonomously except for production deploys,
   real third-party communication, and real spend/account changes. Those always ask you first.
 - **State lives in GitHub** (ADR-0004): issues track every topic and category; study notes are plain
@@ -20,81 +165,6 @@ It runs on **macOS, Linux and Windows**.
 - **A board of five personas** (ADR-0013) audits significant decisions before they are proposed to you.
 - **Optional Telegram bridge** (ADR-0009): talk to Cimcime from your phone via Claude Code's
   `telegram` channel plugin.
-
-## Requirements
-
-| Tool | Why | Install |
-|---|---|---|
-| git | clone and version | https://git-scm.com |
-| GitHub CLI `gh` (logged in) | issue-based state store | https://cli.github.com, then `gh auth login` |
-| Claude Code `claude` | runs the agents | https://claude.com/claude-code |
-| Python 3.11+ and [uv](https://docs.astral.sh/uv) | the `cimcime` CLI (the installer sets up uv for you) | |
-
-## Quick start
-
-**macOS / Linux**
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.sh | sh
-```
-
-**Windows (guided by Claude, no developer experience needed)**
-
-Open PowerShell (a normal window, not "Run as Administrator") and install Git and Claude Code from
-their official sources:
-
-```powershell
-winget install --id Git.Git -e --source winget
-irm https://claude.ai/install.ps1 | iex
-```
-
-Open a new PowerShell window, run `claude`, sign in with your Claude account, and paste:
-
-> Set up Cimcime for me following https://raw.githubusercontent.com/barisdemirkap/cimcime/master/docs/WINDOWS-SETUP.md
-
-Claude explains every step and asks before each install. Details: [docs/WINDOWS-SETUP.md](docs/WINDOWS-SETUP.md).
-
-**Windows (PowerShell installer, if you prefer to do it yourself)**
-
-```powershell
-irm https://raw.githubusercontent.com/barisdemirkap/cimcime/master/install.ps1 | iex
-```
-
-It offers to install missing git, gh and uv with winget (asking first) and refuses to run as Administrator.
-
-**Or manually, on any OS**
-
-```sh
-uv tool install git+https://github.com/barisdemirkap/cimcime
-```
-
-Then:
-
-```sh
-cimcime doctor                      # verify git, gh, claude are installed and logged in
-cimcime init <your-user>/<your-repo>  # the GitHub repo that tracks Cimcime's issues
-```
-
-Clone the repo and open Claude Code in it, then invoke the `cimcime` agent:
-
-```sh
-git clone https://github.com/barisdemirkap/cimcime && cd cimcime
-claude --agent cimcime
-```
-
-It checks its phase and acts accordingly. The repo's `.claude/agents/` and `.claude/skills/` are
-what make the agents available, so run Claude Code from the checkout.
-
-## Always-on mode and Telegram (optional)
-
-```sh
-cimcime service install     # launchd (macOS), systemd --user (Linux), Task Scheduler (Windows)
-cimcime service status | restart | uninstall
-```
-
-This keeps a persistent Cimcime session alive plus a watchdog that restarts it if it gets stuck.
-To reach it from Telegram, create a bot with @BotFather and pair it with Claude Code's
-`telegram` channel plugin (see `docs/adr/0009-telegram-bridge-via-claude-code-channels.md`).
 
 ## Configuration
 
@@ -106,7 +176,7 @@ personal configuration is never committed.
 
 ## CLI cheatsheet
 
-`cimcime phase-check`, `get-phase`, `set-phase`, `category-status <cat>`, `category-rollup <cat>`,
+`cimcime phase-check`, `get-phase`, `set-phase`, `usage-check`, `category-status <cat>`, `category-rollup <cat>`,
 `get-topic`, `update-status`, `add-finding`, `doctor`, `init`, `service`, `watchdog`,
 `memory-index`, `memory-search`, `memory-snapshot`, `memory-brief` (context memory, see
 [docs/memory.md](docs/memory.md)).

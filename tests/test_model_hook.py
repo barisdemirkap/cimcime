@@ -11,8 +11,8 @@ from cimcime.model_selector import select_model
 def verdict(monkeypatch):
     state = {"v": "normal", "resets": None}
 
-    def fake_pick(kind, complexity="med", risk="low", verdict=None, built_by=None, quiet=False):
-        r = select_model(kind, complexity, risk, state["v"])
+    def fake_pick(kind, complexity="med", risk="low", verdict=None, built_by=None, quiet=False, agent=None):
+        r = select_model(kind, complexity, risk, state["v"], agent=agent)
         out = {"model": r.model, "reason": r.reason, "refused": r.refused, "verdict": state["v"]}
         if r.refused and state["resets"]:
             out["resets_at"] = state["resets"]
@@ -124,3 +124,92 @@ def test_main_prints_json(verdict, capsys):
     payload = {"tool_name": "Agent", "tool_input": {"description": "[lookup low] x"}}
     assert model_hook.main(io.StringIO(json.dumps(payload))) == 0
     assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["model"] == "haiku"
+
+
+# Carmack's own gate decides the model of its topic-agent and spot-checker (gated_by_carmack).
+
+@pytest.fixture
+def carmack(tmp_path, monkeypatch):
+    """A project that has Carmack's gate, as Claude Code presents it to a hook."""
+    root = tmp_path / "carmack"
+    for name in model_hook.CARMACK_GATE_FILES:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
+    (root / ".claude").mkdir()
+    gate = {"type": "command", "command": 'sh "$CLAUDE_PROJECT_DIR/ops/topic-cap-hook.sh"', "timeout": 20}
+    (root / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": "sh ops/approval-hook.sh"}]},
+        {"matcher": "*", "hooks": [gate]}]}}))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(root))
+    return root
+
+
+def _carmack_payload(agent, model, **tool_input):
+    return {"session_id": "s", "cwd": "/x", "hook_event_name": "PreToolUse", "agent_id": "a1",
+            "agent_type": "carmack-lang-cpp", "tool_name": "Agent",
+            "tool_input": {"subagent_type": agent, "description": f"[pinned:{model}] study", "model": model,
+                           "prompt": "topic_id: cpp-raii\nx", **tool_input}}
+
+
+GATED = [("topic-agent", "sonnet"), ("topic-agent", "opus"), ("spot-checker", "sonnet"), ("spot-checker", "opus")]
+
+
+@pytest.mark.parametrize("usage", ["normal", "watch", "unknown", "defer", "stop_dev"])
+@pytest.mark.parametrize("agent, model", GATED)
+def test_gated_carmack_call_is_left_unchanged(verdict, carmack, agent, model, usage):
+    verdict["v"] = usage
+    assert model_hook.decide(_carmack_payload(agent, model)) is None
+    assert model_hook.decide(_carmack_payload(agent, None, description="study")) is None  # the frontmatter's model
+
+
+@pytest.mark.parametrize("usage, expected", [("normal", "opus"), ("watch", "sonnet"), ("unknown", "sonnet")])
+def test_same_agent_name_outside_carmack_goes_through_the_picker(verdict, tmp_path, monkeypatch, usage, expected):
+    verdict["v"] = usage
+    for project in (str(tmp_path), None):
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", project) if project else monkeypatch.delenv("CLAUDE_PROJECT_DIR")
+        for agent in model_hook.CARMACK_AGENTS:
+            spec = _spec(model_hook.decide(_carmack_payload(agent, "opus")))
+            assert spec["updatedInput"]["model"] == expected
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"subagent_type": "carmack-lang-cpp"},          # another agent of Carmack
+    {"subagent_type": ["topic-agent"]},             # not a name
+    {"description": "[pinned:sonnet] study"},       # contradicts its `model`: the gate denies it
+])
+def test_other_calls_in_carmack_go_through_the_picker(verdict, carmack, tool_input):
+    verdict["v"] = "watch"
+    spec = _spec(model_hook.decide(_carmack_payload("topic-agent", "opus", **tool_input)))
+    assert spec["updatedInput"]["model"] == ("haiku" if "description" in tool_input else "sonnet")
+
+
+def test_fable_topic_agent_in_carmack_goes_through_the_picker(verdict, carmack):
+    verdict["v"] = "watch"
+    assert _spec(model_hook.decide(_carmack_payload("topic-agent", "fable")))["updatedInput"]["model"] == "opus"
+
+
+def test_stop_still_refuses_other_agents_in_carmack(verdict, carmack):
+    verdict["v"] = "stop_dev"
+    spec = _spec(model_hook.decide(_carmack_payload("carmack-lang-cpp", "sonnet")))
+    assert spec["permissionDecision"] == "deny"
+
+
+def _drop_registration(root):
+    (root / ".claude" / "settings.json").write_text("{}")
+
+
+def _gate_for_bash_only(root):
+    path = root / ".claude" / "settings.json"
+    path.write_text(path.read_text().replace('"*"', '"Bash"'))
+
+
+def _broken_settings(root):
+    (root / ".claude" / "settings.json").write_text("{not json")
+
+
+@pytest.mark.parametrize("break_gate", [_drop_registration, _gate_for_bash_only, _broken_settings] + [
+    lambda root, name=name: (root / name).unlink() for name in model_hook.CARMACK_GATE_FILES])
+def test_carmack_without_a_working_gate_goes_through_the_picker(verdict, carmack, break_gate):
+    break_gate(carmack)
+    verdict["v"] = "watch"
+    assert _spec(model_hook.decide(_carmack_payload("topic-agent", "opus")))["updatedInput"]["model"] == "sonnet"

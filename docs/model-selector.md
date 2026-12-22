@@ -72,6 +72,25 @@ edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus ->
 - It recommends; callers enforce. Aliases are not mapped to concrete model IDs.
 - Board reviews do not call the CLI per dispatch: `cimcime council start` calls `select_model` once per dispatch (kind `pinned:<model>`) and once for the review as a whole (kind `review`, complexity `high`), ADR-0024.
 
+## Calls the hook leaves alone: Carmack's topic-agent and spot-checker
+Carmack has its own dispatch gate (its ADR-0026): it picks the model of a `topic-agent` and of a `spot-checker`, so
+that no study is checked by the model that wrote it, and denies a call on another model. The Agent model hook
+therefore leaves these calls unchanged at **every** usage verdict, `defer` and `stop_dev` included: no step down, no
+haiku cap, no refusal. Usage limits for them are Carmack's job (its driver checks the verdict before a run starts, and
+its gate before a new Opus study).
+
+`model_hook.gated_by_carmack` requires all of this; otherwise the picker runs as for any other call:
+
+- `subagent_type` is `topic-agent` or `spot-checker`;
+- the call asks for `sonnet` or `opus`, or names no model, and a `[pinned:<model>]` tag does not contradict `model`;
+- the session's project (`CLAUDE_PROJECT_DIR`, set by Claude Code) contains `ops/topic-cap-hook.sh`,
+  `ops/topic_cap_hook.py` and `src/carmack/learner_model.py`, and its `.claude/settings.json` registers that hook for
+  `Agent` calls.
+
+Limit: this shows that the gate is installed, not that it ran. Hooks run in parallel, and Carmack's gate lets a call
+pass when it finds no Python 3.11 or newer; such a call then runs on the model it asked for. If Carmack renames one of
+these files or agents, the picker applies again: change both sides together.
+
 ## Fable trial table (fill per task pair, same task run on opus vs fable)
 | Task | Model | Quality (1-5, blind) | Usage (% of 5h window) | Time (min) |
 |---|---|---|---|---|

@@ -12,11 +12,13 @@ the worker cap is the cause) so the caller queues the job. No tag and no model: 
 add the tag. No tag but an explicit model: allow unchanged, except an explicit Fable while `[models] fable` is
 off, which becomes opus. An explicit old opus/sonnet id (`claude-opus-5-5`) becomes its alias, which resolves
 to the current id (cimcime.models.MODEL_IDS, owner 2026-12-22). The active profile (`cimcime profile show`)
-applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. Internal errors fail open (allow) and are logged on stderr.
+applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. A topic-agent or
+spot-checker call that Carmack's own model gate judges is left unchanged (`gated_by_carmack`). Internal errors fail open (allow) and are logged on stderr.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -87,12 +89,51 @@ def _explicit_model(tool_input: dict, given: object) -> dict | None:
     return None
 
 
+# Carmack's dispatch gate (its ADR-0026) picks the model of these two agents, so that no study is checked by the
+# model that wrote it. A tier change here, after that gate judged the call, would undo it without a word.
+CARMACK_AGENTS = ("topic-agent", "spot-checker")
+CARMACK_MODELS = ("sonnet", "opus")  # what the gate can approve; it denies anything else
+CARMACK_GATE = "ops/topic-cap-hook.sh"
+CARMACK_GATE_FILES = (CARMACK_GATE, "ops/topic_cap_hook.py", "src/carmack/learner_model.py")
+
+
+def _gate_registered(root: Path) -> bool:
+    """Does this project's own settings file run Carmack's gate before an Agent call?"""
+    try:
+        entries = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+        return any(
+            (entry.get("matcher") or "*") in ("*", AGENT_TOOL)
+            and any(CARMACK_GATE in str(hook.get("command", "")) for hook in entry["hooks"])
+            for entry in entries
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def gated_by_carmack(tool_input: dict) -> bool:
+    """Is this a call that Carmack's gate judges? All three must hold: the agent is one of the gate's two, the model
+    it asks for is one the gate can approve, and the session's project (CLAUDE_PROJECT_DIR, which Claude Code sets for
+    every hook) has the gate's files and registers it. The agent name alone proves nothing: any project can have a
+    `topic-agent`. The gate runs in parallel with this hook, so its answer is not visible here; its deny still wins."""
+    if tool_input.get("subagent_type") not in CARMACK_AGENTS:
+        return False
+    tag = _TAG.match(str(tool_input.get("description") or ""))
+    pin = tag.group(1).split(":", 1)[1] if tag and tag.group(1).startswith("pinned:") else None
+    asked = [m for m in (tool_input.get("model"), pin) if m]
+    if any(m not in CARMACK_MODELS or m != asked[0] for m in asked):
+        return False
+    root = os.environ.get("CLAUDE_PROJECT_DIR")
+    return bool(root) and all((Path(root) / f).is_file() for f in CARMACK_GATE_FILES) and _gate_registered(Path(root))
+
+
 def decide(payload: dict) -> dict | None:
     """The hook output for a payload, or None to stay silent (allow unchanged)."""
     if payload.get("tool_name") != AGENT_TOOL:
         return None
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
+        return None
+    if gated_by_carmack(tool_input):
         return None
     given = tool_input.get("model")
     alias = stale_id(given)

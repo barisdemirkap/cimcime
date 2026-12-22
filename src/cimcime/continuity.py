@@ -5,7 +5,8 @@ one runs its startup protocol (`unanswered-messages`, then `queue next`). All of
 queue not paused; a due item exists; no unanswered owner message (the watchdog owns that case);
 the service is running; transcripts (subagents included) idle >= IDLE_MIN, and the terminal too, but
 output there without a transcript write counts for TERMINAL_BUSY_MIN only (a hung call keeps its spinner
-running); any activity = busy = never restart, running background agents must not be killed; usage verdict normal/watch and fresh;
+running); any activity = busy = never restart; no live background command or agent, within the limits in
+background.py (skip reasons `background-*`); usage verdict normal/watch and fresh;
 a stale ('unknown') verdict is read from its last reset times (infer_stale_verdict, driver only);
 cooldowns (1 per 20 min, 30 per 24 h, and 10 min for a new session to show activity).
 Before a nudge restarts the session, a fresh handoff brief is stored (the `cimcime handoff` path), so
@@ -26,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+from cimcime import background as bg
 from cimcime import rotation, service, startcheck, usage_guard, watchdog
 from cimcime.message_log import default_path
 from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
@@ -38,6 +40,9 @@ IDLE_MIN = 10
 TERMINAL_BUSY_MIN = 15.0
 STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
+# Waiting for silent background work is normal for this long (test gates: 30-60 min, the longest useful one 112);
+# after it the stall alarm's 30 min run, so the owner hears at about 2 h that due work waits.
+BACKGROUND_NORMAL_MIN = 90
 DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
 STARTUP_GRACE_S = 10 * 60
 FAILED_STARTS_MAX = 3  # after this many nudges in a row without a session: tell the owner and slow down
@@ -177,6 +182,7 @@ def run_once(
     health: Callable[[], object] | None = None,
     brief: Callable[[Path, float], int] | None = None,
     blocker: Callable[[], str | None] | None = None,
+    background: Callable[[], bg.Evidence] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -205,7 +211,7 @@ def run_once(
     queue_unreadable = False
     try:
         decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace,
-                                   other_restarts=rotation_restarts)
+                                   other_restarts=rotation_restarts, background=background, state=state)
     except QueueCorrupt:
         # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
         decision, reason, queue_unreadable = "error", "queue-unreadable", True
@@ -229,7 +235,7 @@ def run_once(
     if decision != "nudge" and not reason.startswith("start-"):
         restarted = _rotation(trace, rotation_check or (lambda dry: rotation.tick(
             d, now, dry_run=dry, unanswered=injected["unanswered"], activity_files=injected["activity_files"], usage=usage,
-            running=running, restart=restart)), dry_run)
+            running=running, restart=restart)), dry_run or reason.startswith("background-"))
         if restarted:
             rotation_restarts.append(now)
             # PR #186 (stall alarm): its alarm fires only on decision=skip and runs after this block, so a pass
@@ -317,6 +323,11 @@ def _session_busy(reason: str, trace: dict) -> bool:
     return idle is not None and idle < IDLE_MIN and (reason.split()[0] == "busy" or reason.startswith("usage-unknown"))
 
 
+def _background_normal(reason: str, trace: dict) -> bool:
+    """Held for background work, and not yet for unusually long."""
+    return reason.startswith("background-") and trace.get("_transcript_idle_min", 0) < BACKGROUND_NORMAL_MIN
+
+
 def _alarm_gap_open(state: dict, now: float) -> bool:
     last = state.get("last_alarm_at")
     return not isinstance(last, (int, float)) or now - last >= STALL_ALARM_GAP_S
@@ -339,6 +350,7 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
     STALL_ALARM_GAP_S (`last_alarm_at`, never cleared).
 
     The wait clock starts at the later of the item's due time and the last pass that saw the session busy
+    or waiting for background work for less than BACKGROUND_NORMAL_MIN
     (`stall_busy_at`), so time the session spent legitimately working is not counted. This was chosen over
     exempting `cooldown-20m` / `awaiting-session-start`: a session that is restarted and never comes up
     produces only nudge / awaiting-session-start / cooldown passes, which an exemption would hide until
@@ -366,7 +378,7 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
         state.pop("stall_alarm_sent_at", None)
         state.pop("stall_busy_at", None)
         return ""
-    if _session_busy(reason, trace):
+    if _session_busy(reason, trace) or _background_normal(reason, trace):
         state["stall_busy_at"] = now
         return ""
     if (decision != "skip" or trace.get("usage") in STALL_EXEMPT_USAGE
@@ -382,6 +394,9 @@ def _stall_alarm(queue, now, decision, reason, trace, state, send, queue_unreada
         return ""
     text = (f"Cimcime: queue item {oldest['id']} has been due for {(now - due_since) / 60:.0f} min and nothing has "
             f"claimed it (driver is skipping: {reason.split()[0]}).")
+    if reason.startswith("background-"):
+        text += (" The session is waiting for background work that is still running; it is restarted after "
+                 f"{bg.WORK_MAX_S / 3600:.0f} h without a transcript write.")
     sent = _send(send, text)
     if sent:
         state["stall_alarm_sent_at"] = state["last_alarm_at"] = now
@@ -487,7 +502,7 @@ def send_alarm(text: str) -> bool:
 
 
 def drill(directory: Path | None = None, now: float | None = None, *, unanswered=None, activity_files=None,
-          usage=None, running=None) -> tuple[bool, str]:
+          usage=None, running=None, background=None) -> tuple[bool, str]:
     """Dry run of the driver's decision on the real queue and state. Changes nothing: no nudge, no state or
     log file, no queue write (the decision runs on a temp copy of the queue, so a 'defer' verdict cannot
     reschedule real items). Fails when the driver could not decide or cannot see the session at all
@@ -508,7 +523,7 @@ def drill(directory: Path | None = None, now: float | None = None, *, unanswered
                 unanswered or (lambda: watchdog.oldest_unanswered(default_path())),
                 activity_files or _default_activity_files,
                 usage or (lambda: usage_guard.check(d, now)),
-                running or service.is_running, other_restarts=rotation_restarts)
+                running or service.is_running, other_restarts=rotation_restarts, background=background, state=state)
         # Blind driver: no terminal log and no transcript visible (the 12-04 template had no WorkingDirectory,
         # so from / it found nothing and still said ok). Checked even when nothing is due.
         if reason != "no-activity-data" and newest_activity((activity_files or _default_activity_files)()) is None:
@@ -559,7 +574,7 @@ def _fmt_trace(trace: dict) -> str:
 
 
 def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace=None,
-            other_restarts=()) -> tuple[str, str]:
+            other_restarts=(), background=None, state=None) -> tuple[str, str]:
     trace = {} if trace is None else trace
     trace["paused"] = queue.paused()
     if trace["paused"]:
@@ -624,6 +639,15 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
             return "skip", "awaiting-session-start"
         if now - last < COOLDOWN_S:
             return "skip", "cooldown-20m"
+    try:
+        evidence = (background or bg.gather)()
+    except Exception:  # noqa: BLE001 - judged as unreadable, for a limited time
+        evidence = bg.Evidence(readable=False)
+    # A waiting owner message is not held longer than QUIET_MAX_S, whatever is running.
+    hold, trace["background"] = bg.check(evidence, transcript or newest, {} if state is None else state, now,
+                                         bg.QUIET_MAX_S if waiting else bg.WORK_MAX_S)
+    if hold:
+        return "skip", f"background-{hold} idle_min={idle_min:.0f}"
     if len(nudges) >= DAILY_MAX:  # driver nudges only
         return "skip", "daily-cap"
     return "nudge", f"{'due-work' if trace['due'] else 'owner-message'} idle_min={idle_min:.0f}"

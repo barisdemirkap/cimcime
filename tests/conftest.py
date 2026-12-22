@@ -97,3 +97,11 @@ def _profile_isolated(monkeypatch, tmp_path_factory):
 def _no_real_channel_logs(monkeypatch, tmp_path_factory):
     """The live session's terminal output must not decide a test."""
     monkeypatch.setenv("CIMCIME_CHANNEL_LOG_DIR", str(tmp_path_factory.mktemp("channel-logs")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_background_work(monkeypatch):
+    """Commands running under the live session must not decide a driver test."""
+    from cimcime import background
+
+    monkeypatch.setattr(background, "gather", lambda *a, **k: background.Evidence())

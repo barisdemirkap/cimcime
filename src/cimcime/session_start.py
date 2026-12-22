@@ -7,7 +7,7 @@ Runs, in this order, what a fresh session used to run as four commands:
 2. handoff --latest (the stored brief, ADR-0022),
 3. open-decisions --compact (inconsistent rows in full, the rest as id + first 100 chars, ADR-0019),
 4. queue next: it CLAIMS the item exactly like `queue next` (marks it active, writes the ledger row).
-   The output says so. Nothing else is written.
+   The output says so. Section 1 also logs messages that arrived but were never logged (arrivals.py).
 
 `--full` adds the two reads the owner rule requires before answering anything, in compact form:
 
@@ -34,10 +34,12 @@ def _cut(text: str | None, n: int) -> str:
 
 
 def _unanswered(chat_id: str | None, limit: int) -> dict:
+    from cimcime import arrivals
     from cimcime.message_log import MessageLog, default_path
 
     if not chat_id:
         return {"chat_id": None, "error": "no chat id given and no allowlisted Telegram chat found"}
+    arrivals.ingest_quietly()  # what reached the previous session but was never logged
     msgs = MessageLog(default_path()).unanswered(chat_id, limit)
     return {"chat_id": chat_id, "messages": [{"message_id": m.message_id, "sent_at": m.sent_at, "text": m.text}
                                              for m in msgs], "missed": _missed(chat_id)}

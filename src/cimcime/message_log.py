@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 
@@ -31,10 +31,21 @@ def default_path() -> Path:
     return Path(override) if override else DEFAULT_MESSAGE_LOG_PATH
 
 
+def raw_rows(conn: sqlite3.Connection, now: datetime | None = None) -> set[int]:
+    """Rows still holding the raw arrival text, for readers that copy the text once (the memory index): the
+    session is about to replace it. After a day it is taken as it is."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=1)).astimezone(timezone.utc).isoformat()
+    try:
+        return {r[0] for r in conn.execute("SELECT row_id FROM arrivals WHERE at > ?", (since,))}
+    except sqlite3.OperationalError:  # a log from before the arrivals table
+        return set()
+
+
 class MessageLog:
     """Append-only record of every Telegram message in or out, so a restarted or compacted
     session can recover the conversation. Idempotent per (chat_id, direction, message_id):
-    logging the same Telegram message twice keeps one row."""
+    logging the same Telegram message twice keeps one row. An inbound row logged on arrival (arrivals.py)
+    holds the raw text until the session logs the same message; that call replaces the text."""
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +72,11 @@ class MessageLog:
             "CREATE TABLE IF NOT EXISTS seen_ids (chat_id TEXT NOT NULL, message_id TEXT NOT NULL,"
             " PRIMARY KEY (chat_id, message_id))"
         )
+        self._conn.execute("CREATE TABLE IF NOT EXISTS arrivals (row_id INTEGER PRIMARY KEY, at TEXT NOT NULL)")
         self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
 
     def mark_seen(self, chat_id: str, message_ids: list[str]) -> None:
         """Ids known to be ours without a logged row (later parts of a long reply): not gaps."""
@@ -78,8 +93,10 @@ class MessageLog:
         text: str,
         message_id: str | None = None,
         sent_at: str | None = None,
+        arrival: bool = False,
     ) -> int | None:
-        """The new row id, or None when this Telegram message was already logged (idempotent)."""
+        """The row id, or None when this Telegram message was already logged (idempotent). `arrival`: raw
+        text logged by arrivals.py, which the first later call for the same message replaces."""
         cur = self._conn.execute(
             "INSERT OR IGNORE INTO messages (chat_id, direction, message_id, sent_at, text)"
             " VALUES (?, ?, ?, ?, ?)",
@@ -91,8 +108,21 @@ class MessageLog:
                 text,
             ),
         )
+        row_id = cur.lastrowid if cur.rowcount else None
+        if row_id is not None and arrival:
+            self._conn.execute("INSERT INTO arrivals (row_id, at) VALUES (?, ?)",
+                               (row_id, datetime.now(timezone.utc).isoformat()))
+        elif row_id is None and not arrival and direction is Direction.INBOUND:
+            raw = self._conn.execute(
+                "SELECT m.id FROM messages m JOIN arrivals a ON a.row_id = m.id"
+                " WHERE m.chat_id = ? AND m.direction = ? AND m.message_id = ?",
+                (chat_id, direction.value, message_id)).fetchone()
+            if raw:
+                row_id = raw[0]
+                self._conn.execute("UPDATE messages SET text = ? WHERE id = ?", (text, row_id))
+                self._conn.execute("DELETE FROM arrivals WHERE row_id = ?", (row_id,))
         self._conn.commit()
-        return cur.lastrowid if cur.rowcount else None
+        return row_id
 
     def recent(self, chat_id: str, limit: int = 20) -> list[LoggedMessage]:
         """Oldest-first, so the result reads as a conversation."""

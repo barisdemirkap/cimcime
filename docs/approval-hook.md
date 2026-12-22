@@ -46,6 +46,28 @@ jq '.hooks.PreToolUse |= map(select(any(.hooks[]; (.command // "") | contains("a
 Then start a new session. An agent cannot do this: the hook blocks Bash edits of the settings, and a broken or missing
 hook file blocks every Bash call, also the ones that would repair it.
 
+## Recovery of the projects that share this file
+
+The rollback above covers only Cimcime's own settings. Carmack, Leonardo and Ritz run this same file from the live
+Cimcime checkout, so a broken hook blocks every Bash call of their agents too. The owner has two ways, both in a
+normal terminal:
+
+1. **Repair it for all: revert on `main` and deploy.** In a clone that is not the live checkout, revert the merge of the
+   bad change (`git revert -m 1 <merge commit>`), push it to `main` and wait for the `deploy` workflow, which updates the
+   live checkout. The projects read the file on every call, so they need no restart.
+2. **Without a deploy: point a project to a known-good checkout.** Clone this repository to a folder outside the
+   runner's `_work`, check out the last good commit there, and start the project's session or service with the
+   variable set to that folder. A running session keeps its old environment, so it must be started again.
+
+| Project | Variable | Read in |
+|---|---|---|
+| Carmack | `CARMACK_CIMCIME_DIR` | `ops/approval-hook.sh`, also its model hook and driver |
+| Leonardo | `LEONARDO_CIMCIME_DIR` | `ops/approval-hook.sh`, also its model hook and driver |
+| Ritz | `RITZ_CIMCIME_DIR` | `ops/approval_hook.py`; `ops/approval-hook.sh` only starts that file and names no variable |
+
+Ritz also loads this file as a module and calls its `parse`, so a change of `parse` can break Ritz alone. Remove the
+variable after the repair: a project that keeps it gets no later fix of the hook.
+
 ## When the hook itself fails
 
 | Case | Result |
@@ -74,7 +96,7 @@ Blocks, naming the gate (exit 2, reason on stderr):
 
 Fails closed (blocks with "unverifiable"): invalid hook input, shell parse errors, a command name
 from a variable, glob or substitution (`$CMD push`), a shell or interpreter reading code from a
-pipe (`curl ... | sh`), nesting deeper than 8, any internal error. Also blocks Bash edits of
+pipe (`curl ... | sh`), `gh api graphql --input`, nesting deeper than 8, any internal error. Also blocks Bash edits of
 `.claude/settings*.json`, of the hook file and of the files that name the owner (below).
 
 A variable that the same command line sets (`S=/x; $S/run.sh`, `for r in a b`) is judged by its value: every value it
@@ -105,7 +127,7 @@ A named repository is read from `-R`/`--repo` in every form gh accepts (`-Rx/y`,
 
 An agent may not change that account. Blocked are `cimcime init`, every write to a `cimcime.toml`, `.git/config` or
 `~/.gitconfig` (a program that may write it or a `>` redirect; `cat`, `grep`, `sed -n`, `awk`, `shasum` and `cp` from it
-only read), and `git config`/`git remote` commands
+only read; a copy into a folder counts as a write of the file with that name there, so `cp cimcime.toml /x/` is blocked), and `git config`/`git remote` commands
 that change a remote, a URL rewrite or an include. So a setting such as `[models] fable` is also changed by the user.
 The hook acts only inside Claude Code: in a normal terminal `cimcime init owner/name` works as before.
 
@@ -123,9 +145,15 @@ The hook acts only inside Claude Code: in a normal terminal `cimcime init owner/
   glob, a substitution or a variable from an earlier command, copying or moving a whole folder over them.
 - `GIT_CONFIG_GLOBAL=file` and an include in a file that is already in use.
 - A shell function that is named like a harmless command, and a variable that a sourced file sets again.
+- Programs that run another command and are not in the list of wrappers: `system` in perl or ruby without parentheses,
+  `os.execvp` and `asyncio` subprocesses in inline Python, `source <(...)`, `trap`, `git submodule foreach`,
+  `git rebase -x`, `system()` in `awk`, `do shell script` in `osascript`, `parallel`, `tmux`, `script`, `flock`, `npx -c`,
+  `docker exec`. Also `gh workflow run`, which starts a workflow that may deploy.
+- A protected name that reaches the command in another way than `$(echo ...)` or a pipe into `xargs`: `x=$(echo NAME); rm $x`,
+  `echo NAME | while read f; do rm $f; done`, `xargs rm < list`, and a copy into a folder that only an unknown variable names.
+- `curl -d@file` and `curl -d'{...}'` with the value attached to the short option.
 - `curl -K config` style indirection.
-- `gh` flags the parser does not model, `gh api graphql` with a mutation read from a file the
-  heuristic misses.
+- `gh` flags the parser does not model, and `gh api -X "$M"` with an unknown method.
 - A same-user process can edit the settings or the hook directly.
 - Heuristics are conservative both ways: a legitimate command can be blocked (for example inline
   Python that imports `subprocess`, a command name from `$(...)` or `"$@"`, `bash -s`, `launchctl kickstart` of a

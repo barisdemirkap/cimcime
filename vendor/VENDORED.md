@@ -3,7 +3,7 @@
 - Source: tguin/design-studio-kit (private)
 - Commit: 8f96feadaf701a1c759a62f9784f7fe04ef000c7
 - Date copied: 2026-12-09
-- Copied with owner permission 2026-12-09 (owner stated he has permission; both repos private).
+- Contributed by tguin (the source owner, a Cimcime user and friend of the owner); kept public with the owner's confirmation 2026-12-22.
 - Location: vendor/design-studio-kit/ is verbatim (excluding .git and node_modules).
 - Active copies for Claude Code: .claude/agents/app-designer.md (verbatim), .claude/agents/dsk-design-critic.md
   (renamed: `name:` and filename prefixed dsk- because design-critic exists), .claude/skills/{app-design,design-critique,design-loop}/

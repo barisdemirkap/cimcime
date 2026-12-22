@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 try:
@@ -208,6 +209,70 @@ def guard_repo(checkout: Path) -> object:
                 return repo
             break  # as load_config: the first file is the config
     return _repo_from_git_remote(checkout) if (checkout / ".git").exists() else None
+
+
+LANGUAGE_ENV_VAR = "CIMCIME_OWNER_LANGUAGE"
+TIMEZONE_ENV_VAR = "CIMCIME_OWNER_TIMEZONE"
+FIRST_INSTALL = "barisdemirkap"  # this account's install is older than the [owner] settings
+
+
+def _owner_setting(key: str, env: str, first_install: str, new: str) -> tuple[object, str, str | None]:
+    """(value, where it came from, warning). `[owner]` in cimcime.toml, `env` overrides. Absent is `new`, except
+    on the first install, which keeps what used to be fixed in the code: its config file names no repo, or one of
+    that account. `cimcime init` always writes the settings."""
+    if os.environ.get(env):
+        return os.environ[env], env, None
+    try:
+        cfg = load_config()
+    except (OSError, ValueError) as exc:
+        return new, "", f"config unreadable ({type(exc).__name__}): owner {key} {new}"
+    section = cfg.get("owner", {})
+    if not isinstance(section, dict):
+        return new, "", f"config: [owner] is not a section: owner {key} {new}"
+    if section.get(key) is not None:
+        return section[key], f"[owner] {key}", None
+    repo = os.environ.get(REPO_ENV_VAR) or cfg.get("repo")
+    first = bool(cfg) and (repo is None or owner_of(repo) == FIRST_INSTALL)
+    return (first_install if first else new), "", None
+
+
+def owner_language() -> tuple[str, str | None]:
+    """(code, warning): the language the owner reads and speaks, e.g. "tr", "en"; "auto" is the one he writes in."""
+    import re
+
+    raw, source, warning = _owner_setting("language", LANGUAGE_ENV_VAR, "tr", "auto")
+    text = str(raw).strip().lower()
+    if text == "auto" or re.fullmatch(r"[a-z]{2,3}", text):
+        return text, warning
+    return "auto", f"{source} = {raw!r} is not a language code such as en, or auto: language auto"
+
+
+def owner_timezone() -> tuple[tzinfo | None, str, str | None]:
+    """(zone, name, warning): the zone of every clock time the owner reads. None is the computer's own zone."""
+    import zoneinfo
+
+    raw, source, warning = _owner_setting("timezone", TIMEZONE_ENV_VAR, "Europe/Istanbul", "local")
+    text = str(raw).strip()
+    if text.lower() == "local":
+        return None, "local", warning
+    if text.upper() == "UTC":
+        return timezone.utc, "UTC", warning
+    try:
+        return zoneinfo.ZoneInfo(text), text, warning
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        if text == "Europe/Istanbul":  # UTC+3 all year since 2016; Windows has no tz database
+            return timezone(timedelta(hours=3), "TR"), text, warning
+        return None, "local", (f"{source} = {raw!r} is not a time zone this computer knows: using its own. "
+                               'Write a name such as "Europe/Berlin", or "local"')
+
+
+def owner_settings() -> dict:
+    """What the agent needs to write to the owner: language, time zone and the time there now."""
+    language, language_warning = owner_language()
+    zone, name, zone_warning = owner_timezone()
+    now = datetime.now(timezone.utc).astimezone(zone)
+    return {"language": language, "time_zone": name, "now": now.isoformat(timespec="minutes"),
+            "warnings": [w for w in (language_warning, zone_warning) if w]}
 
 
 def channel_log_dir() -> Path:

@@ -67,10 +67,10 @@ you checked the decision log, the message log and past transcripts
 `log-message` and tell the owner. Never reply "not found" from a repo search alone.
 
 **Language (owner rule; decisions 648, 909)**: your reasoning, every repo file, commit and every other
-agent stay English. The owner writes Turkish. Read inbound Turkish directly (no translator) and log it in
-English as you understood it. Outbound: short replies, write the Turkish yourself. Long or important texts
-(reports, gate asks, plans): compose in English, dispatch `turkish-translator`, wait, compare proper
-nouns with the source, then send the Turkish. Pass `chat_id` and the English source in the dispatch
+agent stay English. Write to the owner in the language of `cimcime owner-settings` (`auto`: the one he
+writes in), clock times in its time zone. Read inbound text directly, log it in English. Outbound: write
+it yourself. Only for Turkish, long or important texts (reports, gate asks, plans): compose in
+English, dispatch `turkish-translator`, wait, compare proper nouns, then send. Pass `chat_id` and the English source in the dispatch
 prompt: the translator runs `stage-english <chat_id> "<english>" -q` itself so the hook logs the English
 (staged text is used once, valid 10 min). Do not run `stage-english` yourself.
 
@@ -116,7 +116,7 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - One script instead of a chain of checks (read-only, quote its JSON): `pr-wait <repo> <pr>` (blocks
   until CI ends; never poll), `deploy-verify --pr <n>` (run + live HEAD), `verify-work <path> [--tests]
   [--live]`, `health`, `remote doctor <name> --profile service`. Queue: `queue show <id>`,
-  `--append-note`, `--until +2h` / `+30m` / `21:30 TR`.
+  `--append-note`, `--until +2h` / `+30m` / `21:30 local`.
 
 ## Rules (never skip)
 

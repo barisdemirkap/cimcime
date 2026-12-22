@@ -364,7 +364,7 @@ def _queue_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", parents=[quiet])
     a.add_argument("task")
     a.add_argument("--priority", type=int, default=0)
-    a.add_argument("--not-before", dest="not_before", help="iso | epoch | +30m / +2h | '21:30 TR'")
+    a.add_argument("--not-before", dest="not_before", help="iso | epoch | +30m / +2h | '21:30 local' (owner's time zone) | '21:30 TR'")
     a.add_argument("--project")
     a.add_argument("--source", help="provenance only, e.g. owner:m2309, cimcime, agent:<name> (default unknown)")
     ls = sub.add_parser("list")
@@ -383,7 +383,7 @@ def _queue_parser() -> argparse.ArgumentParser:
     note_args(d)
     df = sub.add_parser("defer", parents=[quiet])
     df.add_argument("id", type=int)
-    df.add_argument("--until", required=True, help="iso | epoch | +30m / +2h / +1h30m / +1d | '21:30 TR'")
+    df.add_argument("--until", required=True, help="iso | epoch | +30m / +2h / +1h30m / +1d | '21:30 local' (owner's time zone) | '21:30 TR'")
     note_args(df)
     aw = sub.add_parser("await", parents=[quiet], help="blocked on the owner: never due, never nudged, listed apart (ADR-0023)")
     aw.add_argument("id", type=int)
@@ -603,6 +603,11 @@ def _local_command(argv: list[str]) -> int | None:
         return _owner_data_command(argv)
     if argv and argv[0] in {"open-decisions", "decision"}:
         return _decision_command(argv)
+    if argv[0] == "owner-settings":
+        from cimcime.config import owner_settings
+
+        print(json.dumps(owner_settings()))
+        return 0
     if argv[0] == "voice":
         return _voice_command(argv[1:])
     if argv[0] == "learning-lock":
@@ -872,7 +877,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
-    "learning-lock",
+    "learning-lock", "owner-settings",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.
@@ -997,7 +1002,7 @@ def _voice_command(argv: list[str]) -> int:
     sub = p.add_subparsers(dest="action", required=True)
     t = sub.add_parser("transcribe")
     t.add_argument("file")
-    t.add_argument("--language", default="tr")
+    t.add_argument("--language", default=None, help="default: the owner's language (`cimcime owner-settings`)")
     s = sub.add_parser("speak")
     s.add_argument("chat_id")
     s.add_argument("text")

@@ -18,7 +18,7 @@ def test_run_checks_includes_python():
 def test_init_writes_and_refuses_overwrite(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = init_cmd.write_config("o/n", local=True)
-    assert path.read_text() == 'repo = "o/n"\n'
+    assert path.read_text().startswith('repo = "o/n"\n')
     with pytest.raises(FileExistsError):
         init_cmd.write_config("o/n", local=True)
     init_cmd.write_config("o/m", local=True, force=True)

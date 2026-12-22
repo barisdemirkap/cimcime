@@ -37,15 +37,16 @@ def state_dir() -> Path:
 
 
 _RELATIVE = re.compile(r"^\+(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m(?:in)?)?(?:(\d+)s)?$")
-_CLOCK_TR = re.compile(r"^(\d{1,2}):(\d{2})\s*TR$", re.IGNORECASE)
-# The owner reads every clock time in Turkey time: Europe/Istanbul is UTC+3 all year (no DST since 2016), and a
-# fixed offset needs no tz database (Windows has none without the tzdata package).
-OWNER_TZ = timezone(timedelta(hours=3), "TR")
+_CLOCK = re.compile(r"^(\d{1,2}):(\d{2})\s*(TR|local)$", re.IGNORECASE)
+# Europe/Istanbul is UTC+3 all year (no DST since 2016), and a fixed offset needs no tz database (Windows has none
+# without the tzdata package).
+TURKEY_TZ = timezone(timedelta(hours=3), "TR")
 
 
 def parse_when(value: str | float | int, now: float | None = None) -> float:
     """Epoch seconds from an epoch number/string, an ISO-8601 timestamp (naive = UTC), a relative time
-    (`+30m`, `+2h`, `+1h30m`, `+1d`, `+45s`) or a Turkey clock time (`21:30 TR`, the next one to come)."""
+    (`+30m`, `+2h`, `+1h30m`, `+1d`, `+45s`) or a clock time, the next one to come: `21:30 local` in the owner's
+    time zone (config.owner_timezone), `21:30 TR` in Turkey."""
     text = str(value).strip()
     if not text.startswith("+"):  # "+5" is no epoch: a relative time missing its unit
         try:
@@ -57,12 +58,19 @@ def parse_when(value: str | float | int, now: float | None = None) -> float:
     if rel and any(rel.groups()):
         d, h, m, s = (int(g or 0) for g in rel.groups())
         return now + d * 86400 + h * 3600 + m * 60 + s
-    clock = _CLOCK_TR.match(text)
+    clock = _CLOCK.match(text)
     if clock:
         hh, mm = int(clock.group(1)), int(clock.group(2))
         if hh > 23 or mm > 59:
             raise ValueError(f"not a clock time: {text!r}")
-        local = datetime.fromtimestamp(now, OWNER_TZ)
+        zone = TURKEY_TZ
+        if clock.group(3).lower() == "local":
+            from cimcime.config import owner_timezone
+
+            zone, _, warning = owner_timezone()
+            if warning:  # a guessed zone would run the item at a wrong hour
+                raise ValueError(f"the owner's time zone is not usable: {warning}")
+        local = datetime.fromtimestamp(now, zone)  # zone None: naive, in the computer's own zone
         target = local.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if target.timestamp() <= now:
             target += timedelta(days=1)

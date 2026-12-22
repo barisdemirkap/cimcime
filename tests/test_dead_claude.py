@@ -14,7 +14,8 @@ import pytest
 
 from cimcime import service, startcheck, watchdog
 
-sessionless_shell = startcheck.sessionless_shell  # conftest replaces it for every other test
+sessionless_shell = startcheck.sessionless_shell  # conftest replaces both for every other test
+session_age_s = startcheck.session_age_s
 
 TEMPLATE = Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist"
 SHELL = "/bin/sh"
@@ -191,3 +192,112 @@ def test_garbage_state_is_ignored(dog):
     dog.state.write_text(json.dumps({"no_claude": "x", "no_claude_restart_at": "y"}))
     dog.minutes(4)
     assert dog.restarts == [3]
+
+
+# --- a claude that never stays up ----------------------------------------------------------------
+
+@pytest.mark.parametrize("runner, age", [
+    (table(*SUBSHELL, "54 53 10:00 /opt/homebrew/bin/claude"), 600),
+    (table(*SUBSHELL, "54 53 01:30 2.1.352", "55 54 00:04 zsh"), 90),  # a renamed binary is a session too
+    (table(*SUBSHELL), 0), (table(pid="-"), 0),  # no claude, no job
+    (table(rc=1), None), (lambda cmd, *a, **k: (1, "", ""), None),  # ps / launchctl unreadable
+])
+def test_session_age(monkeypatch, runner, age):
+    monkeypatch.setattr(startcheck.sys, "platform", "darwin")
+    assert session_age_s(runner) == age
+
+
+class Crash(Dog):
+    """`age` is the age of claude at each pass: a number, None (unreadable) or a function of the minute."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        super().__init__(monkeypatch, tmp_path)
+        self.dead, self.age, self.up = False, 600, True
+        monkeypatch.setattr(startcheck, "session_age_s", lambda: self.age)
+        monkeypatch.setattr(watchdog.service, "is_running", lambda: self.up)
+
+    def crash_loop(self, n, visible_pid):
+        """launchd starts a new job about every 10 s; a pass sees its short-lived shell, or no PID at all."""
+        lines = []
+        for i in range(n):  # with a PID, every other pass finds the shell between claude's exit and its own
+            self.dead, self.up, self.pid = visible_pid and i % 2 == 0, visible_pid, self.pid + 6
+            self.age = 3 if visible_pid and not self.dead else 0
+            lines += self.minutes(1)
+        return lines
+
+    def healthy(self, n):
+        self.age, self.up, self.dead = 600, True, False
+        return self.minutes(n)
+
+
+@pytest.fixture
+def crash(monkeypatch, tmp_path):
+    c = Crash(monkeypatch, tmp_path)
+    c.healthy(1)
+    return c
+
+
+def test_a_crash_loop_with_a_new_shell_each_pass_alerts_once_and_restarts_nothing(crash):
+    lines = crash.crash_loop(60, visible_pid=True)
+    assert crash.restarts == [] and crash.alerts == [10]
+    assert "service=no-stable-claude" in lines[-1]
+
+
+def test_a_crash_loop_without_a_pid_has_bounded_kickstarts_and_one_alert(crash):
+    lines = crash.crash_loop(180, visible_pid=False)
+    assert crash.restarts == [1, 2, 3, 63, 123] and crash.alerts == [10]
+    assert "service=down" in lines[5]
+
+
+def test_a_mixed_crash_loop_alerts_once(crash):
+    for i in range(60):
+        crash.crash_loop(1, visible_pid=i % 2 == 0)
+    assert len(crash.alerts) == 1 and len(crash.restarts) == 3
+
+
+def test_the_next_outage_alerts_again(crash):
+    crash.crash_loop(20, visible_pid=False)
+    crash.healthy(2)
+    crash.crash_loop(20, visible_pid=False)
+    assert len(crash.alerts) == 2 and len(crash.restarts) == 6
+
+
+def test_a_failing_kickstart_is_one_alert_too(crash):
+    crash.restart_ok = False
+    crash.crash_loop(60, visible_pid=False)
+    assert len(crash.alerts) == 1 and len(crash.restarts) == 3
+
+
+def test_a_deploy_or_restart_is_not_an_outage(crash):
+    crash.crash_loop(2, visible_pid=False)
+    crash.crash_loop(6, visible_pid=True)
+    crash.healthy(20)
+    assert crash.alerts == []
+
+
+def test_a_mac_that_slept_starts_counting_again(crash):
+    crash.crash_loop(5, visible_pid=True)
+    crash.t += 600
+    crash.crash_loop(9, visible_pid=True)  # still starting after the wake-up
+    assert crash.alerts == []
+    crash.crash_loop(3, visible_pid=True)
+    assert len(crash.alerts) == 1
+
+
+def test_an_unreadable_process_list_is_not_an_outage(crash):
+    crash.age = None
+    crash.minutes(60)
+    assert crash.alerts == [] and crash.restarts == []
+
+
+def test_an_alert_that_could_not_be_sent_is_tried_again(crash, monkeypatch):
+    tries = []
+    monkeypatch.setattr(watchdog, "send_alert", lambda *a: tries.append(crash.t) or len(tries) > 2)
+    crash.crash_loop(30, visible_pid=True)
+    assert tries == [10, 11, 12]
+
+
+def test_garbage_in_the_outage_state_is_ignored(crash):
+    crash.state.write_text(json.dumps({"claude_ok_at": "x", "watch_at": [], "kickstarts": "y"}))
+    crash.crash_loop(20, visible_pid=False)
+    assert len(crash.alerts) == 1 and len(crash.restarts) == 3

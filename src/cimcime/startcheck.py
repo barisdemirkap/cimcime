@@ -104,6 +104,29 @@ def _claude_age_s(pid: int, runner: Runner) -> int | None:
     return next((_etime_s(etime) for etime, name in _descendants(pid, runner) or [] if name == "claude"), None)
 
 
+HELPERS = ("sh", "tail", "script", "pkill")  # what the channel unit itself runs around claude
+
+
+def session_age_s(runner: Runner = run_cmd) -> int | None:
+    """Age of the session under the channel job: 0 when there is no job or nothing but its helpers runs, None when
+    that cannot be told. As in sessionless_shell, any other process counts as the session."""
+    from cimcime import health, service
+
+    if sys.platform != "darwin":
+        return None
+    table = health.launchctl_table(runner)
+    if not table:
+        return None
+    pid = table.get(service.CHANNEL_LABEL, (None, None))[0]
+    if pid is None:
+        return 0
+    below = _descendants(pid, runner)
+    if below is None:
+        # The job may have ended in between: only a working ps proves that.
+        return None if runner(["ps", "-axo", "pid="])[0] else 0
+    return max((_etime_s(etime) for etime, name in below if name not in HELPERS), default=0)
+
+
 def sessionless_shell(runner: Runner = run_cmd) -> int | None:
     """PID of the channel job's shell when only its own helpers run under it, so claude is gone; None when a
     session runs, or when that cannot be told (no job, ps failed). Any other process counts as the session:
@@ -112,7 +135,7 @@ def sessionless_shell(runner: Runner = run_cmd) -> int | None:
 
     pid = health.launchctl_table(runner).get(service.CHANNEL_LABEL, (None, None))[0]
     below = None if pid is None else _descendants(pid, runner)
-    return pid if below is not None and all(name in ("sh", "tail", "script", "pkill") for _, name in below) else None
+    return pid if below is not None and all(name in HELPERS for _, name in below) else None
 
 
 def _first_turn_at(transcript: Path) -> float | None:

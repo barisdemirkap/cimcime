@@ -1,6 +1,7 @@
 """Health check, run every few minutes by the service manager (`cimcime watchdog`).
 
-Restarts the channel service if it has died (or its shell runs on without claude), and handles
+Restarts the channel service if it has died (or its shell runs on without claude), tells the owner when no
+claude stays up, and handles
 "alive but not answering": the headless session can sit forever on an interactive prompt with the process alive. If the oldest inbound
 Telegram message is unanswered: a prompt on screen -> restart after 3 min; no activity at all for 5 min
 and unanswered 15 min -> restart; any recent output/transcript activity = busy = never restart (it would
@@ -30,6 +31,10 @@ IDLE_RESTART_AFTER_MIN = 15  # unanswered this long AND zero activity for IDLE_A
 IDLE_AFTER_MIN = 5  # no terminal output and no transcript write for this long = idle
 NO_CLAUDE_AFTER_S = 180  # the service shell up without claude this long -> down (startcheck.ALIVE_TIMEOUT_S)
 NO_CLAUDE_RETRY_S = 3600  # at most one such restart in this time, whether or not the last one helped
+STABLE_AGE_S = 60  # a claude this old has survived its start; launchd restarts a crashing one about every 10 s
+UNSTABLE_ALERT_S = 600  # no such claude for this long -> tell the owner (a deploy waits ALIVE_TIMEOUT_S = 180)
+PASS_GAP_S = 180  # the watchdog runs every minute: a longer gap means it (or the Mac) was not running
+KICKSTARTS_MAX = 3  # kickstarts of a job without a PID per outage, then one per NO_CLAUDE_RETRY_S
 LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
 LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
@@ -277,6 +282,40 @@ def claude_gone(state: dict, now: float) -> str | None:
     return "restart-failed" if isinstance(last, (int, float)) and now - last < NO_CLAUDE_RETRY_S else "restart"
 
 
+def _number(value) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def unstable_for_s(state: dict, now: float) -> tuple[float, bool]:
+    """(seconds since a claude at least STABLE_AGE_S old was last seen, is the session up now).
+
+    A claude that crashes at every start gets a new shell, or no PID, at each pass, so neither is_running nor
+    claude_gone notices it. The count starts again when nothing can be concluded: the process list was
+    unreadable, or no pass ran for a while (the Mac slept, the watchdog was off)."""
+    from cimcime import startcheck
+
+    try:
+        age = startcheck.session_age_s()
+    except Exception:  # noqa: BLE001 - this check must not stop the others
+        age = None
+    last_pass, ok_at = _number(state.get("watch_at")), _number(state.get("claude_ok_at"))
+    state["watch_at"] = now
+    watched = last_pass is not None and 0 <= now - last_pass <= PASS_GAP_S
+    if age is None or age >= STABLE_AGE_S or not watched or ok_at is None or ok_at > now:
+        state["claude_ok_at"] = ok_at = now
+    return now - ok_at, age is None or age >= STABLE_AGE_S
+
+
+def kickstart(state: dict, now: float) -> str:
+    """Start a job that has no PID, KICKSTARTS_MAX times per outage and then hourly: launchd retries by itself."""
+    past = state.get("kickstarts")
+    past = [t for t in past if _number(t) is not None] if isinstance(past, list) else []
+    if len(past) >= KICKSTARTS_MAX and 0 <= now - past[-1] < NO_CLAUDE_RETRY_S:
+        return "down"
+    state["kickstarts"] = [*past, now][-KICKSTARTS_MAX:]
+    return "restarted" if service.restart() else "restart-failed"
+
+
 def run_once() -> str:
     from cimcime.rotation import terminal_logs
 
@@ -288,19 +327,21 @@ def run_once() -> str:
     except (OSError, ValueError):
         state = {}
 
-    svc = "ok"
+    before, now = json.dumps(state), time.time()
+    unstable_s, up = unstable_for_s(state, now)
     if not service.is_running():
-        svc = "restarted" if service.restart() else "restart-failed"
+        svc, up = kickstart(state, now), False
     else:
-        before, now = json.dumps(state), time.time()
         svc = claude_gone(state, now) or "ok"
         if svc == "restart":
             svc = "restart-failed"
             if service.restart():
                 svc = "restarted"
                 state["no_claude_restart_at"] = now
-        if json.dumps(state) != before:
-            state_file.write_text(json.dumps(state), encoding="utf-8")
+        if up:
+            state.pop("kickstarts", None)
+        elif svc == "ok" and unstable_s >= NO_CLAUDE_AFTER_S:
+            svc = "no-stable-claude"
 
     token = read_token()
     chat0 = owner_chat_id()
@@ -308,13 +349,17 @@ def run_once() -> str:
         send_alert(token, chat0, "Cimcime's channel service is down and the automatic restart failed or did not help. "
                    "It may be blocked at boot (e.g. a macOS permission dialog on the Mac mini).")
         state["down_alert"] = "down"
-        state_file.write_text(json.dumps(state), encoding="utf-8")
+    elif token and chat0 and unstable_s >= UNSTABLE_ALERT_S and not state.get("down_alert"):
+        # No restart: launchd already retries, another one would only add to the loop.
+        if send_alert(token, chat0, f"Cimcime is not running: no claude has stayed up for {unstable_s / 60:.0f} min. It seems "
+                                    "to stop at every start; launchd keeps trying. It needs a look on the Mac mini."):
+            state["down_alert"] = "down"
     elif svc == "restart-failed" and state.get("down_seen") != "down":
         state["down_seen"] = "down"  # first failed run: wait one more run before alerting
-        state_file.write_text(json.dumps(state), encoding="utf-8")
-    elif svc != "restart-failed" and "no_claude" not in state and (state.get("down_alert") or state.get("down_seen")):
+    elif up and svc != "restart-failed" and "no_claude" not in state:
         state.pop("down_alert", None)  # recovered: re-arm
         state.pop("down_seen", None)
+    if json.dumps(state) != before:
         state_file.write_text(json.dumps(state), encoding="utf-8")
     api = "ok" if api_ok(token) else "FAIL"
 

@@ -36,6 +36,7 @@ def _no_real_service_shell(monkeypatch):
     from cimcime import startcheck
 
     monkeypatch.setattr(startcheck, "sessionless_shell", lambda: None)
+    monkeypatch.setattr(startcheck, "session_age_s", lambda: None)
 
 
 @pytest.fixture(autouse=True)

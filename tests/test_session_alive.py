@@ -112,6 +112,8 @@ def test_service_verify_command(monkeypatch, capsys, problem, code):
     monkeypatch.setattr(startcheck, "wait_alive", lambda timeout: problem)
     monkeypatch.setattr(startcheck, "start_blocker", lambda: startcheck.MACOS_APPROVAL)
     monkeypatch.setattr("sys.argv", ["cimcime", "service", "verify"])
-    assert cli.main() == code
+    with pytest.raises(SystemExit) as exit_:
+        cli.main()
+    assert exit_.value.code == code
     err = capsys.readouterr().err
     assert ("no turn" in err and "press Open" in err) if code else not err

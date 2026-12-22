@@ -894,3 +894,141 @@ def test_the_example_command_never_fails_open(tmp_path, path):
     assert code(tmp_path, "ls") == 2  # the hook file is missing
     if path == "/nonexistent":
         assert code(ROOT, "ls") == 2  # no python3
+
+
+# -- findings of the independent review of PR 269 --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp /a/.claude/settings.json /b/.claude/", "cp /tmp/wt/src/cimcime/approval_hook.py src/cimcime/", "cp a/.git/config .git/", "cp a/.git/config .git",
+    "cp a/cimcime.toml ~/Library/Application\\ Support/cimcime/", "cp /tmp/settings.json .claude", "cp -p /tmp/a /tmp/settings.json .claude/",
+    "cp -t .claude /tmp/settings.json", "cp -t.claude /tmp/settings.json", "cp -pt .claude /tmp/a /tmp/settings.json",
+    "cp --target-directory=.claude /tmp/settings.json", "cp --target-directory .claude /tmp/settings.json", "cp --targ=.claude /tmp/settings.json",
+    "mv /tmp/settings.json .claude/", "mv -t .git /tmp/config", "install -m 644 /tmp/settings.local.json .claude/", "ln -sf /tmp/config .git/",
+    "ln -s /tmp/config .git", "rsync -a /tmp/settings.json .claude/", "ditto /tmp/settings.json .claude/", "scp host:settings.json .claude/",
+    "cd .git && cp /tmp/config .", "cp /tmp/config ../.git/", "sudo cp /tmp/config .git/", "D=.claude; cp /tmp/settings.json $D/",
+])
+def test_a_copy_into_a_folder_of_a_protected_file_is_blocked(cmd):
+    assert rule_of(cmd) == "guard-tamper"
+
+
+@pytest.mark.parametrize("cmd", [
+    "cp .claude/settings.json /tmp/", "cp .git/config /tmp/x/", "cp cimcime.toml /tmp/backup.toml", "cp src/cimcime/approval_hook.py /tmp/old_hook.py",
+    "cp cimcime.toml /tmp/cimcime.toml.bak", "cp /tmp/notes.md .claude/", "mv a.txt b.txt dir/", "ln -s /tmp/a .git/", "cp -t /tmp .claude/notes.md", "install -d /tmp/x",
+])
+def test_a_copy_out_or_of_another_file_stays_free(cmd):
+    assert check(cmd) is None
+
+
+@pytest.mark.parametrize("code", [
+    "import os; os.spawnlp(0,'git','git','push','-f')", "import os; os.spawnv(0,'/usr/bin/git',['git','push','-f'])", "from os import spawnvp; spawnvp(0,'git',['git'])",
+    "from os import spawnvp as s; s(0,'git',['git'])", "from os import (path, popen); popen('git push -f')", "from os import system as s; s('git push -f')",
+    "import os; os.system ('x')", "import os; os.posix_spawn('/usr/bin/git',['git'],{})", "import os; getattr (os, 'system') ('x')", "import http . client",
+])
+def test_spaces_between_tokens_hide_no_inline_code(code):
+    assert rule_of(f'python3 -c "{code}"') == "inline-network-code"
+    assert rule_of(f"python3 - <<'E'\n{code}\nE") == "inline-network-code"
+
+
+@pytest.mark.parametrize("code", ["print('os.spawnlp(0)')", "from os import path; print(path.sep)", "from os import environ\nsystem = 'x'", "import urllib.parse"])
+def test_python_without_a_process_stays_free(code):
+    assert check(f"python3 - <<'E'\n{code}\nE") is None
+
+
+@pytest.mark.parametrize("cmd,rule", [
+    ("gh api -XPOST repos/o/r/issues", "gh-api-write"), ("gh api -XDELETE repos/o/r", "gh-api-write"), ("gh api -X=PATCH repos/o/r", "gh-api-write"),
+    ("gh api -iXPOST repos/o/r/issues", "gh-api-write"), ("gh api -iX POST repos/o/r/issues", "gh-api-write"),
+    ("gh api repos/o/r/issues -ftitle=x", "gh-api-write"), ("gh api repos/o/r/issues -Ftitle=x", "gh-api-write"), ("gh api repos/o/r/issues -if title=x", "gh-api-write"),
+    ("gh api graphql --input m.json", "unverifiable"), ("gh api graphql --input=m.json", "unverifiable"), ("gh api graphql --input - < m.json", "unverifiable"),
+    ("gh api -XGET search/issues -fq=x", None), ("gh api repos/o/r -H 'X-Fix: 1' -q .id", None), ("gh api repos/o/r -q.full_name", None),
+    ("gh api graphql -f query='query { viewer { login } }'", None), ("gh api graphql -fquery='query { viewer { login } }'", None),
+])
+def test_gh_api_short_flags_with_their_value(cmd, rule):
+    assert rule_of(cmd) == rule
+
+
+@pytest.mark.parametrize("cmd", [
+    "git push origin :old", "git push origin main :refs/heads/old", "git push -qd origin x", "git push -dq origin x", "git push -4f origin x", "git push --del origin x",
+    "git push --forc origin x", "git push --mirr origin", "git push --pru origin", "git push --force-w origin x", "git push --force-with-l=x origin x",
+])
+def test_every_spelling_of_a_force_or_delete_push_is_blocked(cmd):
+    assert rule_of(cmd) == "git-push-force"
+
+
+def test_other_push_options_stay_free():
+    assert rule_of("git push --rep=evil main") == "git-push-remote"
+    for cmd in ("git push --follow-tags origin x", "git push --dry-run origin x", "git push --porcelain origin x", "git push -qu origin x", "git push origin a:b",
+                "git push --progress origin x", "git push -o ci.skip origin x", "git push --no-verify origin x"):
+        assert check(cmd) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "sudo --user root npm publish", "sudo --us root npm publish", "sudo -nu root npm publish", "sudo --user=root npm publish", "env --unset A git push -f",
+    "env --chdir /x git push -f", "env -iu A git push -f", "env - git push -f", "env -S'git push -f'", "env -iS 'git push -f'", "env --split-string 'git push -f'",
+    "env --split-string='git push -f'", "env -S 'git push' -f", "env -S'-i git push -f'", "env A=1 git push -f -S", "nice --adjustment 5 npm publish",
+    "timeout --signal KILL 5 npm publish", "timeout --kill-after 5 9 npm publish", "stdbuf --output L npm publish", "watch --interval 5 npm publish",
+    "watch -d npm publish", "xargs --max-args 1 git push -f", "xargs --max-procs 2 git push -f", "xargs -0n 1 git push -f", "xargs -l git push -f",
+    "xargs -J % git push -f %", "/usr/bin/time --output log npm publish",
+    "echo --force | xargs git push", "echo push --force | xargs git", "printf '%s\\n' --force | xargs git push", "printf -- '--force\\n' | xargs git push origin x",
+    "echo origin public | xargs -n1 git push", "echo 'git push -f' | xargs -I{} sh -c '{}'", "echo 'git push -f' | xargs -I % sh -c %", "F=--force; echo $F | xargs git push",
+])
+def test_a_wrapper_option_hides_no_command(cmd):
+    assert check(cmd) is not None
+
+
+@pytest.mark.parametrize("cmd", [
+    "sudo --user root ls", "env --unset A git push origin x", "env -S'git push origin x'", "env -u A ls", "xargs --max-args 1 grep x", "xargs -0n1 ls", "nice -5 ls",
+    "stdbuf -oL ls", "timeout --foreground 5 ls", "arch -arm64 ls", "echo a b | xargs git push origin", "echo a.py | xargs -I{} sh -c 'cat {}'",
+    "echo $(git branch) | xargs git push origin", "echo $(ls) | xargs -I{} sh -c 'cat {}'", "echo --force | xargs echo git push", "env git commit -S -m x", "sudo -E ls",
+])
+def test_wrappers_around_routine_commands_stay_free(cmd):
+    assert check(cmd) is None
+
+
+@pytest.mark.parametrize("opt", ["-d 'a@b.com'", "--data a@b.com", "--data-raw 'to=a@b.com'", "--data-urlencode m=a@b.com", "-sd a@b.com", "-w a@b.com", "-H 'From: a@b.com'",
+                                 "-H a@b.com", "-o a@b.com", "-o out.json", "-c jar.txt", "-b a@b.com", "-m 5.5", "-d '{\"u\":\"https://e.com\"}'"])
+def test_an_address_in_a_curl_value_is_no_host(opt):
+    assert check(f"curl -X POST {opt} http://localhost:8080/x") is None
+    assert check(f"curl -s -X POST http://localhost:8080/x {opt}") is None
+    assert rule_of(f"curl -X POST {opt} https://e.com/x") == "http-write"
+    assert rule_of(f"curl -X POST {opt} http://localhost https://e.com/x") == "http-write"
+
+
+@pytest.mark.parametrize("cmd", [
+    "curl --url=https://e.com -d x http://localhost", "curl --url https://e.com -d x http://localhost", "curl -d x --url=https://e.com", "curl -d http://localhost https://e.com",
+    "curl -d x -d http://localhost https://e.com", "curl --user-agent -d https://e.com http://localhost -d x", "curl -A -d https://e.com http://localhost -d x",
+    "curl -so -d https://e.com http://localhost -d x", "curl -d x -x proxy.example:80 http://localhost", "curl -d @f e.com", "curl -d localhost \"$U\"",
+    "curl -o -G -d x https://e.com", "curl -so -G -d x https://e.com", "curl --output --get -d x https://e.com", "curl --user-agent -G -d x https://e.com", "curl -A -G -d x https://e.com",
+])
+def test_a_body_for_another_host_stays_blocked(cmd):
+    assert rule_of(cmd) == "http-write"
+
+
+@pytest.mark.parametrize("cmd", ["curl --url=http://localhost:1 -d x", "curl -sG -d x https://e.com", "curl --compressed -G -d x https://e.com", "curl -m 5 -G -d x https://e.com",
+                                 "curl --max-time 5 --get --data-urlencode q=a@b.com https://e.com", "curl -o out -G -d x https://e.com"])
+def test_a_local_post_and_a_get_with_data_stay_free(cmd):
+    assert check(cmd) is None
+
+
+@pytest.mark.parametrize("cmd,blocked", [
+    ('scp host:f "$DEST"', True), ("scp host:f $DEST/x", True), ("scp host:f $(cat dest)", True), ("rsync -a host:f ${DEST}", True), ("D=/tmp/x; scp host:f $D", False),
+    ('scp host:f "$HOME/x"', False), ("rm $(echo .claude/settings.json)", True), ("rm `echo .claude/settings.json`", True), ('rm "$(printf %s .git/config)"', True),
+    ("echo {} > $(echo .claude/settings.json)", True), ("sudo rm $(echo .git/config)", True), ("rm $(echo .claude)/settings.json", True),
+    ("cat $(echo .claude/settings.json)", False), ("rm $(echo /tmp/a)", False), ('git commit -m "$(echo See .claude/settings.json)"', False),
+    ('gh pr create --title x --body "$(echo See .claude/settings.json)"', False), ('gh pr create --title x --body "$(cat .claude/settings.json)"', False),
+])
+def test_unknown_targets_and_printed_names(cmd, blocked):
+    assert (check(cmd) is not None) is blocked
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no signal alarm")
+def test_the_time_limit_also_ends_a_slow_owner_lookup(tmp_path):
+    """`_owner` answers every error with "unknown"; the time limit is no such error."""
+    (tmp_path / "cimcime").mkdir()
+    for name in ("approval_hook.py", "approval_gate.py", "__init__.py"):
+        text = (HOOK.parent / name).read_text()
+        (tmp_path / "cimcime" / name).write_text(text.replace("TIME_LIMIT_S = 10", "TIME_LIMIT_S = 1"))
+    (tmp_path / "cimcime" / "config.py").write_text("import time\ndef owner_of(r): return r\ndef guard_repo(c): time.sleep(20)\n")
+    r = subprocess.run([sys.executable, "-IS", str(tmp_path / "cimcime" / "approval_hook.py")], input=json.dumps(bash("gh pr merge 1 -R a/b")),
+                       capture_output=True, text=True, timeout=15)
+    assert r.returncode == 2 and "TimeoutError" in r.stderr

@@ -18,6 +18,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import signal
 import sys
 import tokenize
@@ -491,18 +492,20 @@ _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "fish", "ash"})
 _INTERPRETERS = frozenset({"python", "node", "nodejs", "deno", "bun", "ruby", "perl", "php", "lua"})
 _OPT_VALUES = {
-    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t"},
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t", "--user", "--group", "--host", "--prompt", "--close-from",
+             "--chdir", "--chroot", "--command-timeout", "--other-user", "--role", "--type"},
     "doas": {"-u", "-C"},
-    "env": {"-u", "-C"},
-    "nice": {"-n"},
-    "ionice": {"-c", "-n", "-p"},
-    "timeout": {"-s", "-k"},
-    "stdbuf": {"-i", "-o", "-e"},
-    "xargs": {"-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a", "-l"},
-    "watch": {"-n", "-d"},
+    "env": {"-u", "-C", "-P", "-a", "--unset", "--chdir", "--argv0"},
+    "nice": {"-n", "--adjustment"},
+    "ionice": {"-c", "-n", "-p", "--class", "--classdata", "--pid"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "xargs": {"-I", "-J", "-n", "-P", "-d", "-L", "-R", "-S", "-s", "-E", "-a", "--max-args", "--max-procs", "--delimiter", "--max-chars",
+              "--arg-file", "--process-slot-var"},
+    "watch": {"-n", "-q", "-s", "--interval", "--equexit", "--shotsdir"},
     "exec": {"-a"},
     "caffeinate": {"-t", "-w"},
-    "time": {"-o", "-f"},
+    "time": {"-o", "-f", "--output", "--format"},
     "arch": {"-arch", "-d", "-e"},
 }
 _SIMPLE_WRAPPERS = frozenset(
@@ -531,8 +534,43 @@ def _positionals(args: list[str], value_opts: set[str] | frozenset[str] = frozen
     return out
 
 
-def _skip_opts(name: str, args: list[str]) -> list[str]:
+def _opt_len(name: str, a: str) -> int:
+    """2 when the option `a` of the wrapper takes the next argument as its value, also in `-nu root` or `--us root`, else 1."""
     vals = _OPT_VALUES.get(name, set())
+    if a in vals:
+        return 2
+    if a.startswith("--"):
+        return 2 if "=" not in a and any(v.startswith(a) for v in vals) else 1
+    if name != "arch":  # `arch -arm64e` is one word
+        for i, ch in enumerate(a[1:], 2):
+            if f"-{ch}" in vals:
+                return 2 if i == len(a) else 1
+    return 1
+
+
+def _env_split(args: list[str]) -> str | None:
+    """The command line of `env -S'git push' -f`, None without that option."""
+    i = 0
+    while i < len(args) and args[i] != "--":
+        a = args[i]
+        name, eq, value = a.partition("=")
+        short = re.fullmatch(r"-[i0v]*S(.*)", a, re.S)
+        if short or len(name) > 2 and "--split-string".startswith(name):
+            text = short.group(1) if short else value
+            following = args[i + 1 :]
+            if not text and not eq:
+                text, following = "".join(following[:1]), following[1:]
+            return " ".join(["env", text, *map(shlex.quote, following)])
+        if a.startswith("-") and len(a) > 1:
+            i += _opt_len("env", a)
+        elif a == "-" or _ASSIGN.match(a):
+            i += 1
+        else:
+            break
+    return None
+
+
+def _skip_opts(name: str, args: list[str]) -> list[str]:
     i = 0
     while i < len(args):
         a = args[i]
@@ -540,9 +578,9 @@ def _skip_opts(name: str, args: list[str]) -> list[str]:
             i += 1
             break
         if a.startswith("-") and len(a) > 1:
-            i += 2 if a in vals else 1
+            i += _opt_len(name, a)
             continue
-        if name == "env" and _ASSIGN.match(a):
+        if name == "env" and (a == "-" or _ASSIGN.match(a)):
             i += 1
             continue
         break
@@ -621,7 +659,8 @@ def _check_cmds(cmds: list[Cmd], depth: int) -> Verdict | None:
             _CWD[0] = next((d for scope, d in reversed(folders) if scope == c.scope[: len(scope)]), start)
             for n, (words, redirs, stdin) in enumerate(variables.expand(i, c)):
                 _GH_REPO.extend(w.partition("=")[2] for w in words if w.startswith(("GH_REPO=", "GH_REPO+=")))
-                v = _check_words(words, redirs, stdin, depth) or _git_environment(words) or _xargs(words, cmds[i:])
+                v = (_check_words(words, redirs, stdin, depth) or _git_environment(words) or _xargs(words, cmds[i:])
+                     or _xargs_printed(words, i, cmds, variables, depth) or _substituted(words, redirs, i, cmds, variables, depth))
                 if v:
                     return v
                 moved = _strip_prefix(words)
@@ -774,10 +813,8 @@ def _check_words(words: list[str], redirs: list[str], stdin: list[str], depth: i
     # ---- wrappers: judge the command they run
     if base == "command" and any(a in ("-v", "-V") for a in args):
         return None
-    if base == "env" and any(a == "-S" or a.startswith("--split-string") for a in args):
-        i = next(i for i, a in enumerate(args) if a == "-S" or a.startswith("--split-string"))
-        s = args[i + 1] if args[i] == "-S" and i + 1 < len(args) else args[i].partition("=")[2]
-        return _check_string(s, depth)
+    if base == "env" and (line := _env_split(args)) is not None:
+        return _check_string(line, depth)
     if base in _SIMPLE_WRAPPERS:
         rest = _skip_opts(base, args)
         if base == "timeout" and rest:
@@ -861,7 +898,8 @@ _INLINE_FLAGS = {"-c", "-e", "-E", "-p", "--eval", "--print", "-r"}
 _NET_CODE = re.compile(
     r"\b(requests|httpx|urllib\d?(?!\.parse\b)|http\.client|httplib|aiohttp|smtplib|imaplib|ftplib|poplib|paramiko|boto3|"
     r"botocore|stripe|twilio|sendgrid|socket|telebot|nodemailer|axios|XMLHttpRequest|child_process|subprocess|"
-    r"os\.system|os\.popen|Net::HTTP|LWP|IO::Socket)\b|\bfetch\s*\(|\bhttps?\.request|\bexecSync\b|\bspawn\w*\(|"
+    r"os\.system|os\.popen|Net::HTTP|LWP|IO::Socket)\b|\bfetch\s*\(|\bhttps?\.request|\bexecSync\b|\b(posix_)?spawn\w*\s*\(|"
+    r"\bfrom\s+os\s+import\b(\s*\([^)]*|[^;\n]*)\b(system|popen|(posix_)?spawn\w*)\b|"
     r"\bsystem\s*\(|\bProcess\.spawn|\bgetattr\s*\([^)]*['\"](system|popen|exec\w*|spawn\w*)['\"]"
 )
 _RUNS_BACKTICKS = frozenset({"perl", "ruby", "php"})  # elsewhere a backtick is text (Python) or a string (Node)
@@ -1022,6 +1060,27 @@ def _copy_writes(args: list[str]) -> list[str]:
     return pos[-1:] if len(pos) > 1 and all(re.fullmatch(r"-[pRrfavnc]+", a) for a in args if a.startswith("-")) else args
 
 
+_COPIERS = frozenset({"cp", "mv", "install", "ln", "rsync", "ditto", "scp"})
+
+
+def _copied_into(base: str, args: list[str]) -> list[str]:
+    """`cp a/config .git/` writes `.git/config`: the name each source gets in the target folder."""
+    pos = _positionals(args)
+    folders = []
+    for a, following in zip(args, [*args[1:], ""]) if base not in ("rsync", "ditto", "scp") else ():
+        name, eq, value = a.partition("=")
+        if len(name) > 2 and "--target-directory".startswith(name):
+            folders.append(value if eq else following)
+        elif m := re.fullmatch(r"-[a-zA-Z]*?t(.*)", a):
+            folders.append(m.group(1) or following)
+    if len(pos) > 1:
+        last = pos[-1]
+        # `cp cimcime.toml /tmp/old.toml`: one source and a name with an extension that is no folder is a file
+        if len(pos) > 2 or not posixpath.splitext(last)[1] or os.path.isdir(os.path.expanduser(posixpath.join(_CWD[0], last))):
+            folders.append(last)
+    return [posixpath.join(f, re.split(r"[/:]", p.rstrip("/"))[-1]) for f in folders if f for p in pos if p != f]
+
+
 def _xargs(words: list[str], pipeline: list[Cmd]) -> Verdict | None:
     """`echo .git/config | xargs rm`: the command behind xargs gets the names that the pipe prints."""
     names = [w for w in words if _protected(w)] if pipeline[0].piped else []
@@ -1034,6 +1093,68 @@ def _xargs(words: list[str], pipeline: list[Cmd]) -> Verdict | None:
             args = [w for a in rest[1:] for w in ([a, *names] if "{}" in a else [a])]
             if v := _tamper(_norm(rest[0]), [*args, *names], []):
                 return v
+    return None
+
+
+def _printed(words: list[str]) -> list[str]:
+    """The lines that a plain `echo` or `printf` prints, [] for another command. An unknown part becomes `$x`."""
+    words = [w.replace(SUB, "$x") for w in _strip_prefix(words)]
+    name = _norm(words[0]) if words else ""
+    args = words[1:]
+    if name == "echo":
+        while args and re.fullmatch(r"-[neE]+", args[0]):
+            args = args[1:]
+        text = " ".join(args)
+    elif name == "printf":
+        args = args[1:] if args[:1] == ["--"] else args
+        text = "\n".join(args[1:] if "%" in "".join(args[:1]) else args[:1])
+    else:
+        return []
+    return [line for line in text.replace("\\n", "\n").split("\n") if line.strip()]
+
+
+def _xargs_printed(words: list[str], i: int, cmds: list[Cmd], variables: _Variables, depth: int) -> Verdict | None:
+    """`echo --force | xargs git push`: judge the command behind xargs with the arguments that the pipe prints."""
+    lines = _printed(words) if cmds[i].piped and i + 1 < len(cmds) else []
+    for behind, _, _ in variables.expand(i + 1, cmds[i + 1]) if lines else ():
+        behind = _strip_prefix(behind)
+        if not behind or _norm(behind[0]) != "xargs":
+            continue
+        rest = _skip_opts("xargs", behind[1:])
+        opts = behind[1 : len(behind) - len(rest)]
+        marks = []
+        for a, following in zip(opts, [*opts[1:], ""]):
+            if m := re.fullmatch(r"-[0rtpx]*([IJi])(.*)", a):
+                marks.append(m.group(2) or (following if m.group(1) != "i" else "{}"))
+            elif a.startswith("--replace"):
+                marks.append(a.partition("=")[2] or "{}")
+        mark = next((m for m in marks if m and any(m in a for a in rest)), None)
+        if mark:
+            tries = [[a.replace(mark, line) for a in rest] for line in lines]
+            tries += [[w for a in rest for w in (line.split() if a == mark else [a])] for line in lines]
+        else:
+            printed = [w.strip("'\"") for line in lines for w in line.split()]
+            tries = [[*rest, *printed], *([*rest, w] for w in printed)] if rest else []
+        for t in tries:
+            if v := _check_words(t, [], [], depth + 1):
+                return v
+    return None
+
+
+def _substituted(words: list[str], redirs: list[str], i: int, cmds: list[Cmd], variables: _Variables, depth: int) -> Verdict | None:
+    """`rm $(echo .git/config)`: the names that an `echo` in a substitution of this command prints."""
+    if not any(SUB in w for w in [*words, *redirs]):
+        return None
+    scope = cmds[i].scope
+    for j in range(i - 1, -1, -1):
+        if len(cmds[j].scope) <= len(scope) or cmds[j].scope[: len(scope)] != scope:
+            break
+        for inner, _, _ in variables.expand(j, cmds[j]):
+            for name in dict.fromkeys(w for line in _printed(inner) for w in line.split()):
+                put = [[w.replace(SUB, name) for w in ws] for ws in (words, redirs)]
+                v = _check_words(put[0], put[1], [], depth + 1)
+                if v and v.rule == _TAMPER.rule:
+                    return v
     return None
 
 
@@ -1051,8 +1172,8 @@ def _tamper(base: str, args: list[str], redirs: list[str]) -> Verdict | None:
         args = _gh_without_text(args)
     elif base in ("sed", "awk"):
         args = _sed_awk_writes(base, args)
-    elif base == "cp":
-        args = _copy_writes(args)
+    elif base in _COPIERS:
+        args = [*(_copy_writes(args) if base == "cp" else args), *_copied_into(base, args)]
     elif base == "json.tool":
         args = _positionals(args)[1:]  # the output file
     elif base in _PATH_READERS and not any(a in _FIND_WRITES for a in args):
@@ -1142,17 +1263,30 @@ def _git(args: list[str], stdin: list[str]) -> Verdict | None:
     return None
 
 
+_PUSH_FORCES = ("--force-with-lease", "--force", "--mirror", "--delete", "--prune")
+
+
+def _push_forces(a: str) -> bool:
+    """Also in a cluster (`-qd`) or shortened (`--del`), which git accepts."""
+    name = a.partition("=")[0]
+    if a.startswith("--"):
+        return a.startswith("--force-with-lease") or len(name) > 2 and any(o.startswith(name) for o in _PUSH_FORCES)
+    return bool(re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", a) or re.match(r"-[a-np-zA-Z0-9]*[fd]", a))  # `-o` takes the rest as its value
+
+
 def _git_push(rest: list[str]) -> Verdict | None:
-    if any(a.startswith("--repo") for a in rest):
+    if any(a.startswith("--repo") or a.partition("=")[0] == "--rep" for a in rest):
         return _v(ActionType.PRODUCTION_DEPLOY, "git-push-remote", "git push --repo targets a non-origin repository.")
     for a in rest:
-        if a in ("-f", "--force", "--mirror", "--delete", "-d", "--prune") or a.startswith("--force-with-lease") or re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", a):
+        if _push_forces(a):
             return _v(ActionType.PRODUCTION_DEPLOY, "git-push-force", "Force, mirror, prune or delete pushes rewrite published history (ADR-0014: fast-forward only).")
     pos = _positionals(rest, {"-o", "--push-option", "--receive-pack", "--exec", "--signed"})
     if pos and pos[0] != "origin":
         return _v(ActionType.PRODUCTION_DEPLOY, "git-push-remote", "Only `git push origin ...` is routine (CI mirrors main to the public repo, ADR-0014). Any other remote or URL needs approval.")
     if any(p.startswith("+") for p in pos[1:]):
         return _v(ActionType.PRODUCTION_DEPLOY, "git-push-force", "A `+refspec` is a force push.")
+    if any(re.match(r":.", p) for p in pos[1:]):
+        return _v(ActionType.PRODUCTION_DEPLOY, "git-push-force", "A `:branch` refspec deletes the remote branch.")
     if any(PUBLIC_MIRROR.search(p) for p in rest):
         return _v(ActionType.PRODUCTION_DEPLOY, "git-push-public", "Pushing to the public mirror is done only by the ADR-0014 CI workflow.")
     return None
@@ -1160,6 +1294,10 @@ def _git_push(rest: list[str]) -> Verdict | None:
 
 _GH_READ = frozenset({"view", "list", "status", "diff", "checks", "browse", "download", "watch", "get", "clone", "ls", "search"})
 _GH_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+class _HookTimeoutError(BaseException):
+    """The time limit. No `Exception`, so that no `except Exception` on the way swallows the only alarm."""
 
 
 def _owner() -> str | None:
@@ -1215,14 +1353,22 @@ def _gh(args: list[str], stdin: list[str]) -> Verdict | None:
     group = pos[0] if pos else ""
     verb = pos[1] if len(pos) > 1 else ""
     if group == "api":
-        method = None
+        method, attached = None, False
         for i, a in enumerate(args):
-            if a in ("-X", "--method") and i + 1 < len(args):
+            if m := re.fullmatch(r"-i*([XfF])(.*)", a, re.S):  # `-XPOST`, `-iX POST`, `-ftitle=x`
+                if m.group(1) == "X":
+                    method = (m.group(2).removeprefix("=") or "".join(args[i + 1 : i + 2])).upper()
+                else:
+                    attached = True
+                continue
+            if a == "--method" and i + 1 < len(args):
                 method = args[i + 1].upper()
             elif a.startswith("--method="):
                 method = a.split("=", 1)[1].upper()
-        has_fields = any(a in ("-f", "-F", "--field", "--raw-field", "--input") or a.startswith(("--field=", "--raw-field=", "--input=")) for a in args)
+        has_fields = attached or any(a in ("--field", "--raw-field", "--input") or a.startswith(("--field=", "--raw-field=", "--input=")) for a in args)
         if len(pos) > 1 and pos[1] == "graphql":
+            if any(a.partition("=")[0] == "--input" for a in args):
+                return _unverifiable("the GraphQL request comes from a file or a pipe and may be a mutation")
             low = " ".join(args).lower()
             if "mutation" in low or "query=@" in low or "-f query=@" in low:
                 return _v(ActionType.THIRD_PARTY_COMMUNICATION, "gh-api-write", "GraphQL mutations change GitHub state.")
@@ -1285,12 +1431,51 @@ def _hosts(words: list[str]) -> list[str]:
     return out
 
 
+_CURL_SHORT_VALUES = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
+_CURL_TEXT_SHORT = "dwHocbm"  # their value is a text, a file or a number and names no host
+_CURL_TEXT = frozenset({"--data", "--data-ascii", "--data-binary", "--data-raw", "--data-urlencode", "--write-out", "--header", "--output",
+                        "--cookie-jar", "--cookie", "--max-time"})
+_CURL_SWITCHES = frozenset({"--get", "--silent", "--show-error", "--fail", "--fail-with-body", "--location", "--compressed", "--insecure",
+                            "--include", "--verbose", "--head", "--globoff", "--no-buffer", "--no-progress-meter", "--progress-bar",
+                            "--remote-name", "--create-dirs", "--http1.1", "--http2", "--ipv4", "--ipv6"})
+
+
+def _curl_read(args: list[str]) -> tuple[list[str], bool]:
+    """(what may name a host, is it a GET with `-G`). An option not known here that stands before another option may
+    take that one as its value: then every argument may name a host and no `-G` counts."""
+    names, get, i = [], False, 0
+    everything = [a for a in args if not a.startswith("-")] + [a.partition("=")[2] for a in args if re.match("--url?=", a)]
+    while i < len(args):
+        a = args[i]
+        following = args[i + 1 : i + 2]
+        i += 1
+        if a.startswith("--"):
+            name, eq, value = a.partition("=")
+            if eq:
+                names += [value] if re.fullmatch("--url?", name) else []
+            elif name in _CURL_TEXT:
+                i += 1
+            elif name in _CURL_SWITCHES:
+                get |= name == "--get"
+            elif following and following[0].startswith("-"):
+                return everything, False
+        elif a.startswith("-"):
+            m = re.match(f"-([^{_CURL_SHORT_VALUES}]*)([{_CURL_SHORT_VALUES}]?)(.*)", a, re.S)
+            get |= "G" in m.group(1)
+            if m.group(2) and not m.group(3):
+                names += following if m.group(2) not in _CURL_TEXT_SHORT else []
+                i += 1
+        else:
+            names.append(a)
+    return names, get
+
+
 def _curl(args: list[str], stdin: list[str]) -> Verdict | None:
     joined = " ".join(args)
     if _COMM_ENDPOINT.search(joined):
         return _v(ActionType.THIRD_PARTY_COMMUNICATION, "http-comm-endpoint", "That endpoint sends messages to real third parties.")
     write = False
-    query = any(a == "--get" or re.fullmatch(r"-[sSkLfiv]*G[sSkLfiv]*", a) for a in args)  # the data goes into the URL of a GET
+    names, query = _curl_read(args)  # with -G the data goes into the URL of a GET
     for i, a in enumerate(args):
         nxt = args[i + 1].upper() if i + 1 < len(args) else ""
         if a in ("-X", "--request"):
@@ -1309,8 +1494,7 @@ def _curl(args: list[str], stdin: list[str]) -> Verdict | None:
             write |= nxt not in ("GET", "HEAD", "OPTIONS")
     if not write:
         return None
-    urls = [a for a in args if not a.startswith("-")]
-    hosts = _hosts(urls)
+    hosts = _hosts(names)
     if hosts and all(_LOOPBACK.match(h) for h in hosts):
         return None
     return _v(ActionType.THIRD_PARTY_COMMUNICATION, "http-write", "A POST/PUT/PATCH/DELETE (or upload) to a non-local host is outbound communication.")
@@ -1464,7 +1648,7 @@ def _cloud_rule(base: str):
 
 def _remote_copy(args: list[str], stdin: list[str]) -> Verdict | None:
     remote = re.compile(r"^(rsync|scp|sftp|ssh)://|^[^/\s:.~][^/\s]*:")
-    if len(args) > 1 and not args[-1].startswith("-") and not remote.match(args[-1]) and remote.match(args[-2]) and not any(
+    if len(args) > 1 and not args[-1].startswith("-") and not args[-1].startswith(("$", SUB)) and not remote.match(args[-1]) and remote.match(args[-2]) and not any(
         a.startswith(("--remove", "--rsync-path")) for a in args
     ):
         return None  # `scp host:file .` fetches: the target comes last and is local
@@ -1505,7 +1689,7 @@ TIME_LIMIT_S = 10  # shorter than the `timeout` in the settings: a hook that Cla
 def _limit_time() -> None:
     """Block instead of running into the timeout of Claude Code. Without a signal alarm (Windows) nothing is set."""
     def late(*_) -> None:
-        raise TimeoutError
+        raise _HookTimeoutError
 
     if __name__ == "__main__" and hasattr(signal, "alarm"):
         signal.signal(signal.SIGALRM, late)
@@ -1535,7 +1719,7 @@ def main(argv: list[str] | None = None, stdin=None, stderr=None) -> int:
             return 0
         cwd = payload.get("cwd")
         verdict = check(command, cwd if isinstance(cwd, str) else "")
-    except Exception as exc:  # fail closed on any bug or odd input
+    except (Exception, _HookTimeoutError) as exc:  # fail closed on any bug, odd input or the time limit
         return block(_unverifiable(f"hook error {type(exc).__name__}"))
     if verdict is None:
         return 0

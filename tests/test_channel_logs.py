@@ -80,7 +80,7 @@ def test_watchdog_judges_the_screen_written_last(tmp_path, monkeypatch):
     old, new = tmp_path / "data" / "logs" / OUT, tmp_path / "new" / OUT
     write(old, 100, prompt)
     write(new, 200, plain)
-    assert watchdog.stuck_signal(watchdog.activity_files(rotation.terminal_logs())) == "idle"
+    assert watchdog.stuck_signal(rotation.terminal_logs()) == "idle"
     write(new, 200, prompt)
     write(old, 100, plain)
-    assert watchdog.stuck_signal(watchdog.activity_files(rotation.terminal_logs())) == "prompt"
+    assert watchdog.stuck_signal(rotation.terminal_logs()) == "prompt"

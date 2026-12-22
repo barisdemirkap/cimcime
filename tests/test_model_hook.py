@@ -171,12 +171,32 @@ def _carmack_payload(agent, model, **tool_input):
 GATED = [("topic-agent", "sonnet"), ("topic-agent", "opus"), ("spot-checker", "sonnet"), ("spot-checker", "opus")]
 
 
-@pytest.mark.parametrize("usage", ["normal", "watch", "unknown", "defer", "stop_dev"])
+@pytest.mark.parametrize("usage", ["normal", "watch", "unknown", "defer"])
 @pytest.mark.parametrize("agent, model", GATED)
 def test_gated_carmack_call_is_left_unchanged(verdict, carmack, agent, model, usage):
     verdict["v"] = usage
     assert model_hook.decide(_carmack_payload(agent, model)) is None
     assert model_hook.decide(_carmack_payload(agent, None, description="study")) is None  # the frontmatter's model
+
+
+@pytest.mark.parametrize("agent, model", GATED)
+def test_usage_stop_refuses_a_gated_carmack_call(verdict, carmack, agent, model):
+    verdict["v"] = "stop_dev"
+    for payload in (_carmack_payload(agent, model), _carmack_payload(agent, None, description="study"),
+                    _carmack_payload(agent, model, description="[four words are wrong] study")):
+        spec = _spec(model_hook.decide(payload))
+        assert spec["permissionDecision"] == "deny" and "stop_dev" in spec["permissionDecisionReason"]
+        assert "updatedInput" not in spec
+
+
+def test_the_picker_judges_a_gated_carmack_call_by_its_own_complexity(verdict, carmack):
+    def denied(complexity):
+        return model_hook.decide(_carmack_payload("topic-agent", "opus", description=f"[study {complexity}] s"))
+
+    verdict["v"] = "stop_dev"
+    assert denied("low") is None  # and the model stays opus: no haiku cap
+    verdict["v"] = "defer"
+    assert denied("med") is None and _spec(denied("high"))["permissionDecision"] == "deny"
 
 
 @pytest.mark.parametrize("usage, expected", [("normal", "opus"), ("watch", "sonnet"), ("unknown", "sonnet")])
@@ -338,6 +358,13 @@ def test_candidates_do_not_depend_on_path(tmp_path, monkeypatch):
     found = [str(p) for p in model_hook.python_candidates()]
     at = [next(i for i, p in enumerate(found) if p.endswith(e)) for e in expected]
     assert at == sorted(at)
+
+
+def test_the_current_folder_on_path_is_no_place_for_a_python(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "bin", "../x", "/usr/bin", ""]))
+    found = list(model_hook.python_candidates())
+    assert Path("/usr/bin/python3") in found and all(p.is_absolute() for p in found)
 
 
 def test_cli_command_is_the_hook(verdict, monkeypatch, capsys):

@@ -99,17 +99,19 @@ and the usage stop, so no failure is silent:
 - `cimcime doctor` warns when that log has a failure from the last 24 hours;
 - no usable `python3` at all, or a wrong path: the hook's own code never starts, so it cannot report. Claude Code
   records a hook error in the transcript only (a missing file is exit 2, which blocks the call). `cimcime doctor`
-  therefore also runs the registered command with PATH `/usr/bin:/bin` and warns when it does not start. Run it after
-  every change to the registration.
+  therefore also runs the registered command with PATH `/usr/bin:/bin` and warns when it does not start. It runs only a
+  command from `~/.claude/settings.json` or, inside Cimcime's own checkout, from that checkout's settings; one registered
+  by another project is reported and not run. Run it after every change to the registration.
 
 To block instead, add `"onFailure": "block"` to the hook entry: it covers a hook that never starts.
 
-## Calls the hook leaves alone: Carmack's topic-agent and spot-checker
+## Calls that keep their model: Carmack's topic-agent and spot-checker
 Carmack has its own dispatch gate (its ADR-0026): it picks the model of a `topic-agent` and of a `spot-checker`, so
 that no study is checked by the model that wrote it, and denies a call on another model. The Agent model hook
-therefore leaves these calls unchanged at **every** usage verdict, `defer` and `stop_dev` included: no step down, no
-haiku cap, no refusal. Usage limits for them are Carmack's job (its driver checks the verdict before a run starts, and
-its gate before a new Opus study).
+therefore never changes their model: no step down and no haiku cap, at any usage verdict. The usage stop does apply.
+The picker is asked as for `[pinned:<model>]` with the complexity of the call's tag (default `med`), and when it refuses
+the call is denied: at `stop_dev` unless the complexity is `low`, and a `high` or `very_high` one from `defer` on or
+with an `unknown` verdict.
 
 `model_hook.gated_by_carmack` requires all of this; otherwise the picker runs as for any other call:
 

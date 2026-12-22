@@ -13,7 +13,8 @@ add the tag. No tag but an explicit model: allow unchanged, except an explicit F
 off, which becomes opus. An explicit old opus/sonnet id (`claude-opus-5-5`) becomes its alias, which resolves
 to the current id (cimcime.models.MODEL_IDS, owner 2026-12-22). The active profile (`cimcime profile show`)
 applies; `subagent_type` is passed as the agent name, which economy reads for opus pins. A topic-agent or
-spot-checker call that Carmack's own model gate judges is left unchanged (`gated_by_carmack`).
+spot-checker call that Carmack's own model gate judges keeps its model (`gated_by_carmack`); only a refusal of the
+picker, such as the usage stop, denies it.
 
 Python: a headless run starts this file with whatever `python3` its PATH has, on macOS 3.9, and Cimcime needs 3.11.
 So this file must parse and start on 3.9 (stdlib only until `_load`); it then runs itself again on a newer Python.
@@ -137,6 +138,25 @@ def gated_by_carmack(tool_input: dict) -> bool:
     return bool(root) and all((Path(root) / f).is_file() for f in CARMACK_GATE_FILES) and _gate_registered(Path(root))
 
 
+def _refusal(out: dict) -> dict:
+    reason = f"model-select refused: {out.get('reason')} (usage verdict {out.get('verdict')}). Queue the job."
+    if out.get("resets_at"):
+        reason += f" resets_at: {out['resets_at']}"
+    return _out("deny", reason)
+
+
+def _gated_call(tool_input: dict) -> dict | None:
+    """A call that Carmack's gate judges: ask the picker as for a pin, take its refusal, never its model."""
+    try:
+        tag = parse_tag(tool_input.get("description")) or ("", "med", "low")
+    except ValueError:
+        tag = ("", "med", "low")
+    pin = tag[0].split(":", 1)[1] if tag[0].startswith("pinned:") else None
+    out, refused = pick_model(f"pinned:{tool_input.get('model') or pin or CARMACK_MODELS[0]}", tag[1], tag[2],
+                              quiet=False, agent=tool_input["subagent_type"])
+    return _refusal(out) if refused else None
+
+
 def decide(payload: dict) -> dict | None:
     """The hook output for a payload, or None to stay silent (allow unchanged)."""
     if payload.get("tool_name") != AGENT_TOOL:
@@ -145,7 +165,7 @@ def decide(payload: dict) -> dict | None:
     if not isinstance(tool_input, dict):
         return None
     if gated_by_carmack(tool_input):
-        return None
+        return _gated_call(tool_input)
     given = tool_input.get("model")
     alias = stale_id(given)
     if alias:  # owner 2026-12-22: opus/sonnet always mean the current id, never an older pinned one
@@ -174,10 +194,7 @@ def decide(payload: dict) -> dict | None:
     except ValueError as exc:
         return _out("deny", f"model hook: {exc.args[0]}; {TAG_HELP}")
     if refused:
-        reason = f"model-select refused: {out.get('reason')} (usage verdict {out.get('verdict')}). Queue the job."
-        if out.get("resets_at"):
-            reason += f" resets_at: {out['resets_at']}"
-        return _out("deny", reason)
+        return _refusal(out)
     updated = dict(tool_input)
     updated["model"] = out["model"]
     return _out("allow", f"model-select: {out['model']} ({out.get('reason')})", updated)
@@ -224,7 +241,8 @@ def python_candidates():
     yield Path(__file__).resolve().parents[2] / ".venv" / in_venv
     for tools in ([Path(env["UV_TOOL_DIR"])] if env.get("UV_TOOL_DIR") else [d / "tools" for d in uv_data]):
         yield tools / "cimcime" / in_venv
-    folders = [Path(d) for d in env.get("PATH", "").split(os.pathsep) if d]
+    # An empty or relative PATH entry means the current folder, which may be somebody else's project.
+    folders = [Path(d) for d in env.get("PATH", "").split(os.pathsep) if Path(d).is_absolute()]
     folders += [home / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
     for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11", "python"):
         for folder in folders:

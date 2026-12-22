@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
 
 from cimcime.approval_gate import ActionType
-from cimcime.config import get_repo
+from cimcime.config import ConfigError, get_repo
 from cimcime.delegation import (
     Backend,
     DelegationLog,
@@ -1129,12 +1130,36 @@ def pick_model(kind: str, complexity: str = "med", risk: str = "low", verdict: s
     return out, r.refused
 
 
+def _store_failure(exc: Exception) -> str | None:
+    """What to tell the user when the GitHub store cannot be used; None when `exc` is something else."""
+    if isinstance(exc, ConfigError):
+        return f"cimcime: {exc} `cimcime init owner/name` writes that file."
+    if isinstance(exc, FileNotFoundError):
+        if exc.filename != "gh":
+            return None
+        return "cimcime: the GitHub CLI (gh) is not installed. Install it from https://cli.github.com, then run `gh auth login`."
+    if not exc.cmd or exc.cmd[0] != "gh":
+        return None
+    said = (exc.stderr or "").strip()
+    if exc.returncode == 4 or "gh auth login" in said or "HTTP 401" in said:  # 4: gh's own code for "log in first"
+        return "cimcime: GitHub is not logged in on this computer. Run `gh auth login`, then try again."
+    return (f"cimcime: GitHub refused the request: {said or f'gh exit code {exc.returncode}'}\n"
+            "Check the repository name (`repo` in cimcime.toml or $CIMCIME_REPO), your access to it, and `gh auth status`.")
+
+
 def main() -> None:
     code = _local_command(sys.argv[1:])
     if code is not None:
         sys.exit(code)
-    store = GitHubIssuesStore(repo=get_repo())
-    print(run(sys.argv[1:], store))
+    try:
+        store = GitHubIssuesStore(repo=get_repo())
+        print(run(sys.argv[1:], store))
+    except (ConfigError, subprocess.CalledProcessError, FileNotFoundError) as exc:
+        message = _store_failure(exc)
+        if message is None:
+            raise
+        print(message, file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

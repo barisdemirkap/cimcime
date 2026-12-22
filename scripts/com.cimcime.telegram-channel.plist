@@ -45,7 +45,8 @@
        the previous one (single poller per token), so any other session would silence this one. -->
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>REPO_PATH/logs/launchd-telegram-channel.out</string>
-  <key>StandardErrorPath</key><string>REPO_PATH/logs/launchd-telegram-channel.err</string>
+  <!-- Outside the checkout: every CI job cleans it, which deleted the evidence of the 2026-12-21 outage. -->
+  <key>StandardOutPath</key><string>CHANNEL_LOGS/launchd-telegram-channel.out</string>
+  <key>StandardErrorPath</key><string>CHANNEL_LOGS/launchd-telegram-channel.err</string>
 </dict>
 </plist>

@@ -232,6 +232,8 @@ def api_ok(token: str | None) -> bool:
 
 
 def run_once() -> str:
+    from cimcime.rotation import terminal_logs
+
     logs = data_dir() / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     state_file = logs / "stuck.state.json"
@@ -263,7 +265,7 @@ def run_once() -> str:
     stuck = "none"
     un = oldest_unanswered(default_path())
     if un:
-        signal = stuck_signal(activity_files([logs / "launchd-telegram-channel.out", logs / "channel.out"]))
+        signal = stuck_signal(activity_files(terminal_logs()))
         alert, restart = decide(un.age_min, un.key, state, signal)
         if alert and token:
             send_alert(token, un.chat_id, (
@@ -278,9 +280,9 @@ def run_once() -> str:
         state_file.write_text(json.dumps(state), encoding="utf-8")
 
     else:
-        out = logs / "launchd-telegram-channel.out"
-        signal = stuck_signal(activity_files([out, logs / "channel.out"]))
-        key = f"{out.stat().st_mtime:.0f}" if out.exists() else "none"
+        outs = terminal_logs()
+        signal = stuck_signal(activity_files(outs))
+        key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"
         chat = owner_chat_id()
         if token and chat and screen_prompt_alert(signal, state, key):
             send_alert(token, chat, "Cimcime's session shows a permission/confirmation prompt and has gone "

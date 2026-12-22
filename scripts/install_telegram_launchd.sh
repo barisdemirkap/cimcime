@@ -80,13 +80,21 @@ else
   echo "warning: $CIMCIME_BIN not found; [memory] mode not read, installing legacy (run uv sync first)" >&2
 fi
 
-mkdir -p "$REPO/logs" ~/Library/LaunchAgents
+# The channel's terminal output (it shows private chat: owner only). config.channel_log_dir reads the same place.
+CHANNEL_LOGS="$HOME/Library/Logs/cimcime"
+mkdir -p "$REPO/logs" "$CHANNEL_LOGS" ~/Library/LaunchAgents
+chmod 700 "$CHANNEL_LOGS"
 DEST=~/Library/LaunchAgents/com.cimcime.telegram-channel.plist
 sed -e "s#REPO_PATH#$REPO#g" -e "s#CLAUDE_BIN_PATH#$CLAUDE_BIN#g" -e "s#BUN_DIR#$BUN_DIR#g" \
+  -e "s#CHANNEL_LOGS#$CHANNEL_LOGS#g" \
   -e "s#SETTINGS_JSON#$SETTINGS_JSON#g" -e "s#MEMORY_ARGS#${MEMORY_ARGS:+ $MEMORY_ARGS}#g" \
   "$REPO/scripts/com.cimcime.telegram-channel.plist" > "$DEST.new"
 mv "$DEST.new" "$DEST"
 launchctl unload "$DEST" 2>/dev/null || true
+# Nothing cleans this directory any more: start new files, keep one previous pair.
+for f in "$CHANNEL_LOGS"/launchd-telegram-channel.{out,err}; do
+  if [[ -s "$f" ]]; then mv -f "$f" "$f.1"; fi
+done
 launchctl load "$DEST"
 echo "Installed $DEST (claude binary: $CLAUDE_BIN, bun dir: $BUN_DIR)"
 

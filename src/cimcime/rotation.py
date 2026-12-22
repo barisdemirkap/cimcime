@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime.config import data_dir
+from cimcime.config import channel_log_dir, data_dir
 
 ENABLE_ENV = "CIMCIME_ROTATION"
 TRANSCRIPT_DIR_ENV = "CIMCIME_TRANSCRIPT_DIR"  # override of ~/.claude/projects/<slug of cwd>
@@ -166,16 +166,17 @@ TERMINAL_LOGS = ("launchd-telegram-channel.out", "channel.out")
 
 
 def terminal_logs(workdir: Path | None = None) -> list[Path]:
-    """The channel session's terminal output files that exist, found the way the watchdog finds them.
+    """The channel session's terminal output files that exist, the one written last at the end (the watchdog
+    reads the screen text from the last one).
 
-    The watchdog runs with CIMCIME_DATA_DIR=<repo> (scripts/watchdog.sh) and reads <repo>/logs; the
-    continuity job has no CIMCIME_DATA_DIR, so its data_dir()/logs is ~/Library/Application Support/
-    cimcime/logs, where the channel installed by install_telegram_launchd.sh writes nothing. Without an
-    explicit data dir, the job's working directory (the repo) is searched too."""
-    dirs = [data_dir() / "logs"]
+    install_telegram_launchd.sh writes to channel_log_dir(); `cimcime service install` to data_dir()/logs.
+    A unit installed before 2026-12-22 still writes to <repo>/logs, which the watchdog has as its data dir
+    (scripts/watchdog.sh) and the continuity job as its working directory."""
+    dirs = [channel_log_dir(), data_dir() / "logs"]
     if not os.environ.get("CIMCIME_DATA_DIR"):
         dirs.append((workdir or Path.cwd()) / "logs")
-    return [d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS if (d / n).is_file()]
+    found = [d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS if (d / n).is_file()]
+    return sorted(found, key=lambda p: p.stat().st_mtime)
 
 
 def session_activity_files(transcript: Path | None) -> list[Path] | None:

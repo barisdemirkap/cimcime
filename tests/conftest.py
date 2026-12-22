@@ -37,6 +37,7 @@ def _no_real_service_shell(monkeypatch):
 
     monkeypatch.setattr(startcheck, "sessionless_shell", lambda: None)
     monkeypatch.setattr(startcheck, "session_age_s", lambda: None)
+    monkeypatch.setattr(startcheck, "job", lambda: None, raising=False)
 
 
 @pytest.fixture(autouse=True)

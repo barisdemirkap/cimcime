@@ -127,6 +127,14 @@ def session_age_s(runner: Runner = run_cmd) -> int | None:
     return max((_etime_s(etime) for etime, name in below if name not in HELPERS), default=0)
 
 
+def job(runner: Runner = run_cmd) -> tuple[bool, int | None] | None:
+    """(is the channel job loaded in launchd, its PID); None when that cannot be told."""
+    from cimcime import health, service
+
+    table = health.launchctl_table(runner) if sys.platform == "darwin" else None
+    return (service.CHANNEL_LABEL in table, table.get(service.CHANNEL_LABEL, (None, None))[0]) if table else None
+
+
 def sessionless_shell(runner: Runner = run_cmd) -> int | None:
     """PID of the channel job's shell when only its own helpers run under it, so claude is gone; None when a
     session runs, or when that cannot be told (no job, ps failed). Any other process counts as the session:

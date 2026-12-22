@@ -14,8 +14,9 @@ import pytest
 
 from cimcime import service, startcheck, watchdog
 
-sessionless_shell = startcheck.sessionless_shell  # conftest replaces both for every other test
+sessionless_shell = startcheck.sessionless_shell  # conftest replaces these for every other test
 session_age_s = startcheck.session_age_s
+job = startcheck.job
 
 TEMPLATE = Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist"
 SHELL = "/bin/sh"
@@ -212,7 +213,11 @@ class Crash(Dog):
 
     def __init__(self, monkeypatch, tmp_path):
         super().__init__(monkeypatch, tmp_path)
-        self.dead, self.age, self.up = False, 600, True
+        self.dead, self.age, self.up, self.loaded = False, 600, True, True
+        self.texts = []
+        monkeypatch.setattr(startcheck, "job", lambda: (self.loaded, self.pid if self.up else None))
+        monkeypatch.setattr(watchdog, "send_alert",
+                            lambda token, chat, text: self.texts.append(text) or self.alerts.append(self.t) or True)
         monkeypatch.setattr(startcheck, "session_age_s", lambda: self.age)
         monkeypatch.setattr(watchdog.service, "is_running", lambda: self.up)
 
@@ -224,6 +229,14 @@ class Crash(Dog):
             self.age = 3 if visible_pid and not self.dead else 0
             lines += self.minutes(1)
         return lines
+
+    def lives(self, seconds, n):
+        """Each claude lives for `seconds` and launchd starts the next one 10 s later."""
+        start, first = self.t, self.pid + 1
+        for _ in range(n):
+            i, age = divmod((self.t - start) * 60, seconds + 10)
+            self.pid, self.up, self.age = first + i, age < seconds, age if age < seconds else 0
+            self.minutes(1)
 
     def healthy(self, n):
         self.age, self.up, self.dead = 600, True, False
@@ -301,3 +314,86 @@ def test_garbage_in_the_outage_state_is_ignored(crash):
     crash.state.write_text(json.dumps({"claude_ok_at": "x", "watch_at": [], "kickstarts": "y"}))
     crash.crash_loop(20, visible_pid=False)
     assert len(crash.alerts) == 1 and len(crash.restarts) == 3
+
+
+@pytest.mark.parametrize("seconds", [62, 66, 70, 90, 105, 120, 180, 240])
+def test_a_claude_that_dies_after_a_minute_or_more_is_one_alert(crash, seconds):
+    crash.lives(seconds, 240)
+    assert len(crash.alerts) == 1 and crash.alerts[0] <= 30
+    assert "stopped" in crash.texts[0] and "launchd keeps trying" in crash.texts[0]
+
+
+def test_the_outage_is_over_when_a_claude_has_stayed_up_for_ten_minutes(crash):
+    crash.lives(100, 30)
+    crash.age, crash.up = 120, True
+    crash.minutes(5)
+    crash.lives(100, 30)
+    assert len(crash.alerts) == 1
+    crash.healthy(2)
+    crash.lives(100, 30)
+    assert len(crash.alerts) == 2
+
+
+def restarts_at(crash, minutes, until):
+    """Planned restarts at these minutes, everything healthy in between."""
+    started = -60
+    for m in range(until):
+        if m in minutes:
+            crash.pid, started = crash.pid + 1, m
+        crash.age, crash.up = (m - started) * 60, True
+        crash.minutes(1)
+
+
+@pytest.mark.parametrize("minutes", [
+    (5,), (5, 8, 12, 20),  # the most in half an hour 11-05..12-22 was 4
+    (5, 6, 7, 8, 9, 10, 11, 12),  # a deploy that is repeated
+    tuple(range(5, 180, 12)),
+])
+def test_planned_restarts_are_not_an_outage(crash, minutes):
+    restarts_at(crash, minutes, 180)
+    assert crash.alerts == []
+
+
+def test_starts_before_and_after_a_sleep_are_not_added_up(crash):
+    for _ in range(12):  # the Mac wakes for two minutes at a time, each time with a new claude
+        crash.pid, crash.age, crash.up = crash.pid + 1, 60, True
+        crash.minutes(2)
+        crash.t += 5
+    assert crash.alerts == []
+
+
+def test_without_an_age_an_outage_ends_after_ten_minutes_up(crash):
+    """Other systems than macOS."""
+    crash.restart_ok = False
+    crash.age = None
+    for up in (False, True, False):
+        crash.up = up
+        crash.minutes(5)
+    assert len(crash.alerts) == 1
+    crash.up = True
+    crash.minutes(12)
+    crash.up = False
+    crash.minutes(5)
+    assert len(crash.alerts) == 2
+
+
+def test_an_unloaded_job_is_not_said_to_be_retried(crash):
+    crash.loaded = False
+    crash.crash_loop(30, visible_pid=False)
+    assert len(crash.texts) == 1 and "keeps trying" not in crash.texts[0] and "not loaded" in crash.texts[0]
+
+
+def test_a_failed_restart_of_an_unloaded_job_says_so(crash):
+    crash.loaded = crash.restart_ok = False
+    crash.crash_loop(30, visible_pid=False)
+    assert len(crash.texts) == 1 and "not loaded" in crash.texts[0]
+
+
+@pytest.mark.parametrize("runner, state", [
+    (table(), (True, 50)), (table(pid="-"), (True, None)),
+    (lambda cmd, *a, **k: (0, "PID\tStatus\tLabel\n1\t0\tcom.other\n", ""), (False, None)),
+    (lambda cmd, *a, **k: (1, "", ""), None),
+])
+def test_job(monkeypatch, runner, state):
+    monkeypatch.setattr(startcheck.sys, "platform", "darwin")
+    assert job(runner) == state

@@ -222,6 +222,9 @@ def run_once(
     rotation_restarts = _last_day(state, "rotation_restarts", now)
     trace: dict[str, object] = {}
     queue_unreadable = False
+    failed = failed_starts(nudges, activity_files(), now) if nudges else 0
+    if failed:  # no session came up to look at the gap
+        state.pop("gap_woken", None)
     try:
         decision, reason = _decide(queue, now, nudges, unanswered, activity_files, usage, running, trace,
                                    other_restarts=rotation_restarts, background=background, state=state)
@@ -229,7 +232,6 @@ def run_once(
         # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
         decision, reason, queue_unreadable = "error", "queue-unreadable", True
     brief_note = start_note = ""
-    failed = failed_starts(nudges, activity_files(), now) if nudges else 0
     if not failed:
         state.pop("start_failure", None)
         state.pop("start_alarm_at", None)
@@ -240,6 +242,8 @@ def run_once(
         brief_note = " " + _store_brief(brief or store_handoff_brief, d, now)
         if restart():
             nudges.append(now)
+            if trace.get("_gap"):  # also after a nudge for due work: the new session is told of the gap at its start
+                watchdog.note_gap(trace["_gap"], state, "gap_woken")
         else:
             decision, reason = "skip", "restart-failed"
     elif decision == "nudge":
@@ -610,14 +614,18 @@ def _decide(queue, now, nudges, unanswered, activity_files, usage, running, trac
     waiting = unanswered() if not trace["due"] else None
     # An owner message (or an unseen-id gap, cimcime.missed) that waited IDLE_MIN+ wakes the session even with
     # an empty queue: 12-21 two owner messages sat 16 h because only due work could wake it.
-    owner_wait = bool(waiting) and getattr(waiting, "age_min", 0) >= IDLE_MIN
+    # A gap does so once: it stays open until a session acknowledges it.
+    owner_wait = bool(waiting) and getattr(waiting, "age_min", 0) >= IDLE_MIN and (
+        not watchdog.is_gap(waiting) or watchdog.gap_is_new(waiting, state or {}, "gap_woken"))
     if not trace["due"] and not owner_wait:
         return "skip", "no-due-items"
     waiting = waiting or unanswered()
     trace["unanswered_age_min"] = f"{getattr(waiting, 'age_min', 0):.0f}" if waiting else "none"
     # A fresh message belongs to the live session/watchdog; one unanswered for IDLE_MIN+ means
-    # the session missed it, so waking it is exactly what is needed (owner m2367).
-    if waiting and getattr(waiting, "age_min", 0) < IDLE_MIN:
+    # the session missed it, so waking it is exactly what is needed (owner m2367). A gap is no known message.
+    gap = bool(waiting) and watchdog.is_gap(waiting)
+    trace["_gap"] = waiting if gap else None
+    if waiting and not gap and getattr(waiting, "age_min", 0) < IDLE_MIN:
         return "skip", "unanswered-owner-message"
     trace["running"] = running()
     if not trace["running"]:

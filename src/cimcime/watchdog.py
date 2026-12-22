@@ -261,6 +261,9 @@ def run_once() -> str:
     api = "ok" if api_ok(token) else "FAIL"
 
     stuck = "none"
+    from cimcime import arrivals
+
+    arrived = arrivals.ingest_quietly()
     un = oldest_unanswered(default_path())
     if un:
         signal = stuck_signal(activity_files([logs / "launchd-telegram-channel.out", logs / "channel.out"]))
@@ -289,7 +292,7 @@ def run_once() -> str:
             stuck = "alerted-prompt"
             state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    line = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} service={svc} telegram_api={api} stuck={stuck}"
+    line = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} service={svc} telegram_api={api} stuck={stuck}{arrived}"
     log = logs / "health.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")

@@ -70,8 +70,14 @@ class MessageLog:
         )
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS seen_ids (chat_id TEXT NOT NULL, message_id TEXT NOT NULL,"
-            " PRIMARY KEY (chat_id, message_id))"
+            " seen_at TEXT, PRIMARY KEY (chat_id, message_id))"
         )
+        if "seen_at" not in {r[1] for r in self._conn.execute("PRAGMA table_info(seen_ids)")}:
+            try:
+                self._conn.execute("ALTER TABLE seen_ids ADD COLUMN seen_at TEXT")
+            except sqlite3.OperationalError as exc:  # another process added it just now
+                if "duplicate column" not in str(exc):
+                    raise
         self._conn.execute("CREATE TABLE IF NOT EXISTS arrivals (row_id INTEGER PRIMARY KEY, at TEXT NOT NULL)")
         self._conn.commit()
 
@@ -79,10 +85,11 @@ class MessageLog:
         self._conn.close()
 
     def mark_seen(self, chat_id: str, message_ids: list[str]) -> None:
-        """Ids known to be ours without a logged row (later parts of a long reply): not gaps."""
+        """Ids known to be ours without a logged row (later parts of a long reply, the watchdog's notices): not gaps."""
+        now = datetime.now(timezone.utc).isoformat()
         self._conn.executemany(
-            "INSERT OR IGNORE INTO seen_ids (chat_id, message_id) VALUES (?, ?)",
-            [(chat_id, str(m)) for m in message_ids],
+            "INSERT OR IGNORE INTO seen_ids (chat_id, message_id, seen_at) VALUES (?, ?, ?)",
+            [(chat_id, str(m), now) for m in message_ids],
         )
         self._conn.commit()
 

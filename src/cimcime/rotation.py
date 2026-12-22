@@ -175,8 +175,14 @@ def terminal_logs(workdir: Path | None = None) -> list[Path]:
     dirs = [channel_log_dir(), data_dir() / "logs"]
     if not os.environ.get("CIMCIME_DATA_DIR"):
         dirs.append((workdir or Path.cwd()) / "logs")
-    found = [d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS if (d / n).is_file()]
-    return sorted(found, key=lambda p: p.stat().st_mtime)
+    found = []
+    for p in (d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS):
+        try:
+            if p.is_file():
+                found.append((p.stat().st_mtime, p))
+        except OSError:  # the installer moved it away in between
+            continue
+    return [p for _, p in sorted(found, key=lambda x: x[0])]
 
 
 def session_activity_files(transcript: Path | None) -> list[Path] | None:

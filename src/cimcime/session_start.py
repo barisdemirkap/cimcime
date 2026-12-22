@@ -14,6 +14,8 @@ Runs, in this order, what a fresh session used to run as four commands:
 5. recent-messages (last 30; each text cut at 300 chars, `recent-messages` has the full text),
 6. recent-decisions (last 30; id, date, status, project and the first 100 chars).
 
+The last line names the owner's language and time zone (`owner-settings`).
+
 A section that fails prints its error and the others still run; the exit code is then 1.
 """
 from __future__ import annotations
@@ -96,12 +98,18 @@ def _recent_decisions(limit: int = FULL_DECISIONS) -> dict:
                            "decision": _cut(d.decision, DECISION_CHARS)} for d in DecisionLog().recent(None, limit)]}
 
 
+def _owner() -> dict:
+    from cimcime.config import owner_settings
+
+    return owner_settings()
+
+
 def gather(chat_id: str | None, limit: int = 50, full: bool = False) -> tuple[dict, bool]:
     """(sections, ok). Each section is its value or {"error": ...}."""
     ok = True
     out: dict = {}
     sections = [("unanswered", lambda: _unanswered(chat_id, limit)), ("handoff", _brief),
-                ("open_decisions", _decisions), ("queue_next", _next)]
+                ("open_decisions", _decisions), ("queue_next", _next), ("owner", _owner)]
     if full:
         sections += [("recent_messages", lambda: _recent_messages(chat_id)), ("recent_decisions", _recent_decisions)]
     for name, fn in sections:
@@ -163,6 +171,11 @@ def render(out: dict) -> str:
         else:
             lines.append(f"== recent decisions: last {len(r['decisions'])}, oldest first")
             lines += [f"#{x['id']} {x['date']} [{x['project']}] ({x['status']}) {x['decision']}" for x in r["decisions"]]
+    o = out.get("owner")
+    if o:
+        lines.append(f"== owner settings: unavailable ({o['error']})" if o.get("error") else
+                     f"== owner settings: language {o['language']}, time zone {o['time_zone']}, now {o['now']}"
+                     + "".join(f"\n!! {w}" for w in o["warnings"]))
     return "\n".join(lines)
 
 

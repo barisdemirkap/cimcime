@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Moves the self-hosted runner's workspace (the live service checkout) to the commit that triggered
-# the workflow, in place. Used instead of actions/checkout by every self-hosted job.
+# the workflow, in place. Used only by deploy.yml: every other workflow checks out under RUNNER_TEMP
+# (tests/test_ci_isolation.py).
 #
 # Why not actions/checkout: before every sync it deletes all local branches. When a branch is
 # checked out in an agent worktree (.claude/worktrees/agent-*), that delete fails, and checkout then
@@ -38,7 +39,7 @@ basic="$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')"
 echo "::add-mask::$basic"
 # One-off header, never written to .git/config (same effect as persist-credentials: false).
 unshallow=()
-# The publish job pushes main's history to another repo and deploy diffs BEFORE..AFTER: both need it.
+# deploy diffs BEFORE..AFTER: it needs the history.
 [ "$(git rev-parse --is-shallow-repository)" = true ] && unshallow=(--unshallow)
 for attempt in 1 2 3; do
   if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \

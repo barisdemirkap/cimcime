@@ -91,9 +91,10 @@ sed -e "s#REPO_PATH#$REPO#g" -e "s#CLAUDE_BIN_PATH#$CLAUDE_BIN#g" -e "s#BUN_DIR#
   "$REPO/scripts/com.cimcime.telegram-channel.plist" > "$DEST.new"
 mv "$DEST.new" "$DEST"
 launchctl unload "$DEST" 2>/dev/null || true
-# Nothing cleans this directory any more: start new files, keep one previous pair.
+# No CI job cleans this directory: start new files, keep one previous pair (the watchdog limits their size).
 for f in "$CHANNEL_LOGS"/launchd-telegram-channel.{out,err}; do
-  if [[ -s "$f" ]]; then mv -f "$f" "$f.1"; fi
+  # The service is unloaded here: a failed move must not stop the load below (launchd then appends).
+  if [[ -s "$f" ]]; then mv -f "$f" "$f.1" || echo "warning: could not move $f; its old output stays" >&2; fi
 done
 launchctl load "$DEST"
 echo "Installed $DEST (claude binary: $CLAUDE_BIN, bun dir: $BUN_DIR)"

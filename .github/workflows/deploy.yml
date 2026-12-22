@@ -61,9 +61,5 @@ jobs:
           echo "restart=$restart"
       - if: steps.scope.outputs.restart == 'true'
         run: ./scripts/install_telegram_launchd.sh
-      - name: Verify the service is actually running
-        run: |
-          sleep 15
-          out="$(launchctl list com.cimcime.telegram-channel)"
-          echo "$out"
-          echo "$out" | grep -q '"PID"' || { echo "telegram-channel has no running process after deploy" >&2; exit 1; }
+      - name: Verify the session is alive (startcheck.session_problem; a PID alone proves nothing)
+        run: uv run --quiet python -m cimcime.cli service verify

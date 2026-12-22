@@ -11,6 +11,7 @@ Before a nudge restarts the session, a fresh handoff brief is stored (the `cimci
 the new session's `handoff --latest` reads the state the killed session left, not an old brief.
 Storing never blocks the restart: a failure is logged (`brief=error:...`) and the restart goes on.
 Rotation restarts store and verify their own brief (rotation.tick).
+A nudge after which no session wrote a transcript is a failed start: see _failed_start for what follows.
 Every pass appends one line to continuity.log.
 """
 from __future__ import annotations
@@ -23,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime import rotation, service, usage_guard, watchdog
+from cimcime import rotation, service, startcheck, usage_guard, watchdog
 from cimcime.config import data_dir
 from cimcime.message_log import default_path
 from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
@@ -34,6 +35,8 @@ STALE_USAGE_IDLE_MIN = 30
 COOLDOWN_S = 20 * 60
 DAILY_MAX = 30  # was 8: exhausted by 23:30 and stalled the 12-03 night shift (owner m2429)
 STARTUP_GRACE_S = 10 * 60
+FAILED_STARTS_MAX = 3  # after this many nudges in a row without a session: tell the owner and slow down
+FAILED_START_RETRY_S = 3600  # then one restart an hour (still under DAILY_MAX)
 DEFER_FALLBACK_S = 30 * 60
 STALL_ALARM_GAP_S = 6 * 3600  # minimum gap between two stall/queue alarms, whatever their cause
 # A window's reset can never be further ahead than the window itself; the slack absorbs clock skew. A reset
@@ -157,6 +160,7 @@ def run_once(
     lag: Callable[[], object] | None = None,
     health: Callable[[], object] | None = None,
     brief: Callable[[Path, float], int] | None = None,
+    blocker: Callable[[], str | None] | None = None,
 ) -> str:
     d = directory or state_dir()
     now = time.time() if now is None else now
@@ -189,7 +193,14 @@ def run_once(
     except QueueCorrupt:
         # Without this the pass crashed before the stall alarm ran: nothing told the owner until the drill.
         decision, reason, queue_unreadable = "error", "queue-unreadable", True
-    brief_note = ""
+    brief_note = start_note = ""
+    failed = failed_starts(nudges, activity_files(), now) if nudges else 0
+    if not failed:
+        state.pop("start_failure", None)
+        state.pop("start_alarm_at", None)
+    elif decision == "nudge" and not dry_run:
+        decision, reason, start_note = _failed_start(
+            failed, reason, nudges, now, state, blocker or startcheck.start_blocker, alarm or send_alarm)
     if decision == "nudge" and not dry_run:
         brief_note = " " + _store_brief(brief or store_handoff_brief, d, now)
         if restart():
@@ -198,7 +209,8 @@ def run_once(
             decision, reason = "skip", "restart-failed"
     elif decision == "nudge":
         reason = "dry-run"
-    if decision != "nudge":  # a nudge already restarted the session this pass
+    # A nudge already restarted the session this pass; after a failed start another restart cannot help.
+    if decision != "nudge" and not reason.startswith("start-"):
         restarted = _rotation(trace, rotation_check or (lambda dry: rotation.tick(
             d, now, dry_run=dry, unanswered=injected["unanswered"], activity_files=injected["activity_files"], usage=usage,
             running=running, restart=restart)), dry_run)
@@ -219,7 +231,7 @@ def run_once(
     state_file.write_text(json.dumps(state), encoding="utf-8")
 
     due = "?" if queue_unreadable else len(queue.due(now))
-    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={due} preds[{_fmt_trace(trace)}] {refreshed}{brief_note}{stall}"
+    line = f"{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%dT%H:%M:%SZ} decision={decision} reason={reason} due={due} preds[{_fmt_trace(trace)}] {refreshed}{brief_note}{start_note}{stall}"
     log = d / "continuity.log"
     with log.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -227,6 +239,50 @@ def run_once(
     if len(lines) > 5000:
         log.write_text("\n".join(lines[-2000:]) + "\n", encoding="utf-8")
     return line
+
+
+def failed_starts(nudges: list[float], files: list[Path], now: float) -> int:
+    """Nudges since any session last wrote a transcript, not counting one still in its startup grace.
+    Transcripts only: a session stuck on a dialog can still write to the terminal log. 0 when no transcript
+    is visible (nothing can be concluded)."""
+    newest = newest_activity([f for f in files if f.suffix == ".jsonl"])
+    if newest is None:
+        return 0
+    return sum(1 for t in nudges if t > newest and now - t >= STARTUP_GRACE_S)
+
+
+def _failed_start(failed: int, reason: str, nudges: list[float], now: float, state: dict, blocker, send
+                  ) -> tuple[str, str, str]:
+    """The next step when earlier nudges brought no session up: (decision, reason, log suffix).
+
+    A nudge is already a full service restart, so repeating it is not an escalation (2026-12-21: 16 in 6 h).
+    - claude cannot start at all (startcheck): no restart. A start held by the macOS dialog continues by
+      itself once approved; anything else is probed again next pass. The owner is told at once.
+    - claude starts but FAILED_STARTS_MAX nudges gave no session: the owner is told, one restart an hour.
+    - fewer failures than that: nudge again.
+    The reason is kept in state `start_failure`; the alarm repeats every STALL_ALARM_GAP_S while it lasts."""
+    try:
+        why = blocker()
+    except Exception as e:  # noqa: BLE001 - a broken probe must not stop the driver
+        why, note = None, f" start-probe=error:{type(e).__name__}"
+    else:
+        note = f" start-probe={why or 'ok'}"
+    if why is None and failed < FAILED_STARTS_MAX:
+        return "nudge", reason, note
+    blocked, why = why is not None, why or "session-never-started"
+    state["start_failure"] = {"at": now, "why": why, "failed_nudges": failed}
+    last = state.get("start_alarm_at")
+    if not isinstance(last, (int, float)) or now - last >= STALL_ALARM_GAP_S:
+        sent = _send(send, f"Cimcime is not running: {failed} restart(s) brought no session up. "
+                           f"{startcheck.advice(why)}")
+        if sent:
+            state["start_alarm_at"] = state["last_alarm_at"] = now  # replaces the vaguer stall alarm
+        note += " start-alarm=" + ("sent" if sent else "failed")
+    if blocked:
+        return "skip", f"start-blocked:{why} failed_nudges={failed}", note
+    if now - max(nudges) < FAILED_START_RETRY_S:
+        return "skip", f"start-failed:{why} failed_nudges={failed}", note
+    return "nudge", f"{reason} failed_nudges={failed}", note
 
 
 # Skips where waiting is intended or somebody else owns the case: the owner's usage rules

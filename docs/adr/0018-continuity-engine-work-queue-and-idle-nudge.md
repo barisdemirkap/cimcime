@@ -99,3 +99,26 @@ Without a transcript write (subagents' transcripts count), terminal output now k
 `TERMINAL_BUSY_MIN` = 15 minutes: one foreground Bash call can be silent for 10, the rest is margin. After that the
 driver nudges. Only transcript writes hold back the stall alarm's clock. `CIMCIME_TERMINAL_BUSY_MIN` or
 `[continuity] terminal_busy_min` changes the limit; an MCP call or a script that is legitimately silent for longer needs it.
+
+## Addendum 2026-12-22: no nudge through live background work
+
+A nudge restarts claude and kills its background commands and agents; 26 of the 180 nudges since 11-29 did, among
+them Medici test gates. The driver now looks for that work first (`background.py`). Most of it was started by
+subagents, which the main transcript does not show, so the evidence is the processes under claude, this session's
+unfinished subagent transcripts, and progress between two passes (1 s of CPU, or a task output file that grew).
+
+| Evidence | Log reason | Nudge |
+|---|---|---|
+| progress | `background-working` | after 4 h without a transcript write |
+| command or unfinished agent, no progress | `background-quiet` | 45 min after the last progress |
+| the same, 45 min silent, no earlier sample | `background-measuring` | next pass, unless there is progress |
+| processes unreadable | `background-unknown` | like `background-quiet` |
+| none: finished with an unhandled result, or left over from an earlier session | `due-work` | as before |
+
+- A hung main turn is held only by such evidence. An unanswered owner message is held for 45 minutes at most.
+- After a limit the nudge line shows `background=given-up:...` with what was still there.
+- 45 minutes: the longest useful wait without visible progress was 39. The gaps of 75-344 minutes were nearly all hung
+  `find ~` commands and forgotten wait loops. A planned longer `sleep` or remote wait is still cut off.
+- The stall alarm's clock starts after 90 silent minutes, so the owner hears at about 2 h that due work waits.
+- Rotation only reports while the driver holds for background work.
+- On Linux only the transcripts are read, not the processes.

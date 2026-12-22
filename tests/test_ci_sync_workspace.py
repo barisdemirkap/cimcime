@@ -12,7 +12,6 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "ci-sync-workspace.sh"
-SELF_HOSTED = ("deploy.yml", "publish-cimcime.yml", "update-claude-code.yml")
 
 posix_only = pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="bash script")
 
@@ -88,12 +87,11 @@ def test_refuses_a_directory_that_is_not_a_checkout(tmp_path):
     assert keep.read_text() == "evidence"
 
 
-def test_self_hosted_workflows_never_use_actions_checkout():
-    for name in SELF_HOSTED:
-        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-        assert "runs-on: self-hosted" in text, name
-        assert not re.search(r"uses:\s*actions/checkout", text), name
-        assert "ci-sync-workspace.sh" in text, name
+def test_deploy_syncs_in_place_and_never_uses_actions_checkout():
+    text = (ROOT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert "runs-on: self-hosted" in text
+    assert not re.search(r"uses:\s*actions/checkout", text)
+    assert "ci-sync-workspace.sh" in text
 
 
 @posix_only

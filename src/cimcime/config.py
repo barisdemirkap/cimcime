@@ -165,7 +165,7 @@ def get_repo() -> str:
 
 def channel_log_dir() -> Path:
     """Where install_telegram_launchd.sh puts the channel session's terminal output: outside the checkout,
-    which CI cleans (override with $CIMCIME_CHANNEL_LOG_DIR)."""
+    so that no job can delete it (override with $CIMCIME_CHANNEL_LOG_DIR)."""
     override = os.environ.get("CIMCIME_CHANNEL_LOG_DIR")
     return Path(override) if override else Path.home() / "Library" / "Logs" / "cimcime"
 

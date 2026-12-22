@@ -10,6 +10,7 @@ kill in-flight work), only a one-time alert at 10 min. Once per message; the new
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import urllib.parse
@@ -19,13 +20,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cimcime import service
-from cimcime.config import data_dir
+from cimcime.config import channel_log_dir, data_dir
 from cimcime.message_log import default_path
 
 ALERT_AFTER_MIN = 10  # unanswered this long: tell the user once (never a restart by itself)
 FAST_AFTER_MIN = 3  # unanswered this long AND a permission/password prompt on screen -> restart
 IDLE_RESTART_AFTER_MIN = 15  # unanswered this long AND zero activity for IDLE_AFTER_MIN -> restart
 IDLE_AFTER_MIN = 5  # no terminal output and no transcript write for this long = idle
+LOG_MAX_BYTES = 20 * 1024 * 1024  # a channel log above this is cut back to its last LOG_KEEP_BYTES
+LOG_KEEP_BYTES = 5 * 1024 * 1024
 # A session that is still producing output or writing its transcript is WORKING (long research,
 # subagents): silence toward the user is not a hang, and a restart would kill that work.
 # Terminal captures lose their spaces once cursor-move escapes are stripped ("Entertoconfirm"),
@@ -231,6 +234,25 @@ def api_ok(token: str | None) -> bool:
         return False
 
 
+def trim_channel_logs() -> None:
+    """Keep the live session's logs under LOG_MAX_BYTES. Cut in place: launchd holds the file open for
+    append, so a renamed file would go on growing. The mtime is put back, because it is read as activity."""
+    for f in (channel_log_dir() / f"launchd-telegram-channel.{ext}" for ext in ("out", "err")):
+        try:
+            st = f.stat()
+            if st.st_size <= LOG_MAX_BYTES:
+                continue
+            with f.open("rb") as fh:
+                fh.seek(-LOG_KEEP_BYTES, os.SEEK_END)
+                tail = fh.read()
+            with f.open("ab") as fh:
+                fh.truncate(0)
+                fh.write(tail)
+            os.utime(f, (st.st_atime, st.st_mtime))
+        except OSError:
+            continue
+
+
 def run_once() -> str:
     from cimcime.rotation import terminal_logs
 
@@ -285,7 +307,10 @@ def run_once() -> str:
     else:
         outs = terminal_logs()
         signal = stuck_signal(activity_files(outs))
-        key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"
+        try:
+            key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"
+        except OSError:  # the installer moved it away in between
+            key = "none"
         chat = owner_chat_id()
         if token and chat and screen_prompt_alert(signal, state, key):
             send_alert(token, chat, "Cimcime's session shows a permission/confirmation prompt and has gone "
@@ -294,6 +319,7 @@ def run_once() -> str:
             stuck = "alerted-prompt"
             state_file.write_text(json.dumps(state), encoding="utf-8")
 
+    trim_channel_logs()
     line = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ} service={svc} telegram_api={api} stuck={stuck}{arrived}"
     log = logs / "health.log"
     with log.open("a", encoding="utf-8") as f:

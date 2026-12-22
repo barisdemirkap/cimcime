@@ -1,4 +1,5 @@
-"""Why does a restarted channel session never start? Used by the continuity driver after a failed nudge.
+"""Did a restarted channel session come up (wait_alive, the deploy's last check), and if not, why
+(start_blocker, also used by the continuity driver after a failed nudge)?
 
 2026-12-21: after a power cut macOS (Gatekeeper) held every start of the claude binary, upgraded two days
 earlier by Homebrew, behind an "are you sure you want to open it?" dialog on a screen nobody was looking at.
@@ -9,14 +10,24 @@ Nothing here approves the dialog or removes the quarantine flag: that is the own
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
+
+from cimcime.ci_wait import Runner, run_cmd
 
 PROBE_TIMEOUT_S = 20
 QTN_USER_APPROVED = 0x0040  # set in com.apple.quarantine once the user has pressed Open
 MACOS_APPROVAL = "macos-approval"
+ALIVE_TIMEOUT_S = 180  # a healthy start writes its first turn within about 2 s (2026-12-22)
+ALIVE_POLL_S = 5
+MIN_UP_S = 15  # a claude younger than this may be one round of a crash loop
+START_SLACK_S = 2  # `ps` gives the age in whole seconds
 
 
 def quarantine_unapproved(binary: str) -> bool:
@@ -56,3 +67,102 @@ def advice(why: str) -> str:
     if why == "session-never-started":
         return "claude itself starts, but no session came up. Look at the Mac mini's screen and the channel log."
     return f"The claude program does not run ({why}). It needs a look on the Mac mini."
+
+
+def _etime_s(text: str) -> int:
+    """Seconds in the `[[dd-]hh:]mm:ss` of ps."""
+    days, _, clock = text.rpartition("-")
+    total = 0
+    for part in clock.split(":"):
+        total = total * 60 + int(part)
+    return total + int(days or 0) * 86400
+
+
+def _claude_age_s(pid: int, runner: Runner) -> int | None:
+    """Age of the claude process under the launchd job's shell; None when there is none. The shell itself
+    proves nothing: `tail -f /dev/null | script claude` stays up after claude has exited."""
+    _, out, _ = runner(["ps", "-axo", "pid=,ppid=,etime=,comm="])
+    children: dict[int, list[tuple[int, str, str]]] = {}
+    for line in out.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4:
+            children.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2], parts[3]))
+    level = [pid]
+    while level:
+        found = [c for p in level for c in children.get(p, [])]
+        for _, etime, comm in found:
+            if Path(comm.strip()).name == "claude":
+                return _etime_s(etime)
+        level = [c[0] for c in found]
+    return None
+
+
+def _first_turn_at(transcript: Path) -> float | None:
+    """Epoch of the first conversation record, None when there is none (yet)."""
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                    if rec.get("type") in ("user", "assistant"):
+                        return datetime.fromisoformat(rec["timestamp"].replace("Z", "+00:00")).timestamp()
+                except (ValueError, KeyError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    return None
+
+
+def _took_a_turn(root: Path, started: float) -> bool:
+    """Has a channel session that began after `started` written a turn? The time comes from the record, not
+    the file's mtime: a killed session can still write its transcript after its successor has started."""
+    from cimcime import rotation
+
+    for f in root.glob("*.jsonl"):
+        try:
+            if f.stat().st_mtime < started:
+                continue
+        except OSError:
+            continue
+        first = _first_turn_at(f)
+        if first is not None and first >= started and rotation._has_marker(f):
+            return True
+    return False
+
+
+def session_problem(now: float | None = None, runner: Runner = run_cmd, root: Path | None = None) -> str | None:
+    """Why the channel session does not count as alive; None when it does.
+
+    Alive: launchd has a PID, a claude runs under it for MIN_UP_S, and that claude has taken a turn (every
+    start passes a prompt, so a healthy one does at once; one held by a dialog never does). That turn may be
+    days old, so a session busy with one long step passes. A later hang only counts on the watchdog's
+    strongest reading: an unanswered message and a silent session with a prompt on its screen."""
+    from cimcime import health, rotation, service, watchdog
+    from cimcime.message_log import default_path
+
+    now = time.time() if now is None else now
+    pid = health.launchctl_table(runner).get(service.CHANNEL_LABEL, (None, None))[0]
+    if pid is None:
+        return "the service has no running process"
+    age = _claude_age_s(pid, runner)
+    if age is None:
+        return f"no claude process runs under the service (PID {pid})"
+    if age < MIN_UP_S:
+        return f"claude has only been up for {age}s"
+    if not _took_a_turn(root or rotation.transcript_root(), now - age - START_SLACK_S):
+        return f"claude has been up for {age}s and has taken no turn"
+    at = datetime.fromtimestamp(now, timezone.utc)
+    waiting = watchdog.oldest_unanswered(default_path(), at)
+    if waiting and waiting.age_min >= watchdog.FAST_AFTER_MIN:
+        if watchdog.stuck_signal(watchdog.activity_files(rotation.terminal_logs()), at) == "prompt":
+            return f"a prompt is on the screen and a message has waited {waiting.age_min} min"
+    return None
+
+
+def wait_alive(timeout: float = ALIVE_TIMEOUT_S, *, problem: Callable[[], str | None] = session_problem,
+               sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> str | None:
+    """None as soon as the session is alive, else the last problem once `timeout` seconds have passed."""
+    end = clock() + timeout
+    while (why := problem()) is not None and clock() < end:
+        sleep(ALIVE_POLL_S)
+    return why

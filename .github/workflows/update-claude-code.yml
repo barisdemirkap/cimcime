@@ -21,21 +21,10 @@ jobs:
   update:
     runs-on: self-hosted
     timeout-minutes: 30
+    # No checkout: the plugin and service steps use the live checkout as deploy.yml left it.
     steps:
-      - name: Sync the live workspace in place (not actions/checkout, see scripts/ci-sync-workspace.sh)
-        env:
-          SYNC_TOKEN: ${{ github.token }}
-        run: |
-          # Run the script as of the target commit, so a change to it applies on its own deploy.
-          if ! git cat-file -e "${GITHUB_SHA}^{commit}" 2>/dev/null; then
-            basic="$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 | tr -d '\n')"
-            echo "::add-mask::$basic"
-            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
-              fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
-          fi
-          git show "${GITHUB_SHA}:scripts/ci-sync-workspace.sh" > "$RUNNER_TEMP/ci-sync-workspace.sh"
-          bash "$RUNNER_TEMP/ci-sync-workspace.sh"
       - name: Upgrade Homebrew formulae and casks
+        working-directory: ${{ runner.temp }}
         run: |
           brew update
           brew upgrade || echo "brew upgrade reported errors; continuing"
@@ -47,7 +36,5 @@ jobs:
           done
       - name: Restart the telegram-channel service so it picks up the new binary
         run: ./scripts/install_telegram_launchd.sh
-      - name: Verify the service is actually running
-        run: |
-          sleep 15
-          launchctl list com.cimcime.telegram-channel | grep -q '"PID"' || { echo "telegram-channel has no running process after the update" >&2; exit 1; }
+      - name: Verify the restarted session is alive
+        run: uv run --quiet python -m cimcime.cli service verify

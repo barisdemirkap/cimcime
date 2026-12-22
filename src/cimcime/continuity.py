@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Callable
 
 from cimcime import rotation, service, startcheck, usage_guard, watchdog
-from cimcime.config import data_dir
 from cimcime.message_log import default_path
 from cimcime.workqueue import STALL_AFTER_S, QueueCorrupt, WorkQueue, state_dir
 from cimcime.usage_guard import DEFER_PCT
@@ -132,8 +131,7 @@ def newest_activity(files: list[Path]) -> float | None:
 
 
 def _default_activity_files() -> list[Path]:
-    logs = data_dir() / "logs"
-    return watchdog.activity_files([logs / "launchd-telegram-channel.out", logs / "channel.out"])
+    return watchdog.activity_files(rotation.terminal_logs())
 
 
 def _load(path: Path) -> dict:

@@ -677,11 +677,28 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import service
 
         sp = argparse.ArgumentParser(prog="cimcime service")
-        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill", "memory-flags"])
+        sp.add_argument("action", choices=["install", "uninstall", "status", "restart", "drill", "memory-flags", "verify"])
         sp.add_argument("--dir", default=None, help="drill: scratch directory for the non-live drill unit (spike S6)")
         sp.add_argument("--cimcime", default=None,
                         help="memory-flags: absolute cimcime path the compaction hooks call (default: this executable)")
+        sp.add_argument("--timeout", type=float, default=None,
+                        help="verify: seconds to wait for a live session (macOS; run it in the live checkout)")
         a = sp.parse_args(argv[1:])
+        if a.action == "verify":
+            from cimcime import startcheck
+
+            why = startcheck.wait_alive(startcheck.ALIVE_TIMEOUT_S if a.timeout is None else a.timeout)
+            if why is None:
+                print("telegram-channel session is alive")
+                return 0
+            print(f"telegram-channel is not alive: {why}", file=sys.stderr)
+            try:
+                blocker = startcheck.start_blocker()
+            except OSError:
+                blocker = None
+            if blocker:
+                print(startcheck.advice(blocker), file=sys.stderr)
+            return 1
         if a.action == "memory-flags":
             # One line, tab-separated: settings JSON, extra claude arguments ("" in legacy). Read by
             # scripts/install_telegram_launchd.sh; config is looked up from the working directory like the service.

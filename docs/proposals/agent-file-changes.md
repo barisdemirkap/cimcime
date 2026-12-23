@@ -29,6 +29,44 @@ Add a section "Working rules":
   nouns in the output against the source.
 ```
 
+## 6. Cimcime: Fable declaration, job size and outcomes (owner rule, 2026-12-22)
+
+Needed once the model hook with the `written` word is live (`docs/model-selector.md`): from then on an untagged
+Agent call with `model: fable` is denied, and `design`/`architecture`/`complex_problem`/`data_model` run on Opus
+unless declared. Measured on 2026-12-22: decision-only Fable jobs cost 1.2-2.4M raw tokens, mixed ones 6.8-21.8M;
+about 90% of all subagent tokens were context being read again, so long jobs cost the most.
+
+**a.** In `.claude/agents/cimcime.md`, "Model picker" bullet, add after the sentence that lists the kinds:
+
+```
+  Fable only for a job whose output is a written result (no build, test or render): end the tag with
+  `written`, `[architecture high high written] Title`; without it those kinds run on Opus. `decision` and
+  `self_review` need no extra word. Review of opus-built work: `[self_review c r]`, never an untagged
+  `model: fable` (denied). A job that decides and builds is two jobs: the decision on Fable, then `[edit ...]`.
+```
+
+**b.** Same file, replace the "Main-session model" bullet's `dispatch with full context` by `dispatch with the
+files to read, not the whole history`, and `model-select <Fable kind>` by `[<Fable kind> c r written]`.
+
+**c.** Same file, new bullets under "Rules":
+
+```
+- **Job size**: one job = one deliverable, about 60 calls and 80k context at most, then a handoff file and a
+  fresh agent. Every call reads the whole context again, so a long job costs more than two short ones.
+- **Agent type**: `worker` by default; `general-purpose` only when the job needs the web or MCP tools.
+- **Outcome**: after the first independent check of a job (review, CI, the owner) run
+  `cimcime jobs outcome <agent id> accepted|reworked|failed`. First check only; do not guess: no entry = unknown.
+```
+
+**d.** In `.claude/agents/worker.md`, add to "How to work":
+
+```
+- One deliverable. At about 60 tool calls or 80k tokens of context, stop at a safe point: write a handoff file
+  (done, left, how to check) outside the runner checkout, and report its path instead of pushing on.
+```
+
+Undo: delete the added lines.
+
 ## 4. Cimcime: ack first, report progress on long work (stuck-session fix, 2026-11-11)
 
 Add to `.claude/agents/cimcime.md` under "The Telegram bridge" / Outbound:

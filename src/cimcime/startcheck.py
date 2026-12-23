@@ -62,11 +62,11 @@ def start_blocker(binary: str | None = None, timeout: float = PROBE_TIMEOUT_S) -
 
 def advice(why: str) -> str:
     if why == MACOS_APPROVAL:
-        return ("macOS is asking for approval to open the updated claude program. Connect to the Mac mini's "
+        return ("macOS is asking for approval to open the updated claude program. Connect to the Cimcime computer's "
                 "screen and press Open on the dialog; the session then starts by itself.")
     if why == "session-never-started":
-        return "claude itself starts, but no session came up. Look at the Mac mini's screen and the channel log."
-    return f"The claude program does not run ({why}). It needs a look on the Mac mini."
+        return "claude itself starts, but no session came up. Look at the Cimcime computer's screen and the channel log."
+    return f"The claude program does not run ({why}). It needs a look on the computer that runs Cimcime."
 
 
 def _etime_s(text: str) -> int:

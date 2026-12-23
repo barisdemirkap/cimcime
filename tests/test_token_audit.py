@@ -128,14 +128,27 @@ def test_session_start_json_and_paused_queue(capsys):
     assert data["unanswered"] == {"chat_id": "7", "messages": [], "missed": []}
 
 
-def test_session_start_without_chat_uses_owner_chat_and_reports_a_missing_one(monkeypatch, capsys):
+def test_session_start_without_chat_uses_owner_chat_and_reports_a_missing_one(monkeypatch, tmp_path, capsys):
     from cimcime import watchdog
 
+    access = tmp_path / "access.json"
+    access.write_text("{}")  # Telegram is set up, but no chat is allowlisted
+    monkeypatch.setattr(watchdog, "ACCESS_FILE", access)
     monkeypatch.setattr(watchdog, "owner_chat_id", lambda: None)
     code, out = _local(["session-start"], capsys)
     assert code == 1 and "unanswered messages: unavailable" in out and "== queue next:" in out
     monkeypatch.setattr(watchdog, "owner_chat_id", lambda: "9")
     assert "(chat 9)" in _local(["session-start"], capsys)[1]
+
+
+def test_session_start_without_telegram_is_not_a_failure(monkeypatch, tmp_path, capsys):
+    from cimcime import watchdog
+
+    monkeypatch.setattr(watchdog, "ACCESS_FILE", tmp_path / "absent" / "access.json")
+    code, out = _local(["session-start", "--full"], capsys)
+    assert code == 0
+    assert "== unanswered messages: skipped (Telegram is not set up)" in out
+    assert "== recent messages: skipped (Telegram is not set up)" in out
 
 
 def test_session_start_keeps_going_when_one_section_fails(monkeypatch):

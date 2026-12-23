@@ -86,6 +86,13 @@ def _no_real_pick_log(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_job_log(monkeypatch, tmp_path_factory):
+    """`status` and `jobs` sync the per-job log; tests must not write the real one or read the real budget."""
+    monkeypatch.setenv("CIMCIME_JOB_LOG", str(tmp_path_factory.mktemp("jobs") / "jobs.db"))
+    monkeypatch.setenv("CIMCIME_FABLE_JOB_BUDGET", "2500000")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_delegation_log(monkeypatch, tmp_path_factory):
     """`model-select` also records each pick in the delegation log (ADR-0012); tests must not write the real one."""
     monkeypatch.setenv("CIMCIME_DELEGATION_LOG", str(tmp_path_factory.mktemp("deleg") / "delegations.db"))

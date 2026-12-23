@@ -3,9 +3,13 @@
 Cimcime is a set of Claude Code agents. Everything it does on your computer goes through Claude Code,
 so Claude Code's permission system is what protects you. This page explains it in plain language.
 
-## The default: Claude asks first
+## Start it so that Claude asks first
 
-In its default mode Claude Code **asks you before every command it runs and every file it changes**.
+Start Cimcime with `claude --permission-mode manual --agent cimcime`. Without `--permission-mode manual`,
+Claude Code 2.1.283 and newer starts in **auto mode**: a program, not you, decides about most commands. The
+line under the input box shows the mode; `Shift+Tab` changes it. Everything below assumes `manual mode on`.
+
+In this mode Claude Code **asks you before every command it runs and every file it changes**.
 Reading files in the project folder and a short list of harmless commands are the exceptions. When it
 asks, you can answer yes once, yes and don't ask again for this kind of command, or no.
 
@@ -67,7 +71,7 @@ such switch.** Any program you start, Claude Code included, can read and change 
 Windows user account can. So the protection on Windows comes from three things:
 
 1. **Not pre-approving broad tools.** Keep the narrow settings above and Claude Code's ask-first
-   default. Don't add `Bash`, `Write` or `Edit` to an allow list.
+   mode. Don't add `Bash`, `Write` or `Edit` to an allow list.
 2. **A standard (non-administrator) user account.** Run PowerShell and Claude normally, never with
    "Run as Administrator". Then Claude cannot change Windows itself or other users' files. For more
    separation you can:
@@ -81,7 +85,7 @@ keep secrets you can't afford to leak on the same account.
 
 During the first-time setup ([WINDOWS-SETUP.md](WINDOWS-SETUP.md)) Claude is started outside this
 folder, so neither this deny list nor the project's `CLAUDE.md` applies yet. The guide's own rules and
-Claude Code's ask-first default are the guard for those steps, and the guide is fetched from this
+Claude Code's ask-first mode (`--permission-mode manual`) are the guard for those steps, and the guide is fetched from this
 repository's `master` branch, so it is only as trustworthy as the people who can change that branch.
 
 ## Approval gates on top

@@ -139,7 +139,7 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - **Model picker (owner m2332)**: a PreToolUse hook on `Agent` (`src/cimcime/model_hook.py`) picks the model.
   Start every Agent `description` with `[kind complexity risk] Title` (both optional, default `med low`;
   pinned agents `[pinned:<model>]`). The hook sets `model`, denies on `refused` (queue it, below) or with
-  no tag and no `model`; an explicit `model` with no tag passes unchanged. `cimcime model-select ... -q`
+  no tag and no `model`; an explicit `model` with no tag passes unchanged, except Fable: denied, or opus if off. `cimcime model-select ... -q`
   stays for manual checks (live usage verdict read automatically). Kinds:
   translation, lookup, formatting, edit, tests, planning, review, security; Fable kinds: decision,
   architecture, design, data_model, complex_problem, self_review; an unknown kind is an error.

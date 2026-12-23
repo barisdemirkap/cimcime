@@ -10,6 +10,8 @@ from pathlib import Path
 # Lives outside the repo on purpose: these are the user's private chat messages.
 DEFAULT_MESSAGE_LOG_PATH = Path.home() / ".claude" / "channels" / "telegram" / "messages.db"
 MESSAGE_LOG_ENV_VAR = "CIMCIME_MESSAGE_LOG"
+# An inbound row logged at least this long after it was sent, behind a reply sent after it, is a backfill.
+BACKFILL_AFTER = timedelta(days=1)
 
 
 class Direction(Enum):
@@ -29,6 +31,14 @@ class LoggedMessage:
 def default_path() -> Path:
     override = os.environ.get(MESSAGE_LOG_ENV_VAR)
     return Path(override) if override else DEFAULT_MESSAGE_LOG_PATH
+
+
+def _time(sent_at: str) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(sent_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 def raw_rows(conn: sqlite3.Connection, now: datetime | None = None) -> set[int]:
@@ -131,17 +141,27 @@ class MessageLog:
         self._conn.commit()
         return row_id
 
-    def recent(self, chat_id: str, limit: int = 20) -> list[LoggedMessage]:
-        """Oldest-first, so the result reads as a conversation."""
+    def _rows(self, chat_id: str) -> list[LoggedMessage]:
+        """In insertion order, which is not send order once a row is backfilled."""
         rows = self._conn.execute(
-            "SELECT chat_id, direction, message_id, sent_at, text FROM messages"
-            " WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
-            (chat_id, limit),
+            "SELECT chat_id, direction, message_id, sent_at, text FROM messages WHERE chat_id = ? ORDER BY id",
+            (chat_id,),
         ).fetchall()
         return [
             LoggedMessage(chat, Direction(direction), message_id, sent_at, text)
-            for chat, direction, message_id, sent_at, text in reversed(rows)
+            for chat, direction, message_id, sent_at, text in rows
         ]
+
+    def recent(self, chat_id: str, limit: int = 20) -> list[LoggedMessage]:
+        """The last `limit` messages in send order, so the result reads as a conversation. A row without a
+        readable time stays behind the row logged before it; equal times keep insertion order."""
+        at = datetime.min.replace(tzinfo=timezone.utc)
+        keyed = []
+        for message in self._rows(chat_id):
+            at = _time(message.sent_at) or at
+            keyed.append((at, message))
+        keyed.sort(key=lambda pair: pair[0])  # stable
+        return [message for _, message in keyed][-limit:]
 
     def unanswered(self, chat_id: str, limit: int = 50) -> list[LoggedMessage]:
         """Every inbound message after the last outbound one - oldest-first. Empty
@@ -152,11 +172,20 @@ class MessageLog:
         documented (checked directly against code.claude.com) - this log already
         records every inbound message regardless, so on resume Cimcime can check
         this instead of trusting undocumented platform behavior to not have
-        dropped anything."""
-        messages = self.recent(chat_id, limit)
+        dropped anything.
+
+        "After" means logged after, not sent after: a message that arrived while a reply was being written has
+        the earlier send time and still waits. Only backfills are left out. The table has no logging time, but a
+        row was logged no earlier than any reply logged before it (a reply's sent_at is when it was logged), so a
+        reply sent BACKFILL_AFTER later than the message proves it was logged at least that late."""
         pending: list[LoggedMessage] = []
-        for message in reversed(messages):
+        last_reply: datetime | None = None  # newest send time among the replies logged so far
+        for message in self._rows(chat_id):
+            at = _time(message.sent_at)
             if message.direction == Direction.OUTBOUND:
-                break
-            pending.append(message)
-        return list(reversed(pending))
+                pending = []
+                if at and (last_reply is None or at > last_reply):
+                    last_reply = at
+            elif not (at and last_reply and last_reply - at >= BACKFILL_AFTER):
+                pending.append(message)
+        return pending[-limit:]

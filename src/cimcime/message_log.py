@@ -89,6 +89,8 @@ class MessageLog:
                 if "duplicate column" not in str(exc):
                     raise
         self._conn.execute("CREATE TABLE IF NOT EXISTS arrivals (row_id INTEGER PRIMARY KEY, at TEXT NOT NULL)")
+        # Inbound rows logged before the last reply that the reply did not answer (see _hold_unseen).
+        self._conn.execute("CREATE TABLE IF NOT EXISTS held (row_id INTEGER PRIMARY KEY)")
         self._conn.commit()
 
     def close(self) -> None:
@@ -129,6 +131,8 @@ class MessageLog:
         if row_id is not None and arrival:
             self._conn.execute("INSERT INTO arrivals (row_id, at) VALUES (?, ?)",
                                (row_id, datetime.now(timezone.utc).isoformat()))
+        elif row_id is not None and direction is Direction.OUTBOUND and sent_at is None:  # live, not a backfill
+            self._hold_unseen(chat_id, row_id)
         elif row_id is None and not arrival and direction is Direction.INBOUND:
             raw = self._conn.execute(
                 "SELECT m.id FROM messages m JOIN arrivals a ON a.row_id = m.id"
@@ -140,6 +144,28 @@ class MessageLog:
                 self._conn.execute("DELETE FROM arrivals WHERE row_id = ?", (row_id,))
         self._conn.commit()
         return row_id
+
+    def _hold_unseen(self, chat_id: str, reply_row: int) -> None:
+        """A row still holding the raw arrival text was never logged by the session, so a reply written now
+        does not know it (it arrived mid turn). Each is held for one reply only: the next one releases it,
+        so a session that never logs a message it did read cannot leave it unanswered for good."""
+        self._conn.execute("DELETE FROM held WHERE row_id IN (SELECT id FROM messages WHERE chat_id = ?)",
+                           (chat_id,))
+        self._conn.execute(
+            "INSERT INTO held (row_id) SELECT m.id FROM messages m JOIN arrivals a ON a.row_id = m.id"
+            " WHERE m.chat_id = ? AND m.direction = ? AND m.id > COALESCE((SELECT MAX(id) FROM messages"
+            " WHERE chat_id = ? AND direction = ? AND id < ?), 0)",
+            (chat_id, Direction.INBOUND.value, chat_id, Direction.OUTBOUND.value, reply_row),
+        )
+
+    def _held(self, chat_id: str) -> list[LoggedMessage]:
+        rows = self._conn.execute(
+            "SELECT m.chat_id, m.direction, m.message_id, m.sent_at, m.text FROM messages m"
+            " JOIN held h ON h.row_id = m.id WHERE m.chat_id = ? ORDER BY m.id",
+            (chat_id,),
+        ).fetchall()
+        return [LoggedMessage(chat, Direction(d), message_id, sent_at, text)
+                for chat, d, message_id, sent_at, text in rows]
 
     def _rows(self, chat_id: str) -> list[LoggedMessage]:
         """In insertion order, which is not send order once a row is backfilled."""
@@ -164,8 +190,8 @@ class MessageLog:
         return [message for _, message in keyed][-limit:]
 
     def unanswered(self, chat_id: str, limit: int = 50) -> list[LoggedMessage]:
-        """Every inbound message after the last outbound one - oldest-first. Empty
-        if the most recent message is already outbound (fully caught up).
+        """Every inbound message after the last outbound one, preceded by those that reply was written
+        without knowing (_hold_unseen) - oldest-first. Empty when fully caught up.
 
         Exists for usage-limit recovery: whether or not a --channels session queues
         a Telegram message while Claude Code's own usage limit has it paused is not
@@ -188,4 +214,4 @@ class MessageLog:
                     last_reply = at
             elif not (at and last_reply and last_reply - at >= BACKFILL_AFTER):
                 pending.append(message)
-        return pending[-limit:]
+        return self._held(chat_id) + pending[-limit:]

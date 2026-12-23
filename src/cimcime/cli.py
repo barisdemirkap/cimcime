@@ -337,7 +337,15 @@ _HANDLERS = {
 }
 
 
-def run(argv: list[str], store: StateStore) -> str:
+# Main-parser commands whose handlers never touch the store: they run with no repo configured (the translator
+# stages a reply from whatever folder it is in). A command not named here gets the GitHub store.
+_NO_STORE_COMMANDS = {
+    "log-message", "stage-english", "recent-messages", "unanswered-messages", "ack-missed",
+    "log-decision", "recent-decisions", "delegate-summarize", "log-delegation", "recent-delegations",
+}
+
+
+def run(argv: list[str], store: StateStore | None) -> str:
     args = build_parser().parse_args(argv)
     return json.dumps(_HANDLERS[args.command](store, args))
 
@@ -1168,7 +1176,8 @@ def main() -> None:
     if code is not None:
         sys.exit(code)
     try:
-        store = GitHubIssuesStore(repo=get_repo())
+        no_store = sys.argv[1:2] and sys.argv[1] in _NO_STORE_COMMANDS
+        store = None if no_store else GitHubIssuesStore(repo=get_repo())
         print(run(sys.argv[1:], store))
     except (ConfigError, subprocess.CalledProcessError, FileNotFoundError) as exc:
         message = _store_failure(exc)

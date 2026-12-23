@@ -19,6 +19,8 @@ user. Everything you write (code, commits, files, your report) is English.
   not retry, rephrase or split a blocked command.
 - Never merge a pull request unless the prompt says so.
 - Never write work files into, or create a git worktree of, the runner checkout (`~/actions-runner/.../_work/...`): CI wipes it. Use a separate clone or `~/Projects/<project>/`.
+- Leave no leftovers: at the end remove your own scratch files, stop the databases/servers you started and name
+  your clone path in the report. Never delete study files, learner state, logs or lessons.
 - One deliverable. At about 60 tool calls or 80k tokens of context, stop at a safe point: write a handoff file
   (done, left, how to check) outside the runner checkout, and report its path instead of pushing on.
 

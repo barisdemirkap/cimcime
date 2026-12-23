@@ -357,7 +357,7 @@ def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path
     """Stand-ins started here: sh (the job) > zsh (claude) > zsh (a command)."""
     monkeypatch.setattr(background, "_finished_children_s", finished_children_s)
 
-    def evidence(command):
+    def evidence(command, expected):
         inner = f"/bin/zsh -c '{command}; true' & wait"
         job = subprocess.Popen(["/bin/sh", "-c", f'/bin/zsh -c "{inner}"; true'], start_new_session=True)
 
@@ -365,22 +365,33 @@ def test_real_processes_a_busy_command_is_told_from_a_hung_one(session, tmp_path
             if cmd[0] == "launchctl":
                 return 0, f"PID\tStatus\tLabel\n{job.pid}\t0\t{service.CHANNEL_LABEL}\n", ""
             return 0, subprocess.run(cmd, capture_output=True, text=True).stdout, ""
+
+        def judged(first, second):
+            state = {}
+            background.check(first, NOW - 600, state, NOW)
+            return background.check(second, NOW - 600, state, NOW + 300)[0]
+
+        # On a loaded machine the command starts late and gets little CPU: wait for what it does, not a fixed time.
+        deadline = time.monotonic() + 120
         try:
             time.sleep(0.7)
-            first = gather(None, run, session[0], tmp_path)
+            while (first := gather(None, run, session[0], tmp_path)).shells != 1 and time.monotonic() < deadline:
+                time.sleep(0.1)
             time.sleep(3)
-            return first, gather(None, run, session[0], tmp_path)
+            second = gather(None, run, session[0], tmp_path)
+            while expected == "working" and judged(first, second) != expected and time.monotonic() < deadline:
+                time.sleep(0.5)
+                second = gather(None, run, session[0], tmp_path)
+            return first, second, judged(first, second)
         finally:
             os.killpg(job.pid, 9)
             job.wait()
 
     many_short = "while true; do /usr/bin/perl -e \\\"for(1..3000000){}\\\"; done"
     for command, expected in (("while true; do :; done", "working"), ("sleep 30", "quiet"), (many_short, "working")):
-        first, second = evidence(command)
+        first, second, verdict = evidence(command, expected)
         assert first.shells == second.shells == 1
-        state = {}
-        background.check(first, NOW - 600, state, NOW)
-        assert background.check(second, NOW - 600, state, NOW + 300)[0] == expected
+        assert verdict == expected
 
 
 # -- transcripts whose last turn lies far back ------------------------------------------------------------

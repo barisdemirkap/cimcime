@@ -64,9 +64,11 @@ function Install-Cimcime {
     if ($LASTEXITCODE -ne 0) { Write-Host "uv tool install failed (exit code $LASTEXITCODE)."; return }
 
     Write-Host ""
-    Write-Host "Installed. Next steps:"
-    Write-Host "  cimcime doctor                 # check prerequisites (git, gh, claude)"
-    Write-Host "  cimcime init <owner>/<repo>    # GitHub repo that will track Cimcime's issues"
+    Write-Host "Installed. Next steps, in a NEW PowerShell window:"
+    Write-Host "  gh auth login                            # sign in to GitHub"
+    Write-Host "  gh repo create cimcime-state --private   # your own repository for Cimcime's to-do list"
+    Write-Host "  cimcime init YOU/cimcime-state           # YOU = your GitHub user name"
+    Write-Host "  cimcime doctor                           # check the install"
     Write-Host ""
     Write-Host "If 'cimcime' is not found, close PowerShell and open a new window, or run: uv tool update-shell"
 }

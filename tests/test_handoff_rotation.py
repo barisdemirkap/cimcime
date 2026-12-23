@@ -860,3 +860,23 @@ def test_brief_lists_items_awaiting_the_owner(world):
     section = text.split("## Queue items awaiting the owner")[1].split("## ")[0]
     assert "queue#1" in section and "owner yes needed" in section
     assert "queue#1" not in text.split("## Due queue items")[1].split("## ")[0]
+
+
+# --- backfilled rows: insertion order is not send order ----------------------------------------
+
+def test_owner_quiet_age_ignores_a_backfilled_old_inbound(tmp_path):
+    db = tmp_path / "messages.db"
+    log = MessageLog(db)
+    log.log("1", Direction.INBOUND, "just now", message_id="2", sent_at=iso(NOW - 120))
+    log.log("1", Direction.INBOUND, "backfilled", message_id="1", sent_at=iso(NOW - 86_400))
+
+    assert rotation._owner_last_inbound_age(db, NOW) == pytest.approx(2, abs=0.1)
+
+
+def test_brief_lists_last_outbound_by_send_time(tmp_path):
+    db = tmp_path / "messages.db"
+    log = MessageLog(db)
+    log.log("1", Direction.OUTBOUND, "latest reply", message_id="2", sent_at=iso(NOW - 120))
+    log.log("1", Direction.OUTBOUND, "backfilled reply", message_id="1", sent_at=iso(NOW - 86_400))
+
+    assert [m["text"] for m in handoff.read_messages(db, 1)[1]] == ["latest reply"]

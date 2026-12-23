@@ -19,25 +19,30 @@ class Check:
     required: bool = True
 
 
-def _version(cmd: list[str]) -> str:
+def _version(cmd: list[str]) -> tuple[bool, str]:
+    """(did not report an error, first line it printed)."""
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        return (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr).strip() else ""
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return True, ""
+    lines = (out.stdout or out.stderr).strip().splitlines()
+    return out.returncode == 0, lines[0] if lines else ""
 
 
 def _tool_check(binary: str, version_args: list[str], hint: str, required: bool = True) -> Check:
     path = shutil.which(binary)
     if not path:
         return Check(binary, False, f"not found on PATH. {hint}", required)
-    return Check(binary, True, _version([path, *version_args]) or path, required)
+    ran, said = _version([path, *version_args])
+    if not ran:  # e.g. /usr/bin/git on a Mac without Apple's command line tools
+        return Check(binary, False, f"{path} does not run{f' ({said})' if said else ''}. {hint}", required)
+    return Check(binary, True, said or path, required)
 
 
 def run_checks() -> list[Check]:
     checks = [
         Check("python", sys.version_info >= (3, 11), sys.version.split()[0] + " (need >= 3.11)"),
-        _tool_check("git", ["--version"], "Install from https://git-scm.com"),
+        _tool_check("git", ["--version"], "Install from https://git-scm.com (macOS: `xcode-select --install`)"),
         _tool_check("gh", ["--version"], "Install from https://cli.github.com, then `gh auth login`"),
         _tool_check("claude", ["--version"], "Install Claude Code: https://claude.com/claude-code"),
         _tool_check("uv", ["--version"], "Optional: https://docs.astral.sh/uv", required=False),
@@ -48,6 +53,7 @@ def run_checks() -> list[Check]:
         except (OSError, subprocess.SubprocessError):
             ok = False
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
+    checks.append(state_repo_check())
     checks.append(approval_hook_check())
     checks.append(model_hook_check())
     checks.append(model_alias_check())
@@ -71,6 +77,23 @@ def run_checks() -> list[Check]:
     if sys.platform.startswith("linux"):
         checks += linux_vm_checks()
     return checks
+
+
+def state_repo_check() -> Check:
+    """Which repository gets Cimcime's issues? Without `cimcime init` it is the origin of the current folder: in a
+    downloaded copy that is the author's repository. Warn only: a checkout of one's own may rely on the origin."""
+    from cimcime.config import REPO_ENV_VAR, _repo_from_git_remote, load_config
+
+    fix = "run `cimcime init <your GitHub name>/cimcime-state`"
+    try:
+        repo = os.environ.get(REPO_ENV_VAR) or load_config().get("repo")
+    except (OSError, ValueError) as exc:
+        return Check("state repository", False, f"config unreadable ({type(exc).__name__}): {fix} --force", required=False)
+    if repo:
+        return Check("state repository", True, str(repo), required=False)
+    origin = _repo_from_git_remote()
+    where = f"this folder's origin {origin} would be used" if origin else "no repository is configured"
+    return Check("state repository", False, f"not chosen, {where}: {fix}", required=False)
 
 
 def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
@@ -420,6 +443,8 @@ def data_protection_checks(home: Path | None = None, platform: str | None = None
         except (OSError, subprocess.SubprocessError):
             on = False
         out.append(Check("disk encryption", on, "LUKS volume found" if on else "no LUKS/crypt volume detected: enable full-disk encryption", required=False))
+    if platform == "win32":  # no POSIX permission bits: every file would look open to everybody
+        return out
     for rel in (".claude/channels/telegram/messages.db", ".config/alfred/alfred.db", ".local/state/cimcime"):
         c = _private_perms_check(home / rel)
         if c:

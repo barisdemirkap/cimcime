@@ -168,6 +168,12 @@ def _gate_registered(root: Path) -> bool:
         return False
 
 
+def _as_alias(model: object) -> object:
+    """A full id of a model the gate can approve, old or current, is judged as its alias."""
+    fam = family(model)
+    return fam if fam in CARMACK_MODELS and str(model).lower().startswith("claude-") else model
+
+
 def gated_by_carmack(tool_input: dict) -> bool:
     """Is this a call that Carmack's gate judges? All three must hold: the agent is one of the gate's two, the model
     it asks for is one the gate can approve, and the session's project (CLAUDE_PROJECT_DIR, which Claude Code sets for
@@ -175,9 +181,17 @@ def gated_by_carmack(tool_input: dict) -> bool:
     `topic-agent`. The gate runs in parallel with this hook, so its answer is not visible here; its deny still wins."""
     if tool_input.get("subagent_type") not in CARMACK_AGENTS:
         return False
-    tag = _TAG.match(str(tool_input.get("description") or ""))
-    pin = tag.group(1).split(":", 1)[1] if tag and tag.group(1).startswith("pinned:") else None
-    asked = [m for m in (tool_input.get("model"), pin) if m]
+    description = str(tool_input.get("description") or "")
+    tag = _TAG.match(description)
+    words = tag.group(1).split() if tag else []
+    pin = None
+    if words and words[0].startswith("pinned:"):
+        try:
+            parse_tag(description)
+        except ValueError:
+            return False  # decide() refuses a tag it cannot read
+        pin = words[0].split(":", 1)[1]
+    asked = [_as_alias(m) for m in (tool_input.get("model"), pin) if m]
     if any(m not in CARMACK_MODELS or m != asked[0] for m in asked):
         return False
     root = os.environ.get("CLAUDE_PROJECT_DIR")
@@ -198,7 +212,7 @@ def _gated_call(tool_input: dict) -> dict | None:
     except ValueError:
         tag = ("", "med", "low")
     pin = tag[0].split(":", 1)[1] if tag[0].startswith("pinned:") else None
-    out, refused = pick_model(f"pinned:{tool_input.get('model') or pin or CARMACK_MODELS[0]}", tag[1], tag[2],
+    out, refused = pick_model(f"pinned:{_as_alias(tool_input.get('model') or pin or CARMACK_MODELS[0])}", tag[1], tag[2],
                               quiet=False, agent=tool_input["subagent_type"])
     return _refusal(out) if refused else None
 
@@ -210,13 +224,14 @@ def decide(payload: dict) -> dict | None:
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         return None
-    if gated_by_carmack(tool_input):
-        return _gated_call(tool_input)
     given = tool_input.get("model")
     alias = stale_id(given)
     if alias:  # owner 2026-12-22: opus/sonnet always mean the current id, never an older pinned one
         tool_input = {**tool_input, "model": alias}
         given = alias
+    replaced = f"model hook: old model id replaced by {alias} ({MODEL_IDS[alias]})" if alias else None
+    if gated_by_carmack(tool_input):  # an old id still becomes its alias: the tier stays the same
+        return _gated_call(tool_input) or (_out("allow", replaced, tool_input) if alias else None)
     try:
         tag = parse_tag(tool_input.get("description"))
     except ValueError as exc:
@@ -224,8 +239,7 @@ def decide(payload: dict) -> dict | None:
     if tag is None:
         if given:
             return _explicit_model(tool_input, given) or (
-                _out("allow", f"model hook: old model id replaced by {alias} ({MODEL_IDS[alias]})", tool_input)
-                if alias else None)
+                _out("allow", replaced, tool_input) if alias else None)
         return _out("deny", f"model hook: no model and no description tag; {TAG_HELP}")
     kind, complexity, risk = tag
     if kind == "pinned" or kind.startswith("pinned:"):
@@ -283,13 +297,19 @@ def python_candidates():
     of cimcime, the usual names on PATH and in the usual folders, then the Pythons uv manages."""
     env, home, windows = os.environ, Path.home(), os.name == "nt"
     in_venv = Path("Scripts/python.exe" if windows else "bin/python")
+
+    def folder_in(name):  # a relative value would mean the current folder: ignored
+        value = env.get(name)
+        return Path(value) if value and Path(value).is_absolute() else None
+
     if windows:
         roaming = Path(env.get("APPDATA") or home / "AppData" / "Roaming") / "uv"
         uv_data = [roaming, roaming / "data"]
     else:
-        uv_data = [Path(env.get("XDG_DATA_HOME") or home / ".local" / "share") / "uv"]
+        uv_data = [(folder_in("XDG_DATA_HOME") or home / ".local" / "share") / "uv"]
     yield Path(__file__).resolve().parents[2] / ".venv" / in_venv
-    for tools in ([Path(env["UV_TOOL_DIR"])] if env.get("UV_TOOL_DIR") else [d / "tools" for d in uv_data]):
+    tool_dir, python_dir = folder_in("UV_TOOL_DIR"), folder_in("UV_PYTHON_INSTALL_DIR")
+    for tools in ([tool_dir] if tool_dir else [d / "tools" for d in uv_data]):
         yield tools / "cimcime" / in_venv
     # An empty or relative PATH entry means the current folder, which may be somebody else's project.
     folders = [Path(d) for d in env.get("PATH", "").split(os.pathsep) if Path(d).is_absolute()]
@@ -297,7 +317,7 @@ def python_candidates():
     for name in ("python3", "python3.14", "python3.13", "python3.12", "python3.11", "python"):
         for folder in folders:
             yield folder / (name + ".exe" if windows else name)
-    managed = [Path(env["UV_PYTHON_INSTALL_DIR"])] if env.get("UV_PYTHON_INSTALL_DIR") else [d / "python" for d in uv_data]
+    managed = [python_dir] if python_dir else [d / "python" for d in uv_data]
     for folder in managed:
         yield from sorted(folder.glob("cpython-3.*/" + ("python.exe" if windows else "bin/python3")), reverse=True)
 

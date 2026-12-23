@@ -9,6 +9,15 @@ def _no_real_session_transcripts(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_session_unit(monkeypatch, tmp_path_factory):
+    """The installed session unit of this machine must not decide which directory a test looks in."""
+    from cimcime import rotation
+
+    path = tmp_path_factory.mktemp("no-unit") / "com.cimcime.telegram-channel.plist"
+    monkeypatch.setattr(rotation, "session_plist", lambda: path)
+
+
+@pytest.fixture(autouse=True)
 def _fixed_owner_settings(monkeypatch):
     """The config of the machine that runs the tests must not decide the language of a voice test."""
     monkeypatch.setenv("CIMCIME_OWNER_LANGUAGE", "tr")

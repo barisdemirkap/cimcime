@@ -24,7 +24,8 @@ def test_orchestrator_prompt_is_short_and_keeps_its_rules():
     # 13.1k: the owner-approved one-sentence profiles note (2026-12-08).
     # 13.3k: the runner-checkout rule (postmortem 2026-12-08 follow-up, 2026-12-09).
     # 14.4k: usage stop 98%, Fable declaration, job size, outcomes (owner tg 4895, 2026-12-22).
-    assert len(text) < 14_400
+    # 14.7k: no-leftovers clone rule (owner decision 2026-12-23).
+    assert len(text) < 14_700
     for rule in ("Message log (never skip)", "Decision log (never skip)", "Model picker (owner m2332)",
                  "Usage guard", "usage-check", "stop_dev", "Operational claims (owner 2026-12-04",
                  "Approval gates (ADR-0001)", "Language (owner rule", "turkish-translator", "stage-english",

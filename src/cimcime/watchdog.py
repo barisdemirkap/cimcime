@@ -12,6 +12,7 @@ but restarts nothing here: nobody is known to wait, and the driver wakes an idle
 """
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import os
@@ -98,17 +99,22 @@ def _parse(ts: str) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _gap_unanswered(db: Path, now: datetime, strict: bool) -> Unanswered | None:
-    """No logged inbound message waits, but message ids went unseen (cimcime.missed): treat the newest
-    unacknowledged gap as an unanswered owner message so the watchdog and driver wake a session. The newest, because
+def _newest_gaps(db: Path, now: datetime, strict: bool) -> list[Unanswered]:
+    """The newest unacknowledged id gap of each chat (cimcime.missed), the newest of all last. The newest, because
     each gap counts once (gap_is_new) and an older one must not hide it."""
     from cimcime import missed
 
-    gaps = missed.check(db, strict=strict)
-    if not gaps:
-        return None
-    g = max(gaps, key=lambda x: (_parse(x.next_sent_at) if x.next_sent_at else now, x.end))
-    return Unanswered(g.chat_id, g.key, missed.age_min(g, now))
+    gaps = sorted(missed.check(db, strict=strict),
+                  key=lambda x: (_parse(x.next_sent_at) if x.next_sent_at else now, x.end))
+    newest = {g.chat_id: g for g in gaps}
+    return [Unanswered(g.chat_id, g.key, missed.age_min(g, now)) for g in gaps if newest[g.chat_id] is g]
+
+
+def _gap_unanswered(db: Path, now: datetime, strict: bool) -> Unanswered | None:
+    """No logged inbound message waits, but message ids went unseen: treat the newest gap as an unanswered owner
+    message so the watchdog and driver wake a session."""
+    gaps = _newest_gaps(db, now, strict)
+    return gaps[-1] if gaps else None
 
 
 def oldest_unanswered(db: Path, now: datetime | None = None) -> Unanswered | None:
@@ -263,9 +269,13 @@ def read_token() -> str | None:
 def send_alert(token: str, chat_id: str, text: str) -> bool:
     data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
     try:
-        answer = urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data, timeout=10).read()
-    except OSError:
+        response = urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data, timeout=10)
+    except (OSError, http.client.HTTPException):
         return False
+    try:
+        answer = response.read()
+    except (OSError, http.client.HTTPException):
+        return True  # the status said Telegram took it: sending it again would repeat it
     _mark_own(chat_id, answer)
     return True
 
@@ -291,7 +301,7 @@ def api_ok(token: str | None) -> bool:
     try:
         urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getMe", timeout=10).read()
         return True
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return False
 
 
@@ -512,15 +522,25 @@ def run_once() -> str:
     else:
         tried = _number(state.get("gap_tried_at"))
         waits = tried is not None and 0 <= now - tried < GAP_RETRY_S
-        if un and token and not waits and gap_is_new(un, state, "gap_told") and decide(un.age_min, un.key, state)[0]:
-            sent = send_alert(token, un.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
-                       f"arrived (about {un.age_min} min ago). If you sent something without an answer, please send it again.")
+        gaps = []
+        if un and token and not waits:
+            others = _newest_gaps(default_path(), datetime.now(timezone.utc), False)
+            gaps = [un, *(g for g in others if g.chat_id != _gap_end(un.key)[0])]
+        results = []
+        for gap in gaps:  # every chat with a gap hears of its own
+            if not (gap_is_new(gap, state, "gap_told") and decide(gap.age_min, gap.key, state)[0]):
+                continue
+            sent = send_alert(token, gap.chat_id, "Some Telegram message ids were never seen, so a message of yours may not have "
+                       f"arrived (about {gap.age_min} min ago). If you sent something without an answer, please send it again.")
             if sent:
-                note_gap(un, state, "gap_told")
+                note_gap(gap, state, "gap_told")
+            results.append(sent)
+        if results:
+            if all(results):
                 state.pop("gap_tried_at", None)
             else:
                 state["gap_tried_at"] = now
-            stuck = "alerted-gap" if sent else "gap-alert-failed"
+            stuck = "alerted-gap" if all(results) else "gap-alert-failed"
             state_file.write_text(json.dumps(state), encoding="utf-8")
         try:
             key = f"{outs[-1].stat().st_mtime:.0f}" if outs else "none"

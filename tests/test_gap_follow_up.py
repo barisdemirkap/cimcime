@@ -1,5 +1,6 @@
 """Follow-ups of the review of PR #264: a gap in the message ids is told and woken for once, never blocks work, and
 the watchdog's own notices are no gap."""
+import http.client
 import io
 import json
 import sqlite3
@@ -12,6 +13,7 @@ from cimcime.message_log import Direction, MessageLog
 from cimcime.workqueue import WorkQueue
 
 send_alert = watchdog.send_alert  # conftest replaces it for every other test
+API_OK = watchdog.api_ok
 NOW = datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc)
 
 
@@ -253,3 +255,83 @@ def _idle(tmp_path):
     f.write_text("x")
     os.utime(f, (NOW.timestamp() - 7200,) * 2)
     return f
+
+
+# -- an answer that breaks off, and two chats ------------------------------------------------------------
+
+class _Breaks(io.BytesIO):
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def read(self, *a):
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b"{"), TimeoutError()], ids=["incomplete", "timeout"])
+def test_a_notice_whose_answer_breaks_off_is_sent(db, monkeypatch, error):
+    """The status line said Telegram took it: a second notice would repeat it."""
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", lambda *a, **k: _Breaks(error))
+    assert send_alert("t", "1", "notice") is True
+
+
+def test_a_send_that_gets_no_http_answer_is_not_sent(db, monkeypatch):
+    _telegram(monkeypatch, http.client.BadStatusLine("x"))
+    assert send_alert("t", "1", "notice") is False
+
+
+def test_a_getme_answer_that_breaks_off_is_a_failed_check(monkeypatch):
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", lambda *a, **k: _Breaks(http.client.IncompleteRead(b"{")))
+    assert API_OK("t") is False
+
+
+def _watchdog(tmp_path, monkeypatch, send):
+    """run_once on a healthy service with no activity; returns a function: one pass a minute, its `stuck=`."""
+    from cimcime import rotation
+
+    monkeypatch.setenv("CIMCIME_DATA_DIR", str(tmp_path / "data"))
+    clock = [NOW.timestamp()]
+    monkeypatch.setattr(watchdog.time, "time", lambda: clock[0])
+    monkeypatch.setattr(watchdog.service, "is_running", lambda: True)
+    monkeypatch.setattr(watchdog, "read_token", lambda: "t")
+    monkeypatch.setattr(watchdog, "owner_chat_id", lambda: "1")
+    monkeypatch.setattr(watchdog, "activity_files", lambda outs: [])
+    monkeypatch.setattr(rotation, "terminal_logs", lambda: [])
+    monkeypatch.setattr(watchdog, "send_alert", send)
+
+    def go():
+        clock[0] += 60
+        return watchdog.run_once().split("stuck=")[1].split()[0]
+
+    return go
+
+
+def test_a_delivered_gap_notice_with_a_broken_answer_is_not_repeated(db, tmp_path, monkeypatch):
+    MessageLog(db).log("1", Direction.OUTBOUND, "r", "14", (datetime.now(timezone.utc) - timedelta(minutes=60)).isoformat())
+    posts = []
+
+    def urlopen(url, data=None, timeout=None):
+        posts.append(url)
+        return _Breaks(http.client.IncompleteRead(b"{"))
+
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", urlopen)
+    go = _watchdog(tmp_path, monkeypatch, send_alert)
+    lines = [go() for _ in range(30)]
+    assert len(posts) == 1 and lines == ["alerted-gap"] + ["none"] * 29
+
+
+def test_gaps_in_two_chats_are_each_told_once(db, tmp_path, monkeypatch):
+    old = (datetime.now(timezone.utc) - timedelta(minutes=60)).isoformat()
+    log = MessageLog(db)
+    missed.check(db)
+    log.log("2", Direction.OUTBOUND, "r", "10", old)
+    missed.check(db)
+    log.log("1", Direction.OUTBOUND, "r", "14", old)
+    log.log("2", Direction.OUTBOUND, "r", "14", old)
+    told, down = [], {"1"}
+    go = _watchdog(tmp_path, monkeypatch, lambda token, chat, text: chat not in down and not told.append(chat))
+    assert go() == "gap-alert-failed" and told == ["2"]  # one chat failing does not stop the other
+    down.clear()
+    for _ in range(25):
+        go()
+    assert sorted(told) == ["1", "2"]

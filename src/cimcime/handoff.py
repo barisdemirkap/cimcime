@@ -87,6 +87,7 @@ def read_messages(db: Path, outbound_count: int) -> tuple[list[dict], list[dict]
     outs = [m for m in msgs if m["direction"] == "outbound"]
     last_out = max((_parse(m["sent_at"]) for m in outs), default=None)
     unanswered = [m for m in msgs if m["direction"] == "inbound" and (last_out is None or _parse(m["sent_at"]) > last_out)]
+    outs.sort(key=lambda m: _parse(m["sent_at"]))  # stable: a backfilled reply is not the last one
     return unanswered, outs[-outbound_count:] if outbound_count > 0 else []
 
 

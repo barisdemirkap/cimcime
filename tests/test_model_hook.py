@@ -425,3 +425,45 @@ def test_cli_command_is_the_hook(verdict, monkeypatch, capsys):
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(PINNED).encode())))
     assert cli._local_command(["model-hook"]) == 0
     assert _spec(json.loads(capsys.readouterr().out))["updatedInput"]["model"] == "opus"
+
+
+@pytest.mark.parametrize("tag", ["[pinned:opus med low]", "[pinned:opus high]", "[pinned:opus written]"])
+def test_a_pin_with_more_words_is_gated_like_a_bare_pin(verdict, carmack, tag):
+    verdict["v"] = "watch"
+    for model in ("opus", None):
+        assert model_hook.decide(_carmack_payload("topic-agent", model, description=f"{tag} study")) is None
+
+
+def test_a_pin_in_a_bad_tag_is_refused(verdict, carmack):
+    spec = _spec(model_hook.decide(_carmack_payload("topic-agent", "opus", description="[pinned:opus huge] s")))
+    assert spec["permissionDecision"] == "deny" and "unknown complexity" in spec["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("model, alias", [("claude-opus-5-5", "opus"), ("claude-sonnet-4-5", "sonnet"),
+                                          (model_hook.MODEL_IDS["opus"], "opus")])
+@pytest.mark.parametrize("description", ["study", "[pinned:{model}] study", "[pinned:{alias} med low] study"])
+def test_a_full_id_is_gated_like_its_alias(verdict, carmack, model, alias, description):
+    payload = _carmack_payload("topic-agent", model, description=description.format(model=model, alias=alias))
+    verdict["v"] = "stop_dev"
+    assert _spec(model_hook.decide(payload))["permissionDecision"] == "deny"
+    verdict["v"] = "watch"
+    out = model_hook.decide(payload)
+    if model == model_hook.MODEL_IDS[alias]:
+        assert out is None
+    else:  # the old id still becomes the alias, the tier stays
+        assert _spec(out)["updatedInput"] == {**payload["tool_input"], "model": alias}
+
+
+@pytest.mark.parametrize("name", ["UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR", "XDG_DATA_HOME"])
+def test_a_relative_folder_variable_is_ignored(tmp_path, monkeypatch, name):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    managed = tmp_path / "rel" / ("uv/python" if name == "XDG_DATA_HOME" else "") / "cpython-3.12-x/bin/python3"
+    managed.parent.mkdir(parents=True)
+    managed.write_text("")
+    for other in ("UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR", "XDG_DATA_HOME"):
+        monkeypatch.delenv(other, raising=False)
+    monkeypatch.setenv(name, "rel")
+    found = list(model_hook.python_candidates())
+    assert all(p.is_absolute() for p in found)
+    assert tmp_path / "home/.local/share/uv/tools/cimcime/bin/python" in found

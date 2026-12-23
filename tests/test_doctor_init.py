@@ -1,3 +1,4 @@
+import sys
 import pytest
 
 from cimcime import init_cmd
@@ -28,6 +29,58 @@ def test_init_rejects_bad_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError):
         init_cmd.write_config("nope", local=True)
+
+
+@pytest.mark.parametrize("repo, says", [("YOU/cimcime-state", "replace YOU"), ("<user>/cimcime-state", "owner/name")])
+def test_init_refuses_a_placeholder_from_the_docs(tmp_path, monkeypatch, repo, says):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match=says):
+        init_cmd.write_config(repo, local=True)
+    assert not (tmp_path / "cimcime.toml").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell script on PATH")
+def test_a_tool_that_does_not_run_is_not_ok(tmp_path, monkeypatch):
+    from cimcime import doctor
+
+    tool = tmp_path / "git"
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    for body, ok, says in (("echo 'no developer tools' >&2; exit 1", False, "no developer tools"),
+                           ("exit 1", False, "does not run"), ("echo git version 2", True, "git version 2")):
+        tool.write_text(f"#!/bin/sh\n{body}\n")
+        tool.chmod(0o755)
+        check = doctor._tool_check("git", ["--version"], "Install it")
+        assert check.ok is ok and says in check.detail and ok != ("Install it" in check.detail)
+
+
+def test_state_repo_check(tmp_path, monkeypatch):
+    from cimcime import config, doctor
+
+    monkeypatch.delenv("CIMCIME_REPO", raising=False)
+    path = tmp_path / "cimcime.toml"
+    monkeypatch.setattr(config, "config_paths", lambda: [path])
+    monkeypatch.setattr(config, "_repo_from_git_remote", lambda: "author/cimcime")
+    skipped = doctor.state_repo_check()
+    assert not skipped.ok and not skipped.required
+    assert "author/cimcime" in skipped.detail and "cimcime init" in skipped.detail
+    monkeypatch.setattr(config, "_repo_from_git_remote", lambda: None)
+    assert "no repository is configured" in doctor.state_repo_check().detail
+    path.write_text("[broken")
+    assert not doctor.state_repo_check().ok
+    path.write_text('repo = "someone/state"')
+    assert doctor.state_repo_check() == Check("state repository", True, "someone/state", required=False)
+    assert "state repository" in {c.name for c in run_checks()}
+
+
+def test_windows_files_are_not_judged_by_posix_permissions(tmp_path):
+    from cimcime.doctor import data_protection_checks
+
+    log = tmp_path / ".claude" / "channels" / "telegram" / "messages.db"
+    log.parent.mkdir(parents=True)
+    log.touch(0o666)
+    log.chmod(0o666)
+    assert data_protection_checks(home=tmp_path, platform="win32") == []
+    assert any(c.name == "perms messages.db" and not c.ok for c in data_protection_checks(home=tmp_path, platform="other"))
 
 
 def test_linux_vm_checks_flag_missing_script_and_linger():

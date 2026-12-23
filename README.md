@@ -18,9 +18,9 @@ helping you, they can use [docs/FIRST-INSTALL-CHECKLIST.md](docs/FIRST-INSTALL-C
 |---|---|
 | A paid Claude plan (Pro or Max), or an Anthropic API account | Cimcime runs on Claude Code and uses your usage limits or your API credit. Check current prices on anthropic.com. |
 | A free GitHub account | https://github.com/signup |
-| git | macOS: run `xcode-select --install`. Windows: see step 1. |
-| GitHub CLI `gh` | https://cli.github.com (macOS with Homebrew: `brew install gh`) |
-| Claude Code `claude` | https://claude.com/claude-code |
+| git | See step 1. |
+| GitHub CLI `gh` | https://cli.github.com, see step 1. |
+| Claude Code `claude` | https://claude.com/claude-code, see step 1. macOS 13 or Windows 10 (1809) or newer. |
 | [uv](https://docs.astral.sh/uv) and Python 3.11+ | The Cimcime installer gets both if they are missing. |
 | About 150 MB of free disk | For Cimcime, uv, Python and the code folder. git, `gh` and Claude Code are extra. |
 
@@ -29,8 +29,22 @@ of git or `gh` may ask for your computer password.
 
 ## Quick start (first install, 7 steps)
 
-1. **Install git, `gh` and Claude Code** with the links above. Start `claude` once and sign in with
-   your own account, then type `/exit`.
+1. **Install git, `gh` and Claude Code**, open a **new** terminal window, start `claude` once, sign in
+   with your own account, then type `/exit`.
+
+   macOS: open Terminal and run the two lines below. The first opens a window: click Install and wait
+   until it has finished (if it says the tools are already installed, go on).
+
+   ```sh
+   xcode-select --install
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+
+   For `gh`, open https://github.com/cli/cli/releases/latest, download the file ending in
+   `macOS_universal.pkg` and open it. If you already use Homebrew, `brew install gh` does the same.
+
+   If `claude` is not found in the new window, follow
+   [Anthropic's page](https://code.claude.com/docs/en/troubleshoot-install.md#command-not-found-claude-after-installation).
 
    Windows: open a normal PowerShell window (not "Run as Administrator") and run:
 
@@ -60,14 +74,15 @@ of git or `gh` may ask for your computer password.
    Then open a **new** terminal window. If `cimcime` is not found, run `uv tool update-shell` and
    open a new window again.
 
-3. **Sign in to GitHub** (choose GitHub.com, HTTPS, "Login with a web browser"):
+3. **Sign in to GitHub** (choose GitHub.com, HTTPS, "Login with a web browser", and answer yes if it
+   asks to use this login for Git):
 
    ```sh
    gh auth login
    ```
 
 4. **Create your own repository** for Cimcime's to-do list and tell Cimcime about it (replace
-   `YOU` with your GitHub user name):
+   `YOU` with your GitHub user name; `gh auth status` shows it):
 
    ```sh
    gh repo create cimcime-state --private
@@ -83,7 +98,8 @@ of git or `gh` may ask for your computer password.
    cimcime doctor
    ```
 
-   "Green" means **no `FAIL` line**. `WARN` lines are optional extras and are normal on a new install.
+   "Green" means **no `FAIL` line, and `[ok  ] state repository:` followed by your own repository**.
+   Other `warn` lines are optional extras and are normal on a new install.
 
 6. **Download the code folder and choose the working mode.** The agents and skills live in this
    folder, so you need it even though the command is already installed.
@@ -102,15 +118,18 @@ of git or `gh` may ask for your computer password.
 7. **Start it** (from inside the `cimcime` folder):
 
    ```sh
-   claude --agent cimcime
+   claude --permission-mode manual --agent cimcime
    ```
+
+   Keep `--permission-mode manual`: it makes Claude Code ask you before it runs commands or changes
+   files. Newer versions start in "auto" mode otherwise, where a program decides instead of you.
 
    Claude Code asks whether you trust the folder; answer yes. Then tell it, for example:
 
    > I am a new user, not the original author of this project. Answer me in English. I have not set up
    > Telegram. My project is in the folder ... and I want help with ...
 
-   Claude Code asks before running commands or changing files. Read each question before you answer.
+   Read each question before you answer. The line under the input box should say `manual mode on`.
    Press `Esc` to interrupt, type `/exit` to stop.
 
 ## Installed command or code folder?
@@ -126,15 +145,17 @@ To update later: run `git pull` in the folder, and run step 2 again.
 ## Telegram (optional, do this later)
 
 Do this only after the steps above work. Use **your own** bot; never share a bot or its token.
-These steps follow the Telegram plugin's own commands; they were not re-run for this page.
+These steps follow the Telegram plugin's own commands. Only step 3 was tried for this page, on macOS.
 
-1. Install [bun](https://bun.sh) (the plugin needs it).
+1. Install [bun](https://bun.sh), open a new terminal and check that `bun --version` prints a number. Do
+   this **before** step 3: a plugin installed without bun lacks packages and may not work.
 2. In Telegram, open **@BotFather**, send `/newbot` and copy the token. The token is a password: do
    not paste it into a chat, an issue or a file in the code folder.
-3. In a terminal: `claude plugin install telegram@claude-plugins-official`.
+3. In a terminal: `claude plugin install telegram@claude-plugins-official`. If it says the marketplace is
+   not found, run `claude plugin marketplace add anthropics/claude-plugins-official` and repeat.
 4. Start `claude`, run `/telegram:configure <your token>`, then `/exit`.
 5. In the `cimcime` folder, start:
-   `claude --agent cimcime --channels plugin:telegram@claude-plugins-official`
+   `claude --permission-mode manual --agent cimcime --channels plugin:telegram@claude-plugins-official`
 6. Send any message to your bot. It answers with a pairing code. In the Claude window run
    `/telegram:access pair <code>`, then `/telegram:access policy allowlist` so nobody else can use it.
 7. macOS / Linux: to let Cimcime record its own replies, create `.claude/settings.local.json` in the

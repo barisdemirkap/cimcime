@@ -8,7 +8,13 @@ REPO_URL="${CIMCIME_REPO_URL:-https://github.com/barisdemirkap/cimcime}"
 say() { printf '%s\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1; }
 
-if ! need git; then say "git is required: https://git-scm.com"; exit 1; fi
+# Run git, do not only look for it: a Mac without Apple's command line tools has a /usr/bin/git that cannot run.
+if ! git --version >/dev/null 2>&1; then
+  say "git is required and does not run on this computer yet."
+  say "macOS: run 'xcode-select --install', wait until it has finished, then run this installer again."
+  say "Linux: install git with your package manager (https://git-scm.com)."
+  exit 1
+fi
 
 if ! need uv; then
   say "Installing uv (Python package manager)..."
@@ -21,8 +27,10 @@ say "Installing cimcime..."
 uv tool install --force "git+${REPO_URL}"
 
 say ""
-say "Installed. Next steps:"
-say "  cimcime doctor                 # check prerequisites (git, gh, claude)"
-say "  cimcime init <owner>/<repo>    # GitHub repo that will track Cimcime's issues"
+say "Installed. Next steps, in a NEW terminal window:"
+say "  gh auth login                            # sign in to GitHub"
+say "  gh repo create cimcime-state --private   # your own repository for Cimcime's to-do list"
+say "  cimcime init YOU/cimcime-state           # YOU = your GitHub user name"
+say "  cimcime doctor                           # check the install"
 say ""
 say "If 'cimcime' is not found, add \$HOME/.local/bin to your PATH (uv tool update-shell)."

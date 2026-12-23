@@ -337,10 +337,16 @@ def _owner_last_inbound_age(db: Path, now: float) -> float | None:
     watchdog.MessageLogUnreadable when the log cannot be read (never "no message")."""
     from cimcime.watchdog import _parse, read_messages_checked
 
-    rows = read_messages_checked(db, "SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC LIMIT 1")
+    rows = read_messages_checked(db, "SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC")
     if not rows:
         return None
-    return (now - _parse(rows[0][0]).timestamp()) / 60
+    sent = []  # newest by send time: a backfilled old row has the highest id
+    for (at,) in rows:
+        try:
+            sent.append(_parse(at))
+        except ValueError:
+            continue
+    return (now - (max(sent) if sent else _parse(rows[0][0])).timestamp()) / 60
 
 
 def tick(

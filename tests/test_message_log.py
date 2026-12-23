@@ -79,3 +79,73 @@ def test_cli_unanswered_messages_round_trips(tmp_path, monkeypatch):
     result = json.loads(run(["unanswered-messages", "1"], store))
 
     assert [m["text"] for m in result["messages"]] == ["token bitmisken gelen mesaj"]
+
+
+# --- send order vs insertion order (backfilled rows) --------------------------------
+
+def _log(log, direction, text, sent_at, message_id=None):
+    log.log("1", direction, text, message_id=message_id or text, sent_at=sent_at)
+
+
+def test_backfilled_old_inbound_is_not_unanswered(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "reply", "2026-12-15T13:00:00+00:00")
+    _log(log, Direction.INBOUND, "backfilled", "2026-12-10T09:00:00Z")
+
+    assert log.unanswered("1") == []
+
+
+def test_backfill_does_not_hide_what_is_really_waiting(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "reply", "2026-12-15T13:00:00+00:00")
+    _log(log, Direction.INBOUND, "new", "2026-12-15T13:05:00Z")
+    _log(log, Direction.INBOUND, "backfilled", "2026-12-10T09:00:00Z")
+
+    assert [m.text for m in log.unanswered("1", limit=1)] == ["new"]
+
+
+def test_new_inbound_sent_just_before_an_unrelated_reply_was_logged_stays_unanswered(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "reply to earlier", "2026-12-15T13:43:00.613634+00:00")
+    _log(log, Direction.INBOUND, "arrived mid turn", "2026-12-15T13:42:02Z")
+
+    assert [m.text for m in log.unanswered("1")] == ["arrived mid turn"]
+
+
+def test_inbound_logged_hours_late_stays_unanswered(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "reply", "2026-12-15T23:00:00+00:00")
+    _log(log, Direction.INBOUND, "logged late", "2026-12-15T13:00:00Z")
+
+    assert [m.text for m in log.unanswered("1")] == ["logged late"]
+
+
+def test_old_inbound_with_no_later_outbound_stays_unanswered(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "reply", "2026-12-01T13:00:00+00:00")
+    _log(log, Direction.INBOUND, "waited for days", "2026-12-02T09:00:00Z")
+    _log(log, Direction.INBOUND, "no time", "not a time")
+
+    assert [m.text for m in log.unanswered("1")] == ["waited for days", "no time"]
+
+
+def test_recent_returns_send_order_across_timestamp_formats(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.OUTBOUND, "third", "2026-12-15T13:43:00.613634+00:00")
+    _log(log, Direction.INBOUND, "second", "2026-12-15T13:43:00Z")  # text order would put it last
+    _log(log, Direction.INBOUND, "first", "2026-12-15T16:42:02+03:00")
+
+    assert [m.text for m in log.recent("1")] == ["first", "second", "third"]
+    assert [m.text for m in log.recent("1", limit=2)] == ["second", "third"]
+
+
+def test_recent_keeps_id_order_for_equal_or_unparsable_times(tmp_path):
+    log = MessageLog(tmp_path / "messages.db")
+    _log(log, Direction.INBOUND, "a", "not a time")
+    _log(log, Direction.INBOUND, "b", "2026-12-15T13:00:00Z")
+    _log(log, Direction.INBOUND, "c", "2026-12-15T13:00:00+00:00")
+    _log(log, Direction.INBOUND, "d", "not a time")
+    _log(log, Direction.INBOUND, "e", "2026-12-15T14:00:00Z")
+    log._conn.execute("UPDATE messages SET sent_at = '' WHERE text = 'd'")
+
+    assert [m.text for m in log.recent("1")] == ["a", "b", "c", "d", "e"]

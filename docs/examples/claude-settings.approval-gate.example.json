@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/src/cimcime/approval_hook.py\" || exit 2"
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/src/cimcime/approval_hook.py\" || exit 2",
+            "timeout": 30
           }
         ]
       }

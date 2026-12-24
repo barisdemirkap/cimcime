@@ -32,8 +32,16 @@ fixing the vagueness helps nobody. Never say a text will pass an AI detector.
    there, such as a formal ending in a contract. Look past the findings too: the checker knows phrases,
    not whether a paragraph says anything.
 5. **Compare facts**: `python3 S/scripts/check_text.py compare before.txt after.txt --lang tr`
-   Explain or undo every difference. Then read both versions side by side for what the script cannot see:
-   names, numbers written as words, negation, conditions, legal and safety wording.
+   It compares numbers with their units, dates, links, quotes, names and negation. Explain or undo every
+   difference; a line starting with `look:` may be harmless. Then read both versions side by side for what
+   it does not see:
+   - numbers written as words (beş), relative dates (yarın)
+   - a single name that starts a sentence and stands nowhere inside one; names in lower case
+   - which thing a number, name or negation belongs to; it reports a changed order, nothing else
+   - a Turkish negative command (yapma), negation by another word (closed, -sız)
+   - a unit further away than the next word; inch and foot marks
+   - degree and conditions (at least, may, only, if), legal and safety wording, ordinary words
+   Files above 500,000 bytes are refused; split them.
 6. **Check again**, then read the result once as its reader. Stop there. Chasing zero findings makes
    text worse.
 

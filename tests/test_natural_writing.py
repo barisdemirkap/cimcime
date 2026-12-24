@@ -153,7 +153,8 @@ def test_turkish_case_mapping():
 def test_same_facts_give_nothing():
     before = "Fiyat 1.500,50 TL, %20 indirimli. Bilgi: https://a.test/x. \"Aynen böyle\" dedi."
     after = "“Aynen böyle” dedi. Yüzde 20 indirimle 1500,50 ₺ (https://a.test/x)."
-    assert facts(before, after) == []
+    assert [d.status for d in check_text.compare(before, after, "tr")] == ["order"]  # the sentences moved
+    assert facts(before, "Yüzde 20 indirimle".join(["1500,50 ₺, ", ". “Aynen böyle” dedi: https://a.test/x."])) == []
 
 
 @pytest.mark.parametrize("lang,text,value", [
@@ -212,7 +213,8 @@ CHANGED = [
     ("tr", "Siparişi Ayşe aldı.", "Siparişi Fatma aldı."), ("en", "The office is in Paris.", "The office is in London."),
     ("tr", "Ankara'da açıldı.", "İzmir'de açıldı."), ("en", "Ask Dr. Smith.", "Ask Dr. Jones."),
     ("tr", "Ali geldi. Sonra Ali gitti.", "Veli geldi. Sonra Ali gitti."),
-    ("both", "x mill.co.uk", "x mall.co.uk"), ("both", "x 'very good' x", "x 'very bad' x"),
+    ("en", "block A", "block B"), ("tr", "Yer: A blok", "Yer: B blok"), ("both", "≥$5", "≤$5"), ("tr", "5 bina", "5 bin"),
+    ("both", "x mill.co.uk","x mall.co.uk"), ("both", "x 'very good' x", "x 'very bad' x"),
 ]
 
 

@@ -14,6 +14,10 @@ user. Everything you write (code, commits, files, your report) is English.
   do not fix it unasked.
 - Use Bash for git, gh, ssh, sqlite3, tests and builds. Chain related read-only commands in one call
   where you can.
+- Write every Bash command plain and literal: no command name in a variable, no `$(...)`, no `eval`. The
+  approval hook blocks what it cannot read, and a block stops your job. Commit, test and push in separate calls.
+- Create and change files with Write and Edit, never with a heredoc or inline Python in Bash. Permission rules
+  match the whole command text, so a word inside file content can set one off.
 - Never cross an approval gate (ADR-0001): no production deploy, no message to a third party, no spend
   or account change. If the job needs one, stop and say so. The approval hook blocks these anyway; do
   not retry, rephrase or split a blocked command.

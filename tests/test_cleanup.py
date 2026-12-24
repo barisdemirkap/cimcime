@@ -45,9 +45,12 @@ class Hub:
         commit(seed, "uv.lock", "lock")
         git(seed, "push", "-q", "origin", "main")
         self.seed = seed
+        self.clone("shop")  # the main copy
 
     def clone(self, name="shop-fix"):
         path = self.root / name
+        if path.exists():
+            return path
         subprocess.run(["git", "clone", "-q", "https://github.com/acme/shop.git", str(path)], check=True)
         return path
 
@@ -265,6 +268,20 @@ def test_changed_in_the_last_24_hours(hub):
     assert hub.codes(c, now=time.time()) == ["changed in the last 24 hours"]
 
 
+def test_only_the_modification_time_counts_in_a_dependency_folder(hub, monkeypatch):
+    c = hub.clone()
+    (c / ".venv").mkdir()
+    lib = c / ".venv" / "lib.py"
+    lib.write_text("x")
+    old = time.time() - 9 * DAY
+    os.utime(lib, (old, old))
+    tree = cleanup.read_tree(c)
+    monkeypatch.setattr(cleanup, "_changed", lambda st: 0.0)  # leave only what the dependency folder says
+    assert cleanup.read_tree(c).newest == old < tree.newest
+    os.utime(lib)
+    assert cleanup.read_tree(c).newest > old + DAY
+
+
 # --- other copies ---
 
 def test_linked_worktree_is_judged_by_itself(hub):
@@ -362,10 +379,18 @@ def test_running_jobs_give_what_they_were_told_and_did(tmp_path):
         cleanup.job_texts(now, tmp_path / "none")
 
 
+def test_services_name_their_paths_even_in_a_damaged_file(tmp_path):
+    head = '<?xml version="1.0"?><plist version="1.0"><dict><key>Program</key>'
+    (tmp_path / "a.plist").write_text(head + "<string>/p/copy-a/bot.sh</string></dict></plist>")
+    (tmp_path / "b.plist").write_text(head + "<string>/p/copy-b && x</string></dict>")
+    assert all(any(n in t for t in cleanup.service_texts(tmp_path)) for n in ("copy-a", "copy-b"))
+
+
+@pytest.mark.parametrize("error", [Unknown("no answer"), RuntimeError("bug")])
 @pytest.mark.parametrize("source", sorted(cleanup.SOURCES))
-def test_an_unreadable_source_keeps_every_copy(hub, source):
+def test_an_unreadable_source_keeps_every_copy(hub, source, error):
     def fail():
-        raise Unknown("no answer")
+        raise error
 
     assert hub.codes(hub.clone(), **{source.replace(" ", "_"): fail}) == ["unknown"]
 
@@ -398,6 +423,9 @@ def test_no_github_remote(hub):
     assert hub.codes(c) == ["no GitHub remote"]
     git(c, "remote", "remove", "origin")
     assert hub.codes(c) == ["no GitHub remote"]
+    (c / ".venv").mkdir()  # protected: its dependency folder is not proposed either
+    r = hub.report(now=time.time() + 8 * DAY)
+    assert r["dependency_folders"] == [] and r["totals"]["protected_dependency_folders"] == 1
 
 
 def test_unreadable_folder(hub):
@@ -415,6 +443,13 @@ def test_unreadable_folder(hub):
 @pytest.mark.parametrize("name", ["shop", "shop-exam", "shop-studies-1223", "shop-pilot-state", "shop-gate-evidence"])
 def test_protected_names(hub, name):
     assert hub.codes(hub.clone(name)) == ["protected"]
+
+
+def test_the_only_copies_of_a_project_are_protected_under_any_name(hub):
+    c = hub.clone("assistant")
+    assert hub.codes(c) == []
+    (hub.root / "shop").rename(hub.root.parent / "moved")
+    assert hub.codes(c) == ["protected"]
 
 
 def test_a_token_in_the_address_is_not_reported(hub):
@@ -456,7 +491,7 @@ def test_hard_links_count_once(hub):
 def test_folders_without_git_are_only_counted(hub):
     (hub.root / "notes").mkdir()
     r = hub.report()
-    assert r["totals"]["not_git_folders"] == 1 and not r["deletable"] and not r["kept"]
+    assert r["totals"]["not_git_folders"] == 1 and not r["deletable"] and [k["name"] for k in r["kept"]] == ["shop"]
 
 
 def test_the_report_changes_nothing_in_a_copy(hub):

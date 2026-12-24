@@ -38,8 +38,8 @@ WORKERS = 4
 MERGED_LIMIT = 1000           # merged pull requests read per repository; an older one is not found = keep
 
 # --- the protect list: matched before everything else -------------------------------------------------------
-# Also protected, by `protected()`: the main copy of each project (folder named as its repository). A copy without
-# a GitHub remote (Medici) is kept by the first check after this list.
+# Also protected, by `protected()`: a copy without a GitHub remote (Medici: it may be the only one) and the main copy
+# of each project (folder named as its repository; without such a folder every copy, since any may be the main one).
 PROTECTED_WORDS = frozenset(
     "state learner learners learning study studies lesson lessons log logs exam exams practice evidence backup "
     "backups preserved quarantine".split())
@@ -68,6 +68,8 @@ NOTES = (
 )
 
 Reason = tuple[str, str]  # (code, detail)
+NO_REMOTE = "no GitHub remote"
+PROTECT_CODES = {"protected", NO_REMOTE}
 
 
 class Unknown(Exception):
@@ -78,11 +80,17 @@ def is_protected_name(name: str) -> bool:
     return any(w in PROTECTED_WORDS for w in re.split(r"[^a-z]+", name.lower()))
 
 
-def protected(name: str, repos: Iterable[str]) -> str | None:
-    """Why the protect list keeps a folder of this name, or None. `repos`: owner/name of its GitHub remotes."""
-    if any(name.lower() == r.split("/")[1].lower() for r in repos):
-        return "main copy of the project"
-    return "the name marks study, log, exam, evidence or backup data" if is_protected_name(name) else None
+def protected(name: str, repos: list[str], names: set[str]) -> Reason | None:
+    """Why the protect list keeps a folder of this name, or None. `repos`: owner/name of its GitHub remotes;
+    `names`: the folder names of all copies, in lower case."""
+    projects = {r.split("/")[1].lower() for r in repos}
+    if name.lower() in projects:
+        return "protected", "main copy of the project"
+    if projects - names:
+        return "protected", "no folder is named as its repository, so this may be the main copy"
+    if is_protected_name(name):
+        return "protected", "the name marks study, log, exam, evidence or backup data"
+    return None if repos else (NO_REMOTE, "it may be the only copy")
 
 
 # --- git ----------------------------------------------------------------------------------------------------
@@ -116,6 +124,7 @@ def git(where: Path, *args: str, ok: tuple[int, ...] = (0,)) -> str:
 
 def github_repos(copy: Path) -> list[str]:
     """owner/name of every GitHub remote. The configured address, which may hold a token, is never reported."""
+    git(copy, "rev-parse", "--git-dir")  # `git config` also answers, without remotes, where the repository is broken
     out = git(copy, "config", "--null", "--get-regexp", r"^remote\..*\.url$", ok=(0, 1))
     urls = [entry.partition("\n")[2] for entry in out.split("\0") if entry]
     return sorted({f"{m[1]}/{m[2]}" for m in map(_GITHUB.match, urls) if m})
@@ -251,7 +260,9 @@ def read_tree(copy: Path) -> Tree:
                 for e in entries:
                     st = e.stat(follow_symlinks=False)
                     is_dir, path = e.is_dir(follow_symlinks=False), Path(e.path)
-                    tree.newest = max(tree.newest, _changed(st))
+                    # Inside a dependency folder only the modification time counts: the other time also moves without
+                    # any work in the copy (seen on 2026-12-25 for the RECORD files of 100 idle copies at once).
+                    tree.newest = max(tree.newest, st.st_mtime if dependency else _changed(st))
                     tree.size.add(st, is_dir)
                     if dependency:
                         tree.dependencies[dependency].add(st, is_dir)
@@ -362,13 +373,18 @@ def job_texts(now: float | None = None, projects: Path | None = None) -> list[st
 
 def service_texts(directory: Path | None = None) -> list[str]:
     """The background services of this user (macOS): one may start a program from a copy."""
+    import html
     import plistlib
 
     directory = directory or Path.home() / "Library" / "LaunchAgents"
-    try:
-        return ["\n".join(_strings(plistlib.loads(p.read_bytes()))) for p in directory.glob("*.plist")]
-    except (OSError, ValueError, plistlib.InvalidFileException) as exc:
-        raise Unknown(f"background services: {type(exc).__name__}") from exc
+    texts = []
+    for path in directory.glob("*.plist"):
+        raw = path.read_bytes()
+        try:
+            texts.append("\n".join(_strings(plistlib.loads(raw))))
+        except Exception:  # noqa: BLE001 - a damaged file still names its paths
+            texts.append(html.unescape(raw.decode("utf-8", "replace")))
+    return texts
 
 
 def borrowed_paths(root: Path) -> list[Path]:
@@ -419,8 +435,8 @@ class Work:
         for name, source in {**(sources or SOURCES), "alternates": lambda: borrowed_paths(root)}.items():
             try:
                 found = source()
-            except Unknown as exc:
-                work.unknown.append(f"{name}: {exc}")
+            except Exception as exc:  # noqa: BLE001 - no answer, whatever the cause, keeps every copy
+                work.unknown.append(f"{name}: {exc if isinstance(exc, Unknown) else type(exc).__name__}")
                 continue
             if name == "open files":
                 work.paths = found
@@ -543,8 +559,10 @@ def ref_reasons(copy: Path, repos: list[str], remotes: Remotes) -> list[Reason]:
     return found
 
 
-def judge(copy: Path, tree: Tree, work: Work, remotes: Remotes, linked: Iterable[Path], now: float) -> dict:
-    """One row of the report; `reasons` is empty for a deletable copy. `linked`: where other copies' symlinks lead."""
+def judge(copy: Path, tree: Tree, work: Work, remotes: Remotes, linked: Iterable[Path], names: set[str],
+          now: float) -> dict:
+    """One row of the report; `reasons` is empty for a deletable copy. `linked`: where other copies' symlinks lead;
+    `names`: see `protected`."""
     row = {"name": copy.name, "path": str(copy), "kind": "clone" if (copy / ".git").is_dir() else "worktree",
            "repo": None, "size_bytes": tree.size.once,
            "last_change": datetime.fromtimestamp(tree.newest).astimezone().isoformat(timespec="seconds")}
@@ -552,11 +570,9 @@ def judge(copy: Path, tree: Tree, work: Work, remotes: Remotes, linked: Iterable
     try:
         repos = github_repos(copy)
         row["repo"] = repos[0] if repos else None
-        why = protected(copy.name, repos)
+        why = protected(copy.name, repos, names)
         if why:
-            return {**row, "reasons": [("protected", why)]}
-        if not repos:
-            reasons.append(("no GitHub remote", "it may be the only copy"))
+            return {**row, "reasons": [why]}
         reasons += work.reasons(copy)
         if tree.error:
             reasons.append(("unknown", tree.error))
@@ -564,10 +580,7 @@ def judge(copy: Path, tree: Tree, work: Work, remotes: Remotes, linked: Iterable
             reasons.append(("changed in the last 24 hours", row["last_change"]))
         if any(p.is_relative_to(copy) for p in linked):
             reasons.append(("needed by another copy", "a symbolic link in another copy leads into it"))
-        checks = [lambda: file_reasons(copy, tree)]
-        if repos:
-            checks.append(lambda: ref_reasons(copy, repos, remotes))
-        for check in checks:
+        for check in (lambda: file_reasons(copy, tree), lambda: ref_reasons(copy, repos, remotes)):
             try:
                 reasons += check()
             except Unknown as exc:
@@ -580,7 +593,7 @@ def judge(copy: Path, tree: Tree, work: Work, remotes: Remotes, linked: Iterable
 def dependency_folders(copy: Path, row: dict, tree: Tree, linked: Iterable[Path], now: float) -> list[Path]:
     """The folders of a kept copy that its committed lock file rebuilds."""
     codes = {code for code, _ in row["reasons"]}
-    if not codes or codes & {"protected", "in use", "unknown"} or now - tree.newest < IDLE_S:
+    if not codes or codes & {*PROTECT_CODES, "in use", "unknown"} or now - tree.newest < IDLE_S:
         return []
     found = []
     for folder in tree.dependencies:
@@ -608,16 +621,17 @@ def report(root: Path, remotes: Remotes | None = None, sources: dict[str, Callab
     root = Path(os.path.realpath(root))
     children = [c for c in sorted(root.iterdir()) if c.is_dir() and not c.is_symlink()]
     copies = [c for c in children if os.path.lexists(c / ".git")]
+    names = {c.name.lower() for c in copies}
     with ThreadPoolExecutor(WORKERS) as pool:
         trees = dict(zip(copies, pool.map(read_tree, copies)))
         work = Work.read(root, sources)
         links = {c: [p for o, t in trees.items() if o != c for p in t.links if p.is_relative_to(c)] for c in copies}
-        rows = list(pool.map(lambda c: judge(c, trees[c], work, remotes, links[c], now), copies))
+        rows = list(pool.map(lambda c: judge(c, trees[c], work, remotes, links[c], names, now), copies))
     deletable = [r for r in rows if not r["reasons"]]
     folders, sizes = [], []
     held: list[Size] = []
     for c, row in zip(copies, rows):
-        if row["reasons"] and row["reasons"][0][0] == "protected":
+        if row["reasons"] and row["reasons"][0][0] in PROTECT_CODES:
             held += trees[c].dependencies.values()
         for f in dependency_folders(c, row, trees[c], links[c], now):
             size = trees[c].dependencies[f]
@@ -673,7 +687,7 @@ def render(r: dict, limit: int = 20) -> str:
     table("Dependency folders", "| Folder | Size | Last change in the copy |",
           [f"| {_cell(os.path.relpath(d['path'], r['root']))} | {_gb(d['size_bytes'])} | {d['last_change'][:10]} |"
            for d in r["dependency_folders"]])
-    out += [f"Not proposed: {t['protected_dependency_folders']} dependency folders in protected copies, "
+    out += [f"Not proposed: {t['protected_dependency_folders']} dependency folders in protected copies (also those without a GitHub remote), "
             f"{_gb(t['protected_dependency_bytes'])}.", ""]
     out += ["## Kept", "", "| First reason | Copies |", "| --- | ---: |",
             *(f"| {code} | {n} |" for code, n in r["kept_by_first_reason"].items()), "", *(f"- {n}" for n in r["notes"][1:])]

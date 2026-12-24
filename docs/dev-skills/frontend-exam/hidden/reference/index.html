@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b4f6c">
+<title>Coldroom</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <strong>Coldroom</strong>
+    <span data-testid="pending-count" role="status" hidden></span>
+    <button type="button" data-testid="refresh" data-t="refresh"></button>
+  </div>
+  <div class="live" role="status">
+    <span id="live"></span>
+    <span data-testid="conn-banner" hidden></span>
+  </div>
+</header>
+<main id="main" tabindex="-1"></main>
+<nav>
+  <a href="#/rooms" data-testid="nav-rooms" data-t="rooms"></a>
+  <a href="#/alarms" data-testid="nav-alarms" data-t="alarms"></a>
+  <a href="#/log" data-testid="nav-log" data-t="log"></a>
+  <a href="#/settings" data-testid="nav-settings" data-t="settings"></a>
+</nav>
+</body>
+</html>

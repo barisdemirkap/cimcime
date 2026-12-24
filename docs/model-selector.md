@@ -118,6 +118,41 @@ Stored in `<state dir>/jobs.db` (`CIMCIME_JOB_LOG` overrides) with the job title
 
 Comparing Fable and Opus on the same decisions: `docs/agents/fable-ab-test.md` (prepared, not run).
 
+## Plan budget (`cimcime plan-budget`)
+
+Adds up raw tokens (cache reads included) per row of a plan and refuses a new job that does not fit. It reads; it
+starts and stops nothing (it only brings the job log up to date, as `cimcime jobs` does). No hook calls it: run
+`check` before each dispatch.
+
+    cimcime plan-budget show
+    cimcime plan-budget check --row Ritz --estimate 1.5M      exit 0 fits, exit 1 refused with the reason
+
+The plan is `<state dir>/plan-budget.json` (`--plan` or `CIMCIME_PLAN_BUDGET` override; `--dir` names the transcript
+directory, as for `cimcime jobs`). Example:
+
+```json
+{
+  "ceiling": "70M",
+  "start": "2026-12-24T17:28:00+03:00",
+  "rows": [
+    {"name": "Ritz", "cap": "4M", "words": ["ritz"]},
+    {"name": "Exam", "cap": "9M", "jobs": ["a1b2c3d4"], "used": "1.2M"},
+    {"name": "Carmack", "cap": "20M", "meter": "~/.local/state/carmack"}
+  ],
+  "estimates": {"e5f6a7b8": "1.5M"}
+}
+```
+
+- A job counts when it ended after `start` or is still running, with all its tokens. It belongs to the rows that list
+  its id (6+ characters), else to the rows with a `words` text in its title. In two rows it counts in both and once in
+  the total; both cases and jobs in no row are listed. Jobs in no row are not in the total.
+- A running job counts the larger of its use so far and its entry in `estimates`; without an entry it is unknown.
+- `used` is added by hand, for work no log shows. `meter` is a learner's state directory (`log/tokens.jsonl`). A
+  learner run is logged only when it ends, so while one is in progress the meter is unknown.
+- Unknown (unreadable or damaged data, a listed job not in the log) is shown as `unknown`, never 0, and refuses every
+  `check`, because the total needs it.
+- Two checks made before either job appears in the log do not see each other.
+
 ## Limits
 - The picker is a static table: the job log informs people, it does not change picks by itself.
 - Watch downgrade is deliberately blunt: a high-risk security task under watch gets sonnet.

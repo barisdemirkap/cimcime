@@ -22,9 +22,13 @@ heavy_bin=${CIMCIME_BIN:-cimcime}
 if ! command -v "$heavy_bin" >/dev/null 2>&1; then
     heavy_bin=$HOME/.local/bin/cimcime
 fi
-# cimcime removes this file just before it starts the command: while it exists, nothing has run.
-if ! command -v "$heavy_bin" >/dev/null 2>&1 || ! heavy_pending=$(mktemp "${TMPDIR:-/tmp}/heavy.XXXXXX"); then
+if ! command -v "$heavy_bin" >/dev/null 2>&1; then
     echo "heavy-run: warning: cimcime not found, running without the gate" >&2
+    heavy_direct "$@"
+fi
+# cimcime removes this file just before it starts the command: while it exists, nothing has run.
+if ! heavy_pending=$(mktemp "${TMPDIR:-/tmp}/heavy.XXXXXX"); then
+    echo "heavy-run: warning: cannot make a temporary file, running without the gate" >&2
     heavy_direct "$@"
 fi
 

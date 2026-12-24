@@ -208,6 +208,14 @@ and intervene with an audit trail (see `cimcime.toml.example` and ADR-0021).
 
 `heavy [--cores N] [--timeout S] -- <command>`, `heavy report [--hours 12]`: run a test suite or other heavy job when one of four units is free (ADR-0026).
 
+`cleanup` (`--path DIR`, `--json`, `--limit N`): lists the project copies directly under your projects folder
+(default `~/Projects`) that are finished and could be deleted without losing anything, the dependency folders
+(`.venv`, `node_modules`) of idle copies, and why every other copy is kept. It only reports; it has no delete
+option. A copy is listed only when all of its commits and tags are on GitHub now, it has no uncommitted, stashed
+or unknown ignored file, nothing running or queued names it, and nothing in it changed for 24 hours. Any check
+that gets no answer (no network, git fails) keeps the copy. The protect list is at the top of
+`src/cimcime/cleanup.py`.
+
 ## Known issues
 
 See [docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) for known issues and hardening steps (restart/permission prompts, approval hook, doctor checks).

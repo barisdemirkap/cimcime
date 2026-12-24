@@ -239,10 +239,13 @@ def test_time_limit_counts_from_the_grant(gate):
 
 
 def test_time_limit_kills_what_ignores_term(gate):
-    script = "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); time.sleep(600)"
+    script = ("import os,signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(os.getpid(), flush=True); "
+              "time.sleep(600)")
     p = gate.start("--timeout", 15, "--", sys.executable, "-c", script)
-    assert p.stdout.readline().strip() == b"up"
+    child = int(p.stdout.readline())
+    gate.pids.append(child)
     assert done(p) == 124
+    assert not alive(child)
     assert gate.jobs()[0]["run_s"] >= 25
 
 

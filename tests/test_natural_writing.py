@@ -188,10 +188,147 @@ def test_number_inside_url_is_not_counted_twice():
     assert facts("https://a.test/2024/5", "") == [("lost", "url", "https://a.test/2024/5", "")]
 
 
+# Every pair differs in one fact, so compare must say something. (language or both, before, after)
+CHANGED = [
+    ("tr", "3 Mart 2026", "3 Nisan 2026"), ("en", "Open on 3 March.", "Open on 3 May."),
+    ("tr", "Kurs pazartesi başlar.", "Kurs salı başlar."), ("en", "Closed on Monday.", "Closed on Tuesday."),
+    ("tr", "3 Mart'ta açılır.", "3 Mayıs'ta açılır."), ("both", "5 pm", "5 am"), ("en", "at 5 p.m. today", "at 5 a.m. today"),
+    ("both", "5 metre", "5 kilometre"), ("both", "5 gram", "5 kilogram"), ("both", "12 adet", "12 koli"),
+    ("en", "12 boxes", "12 pallets"), ("both", "5 mg/kg", "5 mg"), ("both", "50 km/saat", "50 km"),
+    ("en", "50 km per hour", "50 km"), ("tr", "3 yılın sonunda", "3 ayın sonunda"), ("en", "5 miles", "5 feet"),
+    ("both", "100 TL/ay", "100 TL/yıl"), ("tr", "3. ay", "3. yıl"), ("tr", "5. gün", "5 gün"),
+    ("both", "5 Milyon TL", "5 Milyar TL"), ("tr", "5 milyonluk yatırım", "5 milyarlık yatırım"),
+    ("en", "5 Million people", "5 Billion people"), ("both", "5K", "5M"), ("both", "C$5", "$5"), ("both", "$5m", "$5bn"),
+    ("both", "–18 °C", "18 °C"), ("both", "it is –18 °C", "it is 18 °C"), ("both", "-$5", "$5"),
+    ("both", "No.5", "No.7"), ("both", "x .5 mg", "x 5 mg"), ("both", "½ litre", "¼ litre"),
+    ("tr", "Ali 5 TL, Veli 7 TL", "Ali 7 TL, Veli 5 TL"), ("tr", "Ali 5 TL, Veli 7 TL", "Veli 5 TL, Ali 7 TL"),
+    ("en", "Ann paid $5, Bob paid $7.", "Ann paid $7, Bob paid $5."), ("both", "12 34", "34 12"),
+    ("tr", "Kapı açık değil.", "Kapı açık."), ("tr", "Ücret yok.", "Ücret var."), ("tr", "Hayır, gerekir.", "Evet, gerekir."),
+    ("tr", "Cihaz çalışmıyor.", "Cihaz çalışıyor."), ("tr", "Suya dokunmayın.", "Suya dokunun."),
+    ("tr", "Bu cihaz ısınmaz.", "Bu cihaz ısınır."), ("en", "It is not safe.", "It is safe."),
+    ("en", "It isn’t safe.", "It is safe."), ("en", "There is no fee.", "There is a fee."),
+    ("en", "We never share data.", "We share data."), ("en", "Works without power.", "Works with power."),
+    ("both", "Ayşe Kaya", "Ayşe Kara"), ("both", "Ayşe Kaya", "Fatma Kaya"),
+    ("tr", "Siparişi Ayşe aldı.", "Siparişi Fatma aldı."), ("en", "The office is in Paris.", "The office is in London."),
+    ("tr", "Ankara'da açıldı.", "İzmir'de açıldı."), ("en", "Ask Dr. Smith.", "Ask Dr. Jones."),
+    ("tr", "Ali geldi. Sonra Ali gitti.", "Veli geldi. Sonra Ali gitti."),
+    ("both", "x mill.co.uk", "x mall.co.uk"), ("both", "x 'very good' x", "x 'very bad' x"),
+]
+
+
+@pytest.mark.parametrize("lang,before,after", [
+    (one, b, a) for lang, b, a in CHANGED for one in (("tr", "en") if lang == "both" else (lang,))])
+def test_a_changed_fact_is_always_found(lang, before, after):
+    assert facts(before, after, lang), "nothing found"
+    assert facts(after, before, lang), "nothing found the other way round"
+
+
+def test_swap_is_a_soft_finding():
+    found = check_text.compare("Ali 5 TL, Veli 7 TL", "Ali 7 TL, Veli 5 TL", "tr")
+    assert [(d.status, d.kind, d.certain) for d in found] == [("order", "number", False)]
+    assert "which" in found[0].note
+
+
+@pytest.mark.parametrize("lang,before,after", [
+    ("tr", "1.500 kişi", "1500 kişi"), ("en", "1,500 people", "1500 people"),
+    ("en", "5% off", "off by % 5"), ("tr", "%5 indirim", "yüzde 5 indirim"), ("tr", "5 metre", "5 m"),
+    ("tr", "%5 ve %10", "yüzde 5 ve yüzde 10"), ("en", "$5 million", "$5m"), ("en", "3 March", "March 3rd"),
+    ("en", "It isn't open.", "It is not open."), ("tr", "12 kişiye", "12 kişinin"),
+    ("tr", "5 yıllık", "5 yılda"), ("en", "Tue 10:30", "Tuesday 10:30"),
+])
+def test_same_fact_written_differently_is_not_a_finding(lang, before, after):
+    assert facts(before, after, lang) == []
+
+
+# Real rewordings that keep every fact. The finding is allowed to be noisy, but not often and never "certain".
+SAME = [
+    ("tr", "Fırınımız 2019 yılında Ayşe Kaya tarafından Bursa'da kurulmuştur. Günde 1.500 ekmek üretilmektedir.",
+           "Ayşe Kaya fırını 2019'da Bursa'da kurdu. Günde 1500 ekmek pişiriyoruz."),
+    ("tr", "Toplantı 3 Mart 2026 Salı günü saat 14:30'da gerçekleştirilecektir. Katılım ücreti 250 TL'dir.",
+           "3 Mart 2026 Salı günü 14:30'da toplanıyoruz. Katılım 250 lira."),
+    ("tr", "Kampanya kapsamında tüm ürünlerde %20 oranında indirim uygulanmaktadır. İndirim 15 gün boyunca geçerlidir.",
+           "Bütün ürünler yüzde 20 indirimli. Kampanya 15 gün sürüyor."),
+    ("tr", "Cihazın 40 °C üzerindeki sıcaklıklarda kullanılması uygun değildir. Ağırlığı 5 kg olarak ölçülmüştür.",
+           "Cihazı 40 °C üzerinde kullanmak uygun değil. 5 kilogram geliyor."),
+    ("tr", "Projede Mehmet Demir ve Zeynep Ak görev almaktadır. Bugüne kadar 12 okula ulaşılmıştır.",
+           "Projeyi Mehmet Demir ile Zeynep Ak yürütüyor. Şimdiye kadar 12 okula gittik."),
+    ("en", "The bakery, which was founded in 1998 by Maria Lopez, currently produces approximately 1,500 loaves on a daily basis.",
+           "Maria Lopez founded the bakery in 1998. It now bakes about 1500 loaves a day."),
+    ("en", "It should be noted that the office will not be open on Monday, 5 May. Normal service resumes at 9 am on Tuesday.",
+           "The office isn't open on Monday, May 5. We are back at 9 am on Tuesday."),
+    ("en", "Customers are able to benefit from a 20% discount on all orders over $50 until the end of June.",
+           "Orders over $50 get 20 percent off until the end of June."),
+    ("en", "The trail, which extends for a distance of 12 km, connects Bergen and Voss and can be completed in 4 hours.",
+           "The 12 km trail links Bergen and Voss. Allow 4 hours."),
+    ("en", "Delivery is provided without charge for orders weighing up to 30 kg. Contact Tom Reed for further information.",
+           "We deliver orders of up to 30 kg without charge. Questions? Ask Tom Reed."),
+]
+
+
+def test_rewording_that_keeps_every_fact_is_nearly_silent():
+    results = [check_text.compare(before, after, lang) for lang, before, after in SAME]
+    assert [d for r in results for d in r if d.certain] == []
+    assert sum(1 for r in results if r) <= 2, results
+
+
+# --- false alarms and gaps found in review --------------------------------------------------------------
+
+@pytest.mark.parametrize("rule,text", [
+    ("tr-onem", "Su burada önemli bir rol oynuyor."), ("tr-ceviri", "Bu adım yeni kapılar aralıyor."),
+    ("tr-kaynaksiz", "Uzmanlar, fiyatın artacağını belirtiyor."),
+    ("tr-isim-zinciri", "Ankara'nın ilçelerinin okullarının listesi hazır."),
+    ("en-copula", "A 5\" pipe serves as a drain for a 7\" tank."),
+])
+def test_variant_is_reported(rule, text):
+    assert rule in rules(text, rule[:2])
+
+
+@pytest.mark.parametrize("lang,text", [
+    ("en", "It is not raining. It is just cold."),
+    ("tr", "Uzmanlar Odası Başkanı Ayşe Kaya, fiyatın arttığını belirtti."),
+])
+def test_named_source_and_plain_denial_are_left_alone(lang, text):
+    assert rules(text, lang) == set()
+
+
 # --- command line ------------------------------------------------------------------------------------
 
-def run(*args):
-    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, encoding="utf-8")
+def run(*args, timeout=None):
+    return subprocess.run([sys.executable, str(SCRIPT), *map(str, args)], capture_output=True, encoding="utf-8",
+                          timeout=timeout)
+
+
+@pytest.mark.parametrize("piece,times", [
+    ("a-", 20_000), ("<!--", 20_000), ("a_", 20_000), ("_", 40_000), ("in", 20_000), ("„", 20_000),
+    ("bread, milk and eggs. ", 20_000), ("bread, milk and eggs.\n", 20_000), ("toplamaktadır. ", 20_000),
+    ("5 elma, Ali 7 TL, ", 20_000),
+], ids=lambda x: str(x)[:8].strip())
+def test_long_input_finishes(tmp_path, piece, times):
+    path = tmp_path / "long.txt"
+    path.write_text("x" + piece * times + "x", encoding="utf-8")
+    other = tmp_path / "other.txt"
+    other.write_text("x", encoding="utf-8")
+    for lang in ("tr", "en"):  # the limit is generous because the machine is often busy
+        assert run("check", path, "--lang", lang, timeout=60).returncode == 0
+        assert run("compare", path, other, "--lang", lang, timeout=60).returncode == 0
+
+
+def test_too_large_file_is_refused(tmp_path):
+    big, small = tmp_path / "big.txt", tmp_path / "small.txt"
+    big.write_text("bread, milk and eggs. " * 55_000, encoding="utf-8")
+    small.write_text("x", encoding="utf-8")
+    for args in (("check", big), ("compare", small, big)):
+        out = run(*args, "--lang", "en", timeout=60)
+        assert out.returncode == 2 and "too large" in out.stderr and "500,000 bytes" in out.stderr
+
+
+def test_limits_are_stated_in_help_output_and_skill(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("x", encoding="utf-8")
+    skill = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
+    for text in (run("--help").stdout, run("compare", path, path, "--lang", "en").stdout, skill):
+        for limit in ("numbers written as words", "single name that starts a sentence", "at least", "conditions"):
+            assert limit in " ".join(text.split()), limit
 
 
 def test_cli_reports_and_does_not_judge(tmp_path):

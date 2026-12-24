@@ -98,3 +98,16 @@ with:
   (running agents can use more than the last 2%). `stop_dev` (weekly >= 98%, msg 975): no new dev agents,
   wind running ones down at a safe point, only answer messages. Small replies always continue.
 ```
+
+## 7. Cimcime: name the failure-paths skill when dispatching such work (2026-12-22)
+
+The orchestrator's tool list has no Skill tool, so it does not see skill descriptions, and `worker`
+does not either (`docs/agents/dev-skills.md`). Add one line to `.claude/agents/cimcime.md`, in the
+list that already points to `docs/agents/feature-surface-checklist.md`:
+
+```
+- Dispatching code that reads state files, clocks, env limits or other programs' output, or that prunes,
+  schedules or restarts: tell the worker to read `.claude/skills/failure-paths/SKILL.md` first.
+```
+
+Cost: about 50 tokens in every orchestrator session. Undo: delete the line.

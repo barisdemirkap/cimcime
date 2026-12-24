@@ -316,6 +316,9 @@ def refused_reading_is_not_dropped_silently(new):
 @check("Web APIs", "loss")
 def failed_acknowledge_is_visible(new):
     with new() as app:
+        app.go("settings", "set-name")   # without a name an app may refuse before it asks the server
+        app.id("set-name").fill("Deniz")
+        app.id("set-name").press("Tab")
         app.go("alarms", "ack-button")
         row = app.page.locator('[data-alarm-id="a1"]')
         app.store.fail["/api/alarms/"] = 500

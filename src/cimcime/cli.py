@@ -638,6 +638,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import learning_lock
 
         return learning_lock.run(argv[1:])
+    if argv[0] == "heavy":
+        from cimcime import heavy
+
+        return heavy.run(argv[1:])
     if argv[0] == "usage-check":
         from cimcime import usage_guard
 
@@ -904,7 +908,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "handoff", "worker-meter", "jobs", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
     "learning-lock", "model-hook", "owner-settings", "plan-budget",
-    "cleanup",
+    "cleanup", "heavy",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

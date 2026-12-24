@@ -143,6 +143,15 @@ subagent transcripts. The **daily worker cap** (`[workers] daily_token_cap`, off
 (`cimcime usage-calibrate`) estimates tokens per percentage point of the 5-hour and 7-day windows, or
 says why it cannot.
 
+## Job log and first check
+
+A **job** is one dispatched subagent. The **job log** (`cimcime jobs`, `docs/model-selector.md`) keeps its
+kind, model, tokens, peak context and duration, taken from its transcript. The **first check** is the first
+independent look at the result (a reviewer, CI, the owner); its **outcome** is accepted, reworked or failed,
+recorded with `cimcime jobs outcome`. Not recorded is **unknown**, which never counts as success. A
+**decision-only** job is one whose output is a written result, with no build, test or render: the tag word
+`written` declares it, and Fable needs it.
+
 ## Board council
 
 How one board review runs (ADR-0024). **Stage 1**: the five personas answer alone, in a findings

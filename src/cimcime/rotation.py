@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import re
 import time
 from dataclasses import dataclass, fields, replace
@@ -26,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime.config import data_dir
+from cimcime.config import channel_log_dir, data_dir
 
 ENABLE_ENV = "CIMCIME_ROTATION"
 TRANSCRIPT_DIR_ENV = "CIMCIME_TRANSCRIPT_DIR"  # override of ~/.claude/projects/<slug of cwd>
@@ -155,10 +156,29 @@ def decide(i: Inputs, s: Settings) -> Verdict:
 
 # --- transcript --------------------------------------------------------------------------------
 
+def session_plist() -> Path:
+    from cimcime import service
+
+    return Path.home() / "Library" / "LaunchAgents" / f"{service.CHANNEL_LABEL}.plist"
+
+
+def session_workdir() -> Path:
+    """The directory the channel session runs in, which names its transcript folder. Read from the installed
+    session unit, so a job started elsewhere (launchd starts one without WorkingDirectory in /) still finds
+    the session. Without a readable unit (not installed, not macOS): the current directory."""
+    try:
+        # The template's comments contain "--", which plutil accepts and plistlib (expat) rejects.
+        unit = plistlib.loads(re.sub(rb"<!--.*?-->", b"", session_plist().read_bytes(), flags=re.DOTALL))
+        workdir = Path(unit["WorkingDirectory"])
+    except Exception:  # noqa: BLE001 - missing or malformed unit: fall back
+        return Path.cwd()
+    return workdir if workdir.is_absolute() else Path.cwd()
+
+
 def transcript_root(workdir: Path | None = None) -> Path:
     if os.environ.get(TRANSCRIPT_DIR_ENV):
         return Path(os.environ[TRANSCRIPT_DIR_ENV])
-    slug = re.sub(r"[^A-Za-z0-9]", "-", str(workdir or Path.cwd()))
+    slug = re.sub(r"[^A-Za-z0-9]", "-", str(workdir or session_workdir()))
     return Path.home() / ".claude" / "projects" / slug
 
 
@@ -166,16 +186,23 @@ TERMINAL_LOGS = ("launchd-telegram-channel.out", "channel.out")
 
 
 def terminal_logs(workdir: Path | None = None) -> list[Path]:
-    """The channel session's terminal output files that exist, found the way the watchdog finds them.
+    """The channel session's terminal output files that exist, the one written last at the end (the watchdog
+    reads the screen text from the last one).
 
-    The watchdog runs with CIMCIME_DATA_DIR=<repo> (scripts/watchdog.sh) and reads <repo>/logs; the
-    continuity job has no CIMCIME_DATA_DIR, so its data_dir()/logs is ~/Library/Application Support/
-    cimcime/logs, where the channel installed by install_telegram_launchd.sh writes nothing. Without an
-    explicit data dir, the job's working directory (the repo) is searched too."""
-    dirs = [data_dir() / "logs"]
+    install_telegram_launchd.sh writes to channel_log_dir(); `cimcime service install` to data_dir()/logs.
+    A unit installed before 2026-12-22 still writes to <repo>/logs, which the watchdog has as its data dir
+    (scripts/watchdog.sh) and the continuity job as its working directory."""
+    dirs = [channel_log_dir(), data_dir() / "logs"]
     if not os.environ.get("CIMCIME_DATA_DIR"):
-        dirs.append((workdir or Path.cwd()) / "logs")
-    return [d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS if (d / n).is_file()]
+        dirs.append((workdir or session_workdir()) / "logs")
+    found = []
+    for p in (d / n for d in dict.fromkeys(dirs) for n in TERMINAL_LOGS):
+        try:
+            if p.is_file():
+                found.append((p.stat().st_mtime, p))
+        except OSError:  # the installer moved it away in between
+            continue
+    return [p for _, p in sorted(found, key=lambda x: x[0])]
 
 
 def session_activity_files(transcript: Path | None) -> list[Path] | None:
@@ -186,7 +213,7 @@ def session_activity_files(transcript: Path | None) -> list[Path] | None:
     logs = terminal_logs()
     if not logs:
         return None
-    files = watchdog.activity_files(logs)
+    files = watchdog.activity_files(logs, session_workdir())
     if transcript is not None and transcript not in files:
         files.append(transcript)
     return files
@@ -310,10 +337,16 @@ def _owner_last_inbound_age(db: Path, now: float) -> float | None:
     watchdog.MessageLogUnreadable when the log cannot be read (never "no message")."""
     from cimcime.watchdog import _parse, read_messages_checked
 
-    rows = read_messages_checked(db, "SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC LIMIT 1")
+    rows = read_messages_checked(db, "SELECT sent_at FROM messages WHERE direction = 'inbound' ORDER BY id DESC")
     if not rows:
         return None
-    return (now - _parse(rows[0][0]).timestamp()) / 60
+    sent = []  # newest by send time: a backfilled old row has the highest id
+    for (at,) in rows:
+        try:
+            sent.append(_parse(at))
+        except ValueError:
+            continue
+    return (now - (max(sent) if sent else _parse(rows[0][0])).timestamp()) / 60
 
 
 def tick(

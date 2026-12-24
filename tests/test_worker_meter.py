@@ -250,12 +250,32 @@ def test_meter_failure_means_cap_unknown_not_refused(monkeypatch, tmp_path, caps
 # -- WP4 review round 2: N1 (deep nesting), N2 (unenforced cap leaves a trace) -------------------------
 
 def test_deeply_nested_line_is_skipped_not_meter_off(monkeypatch, tmp_path, capsys):
-    """N1: one line nested past the recursion limit is skipped per line; the cap still refuses."""
+    """N1: one deeply nested line never turns the meter off; the cap still refuses. Whether json gives up on it
+    is the interpreter's business: 100,000 levels raise RecursionError up to 3.14 and parse on 3.15, where the
+    record simply has no usage to count."""
     deep = '{"type":"assistant","x":' + "[" * 100_000 + "]" * 100_000 + "}"
     _project(tmp_path, {"agent-a": ("general-purpose", [_rec("x", "2026-12-05T02:00:00Z"), deep])})
     monkeypatch.setenv(wm.CAP_ENV, "116")
     st = wm.cap_status(NOW, tmp_path)
-    assert st["used"] == 116 and st["reached"] is True and st["skipped"]["records"] >= 1
+    assert st["used"] == 116 and st["reached"] is True
+    assert "error" not in st
+
+
+def test_line_past_the_parser_limit_is_counted_as_skipped(monkeypatch, tmp_path):
+    """N1: the RecursionError itself, on every Python."""
+    real = json.loads
+
+    def loads(text, *a, **k):
+        if "too-deep" in text:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(text, *a, **k)
+
+    deep = '{"type":"assistant","x":"too-deep"}'
+    _project(tmp_path, {"agent-a": ("general-purpose", [_rec("x", "2026-12-05T02:00:00Z"), deep])})
+    monkeypatch.setenv(wm.CAP_ENV, "116")
+    monkeypatch.setattr(wm.json, "loads", loads)
+    st = wm.cap_status(NOW, tmp_path)
+    assert st["used"] == 116 and st["reached"] is True and st["skipped"]["records"] == 1
     assert "error" not in st
 
 

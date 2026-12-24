@@ -63,8 +63,8 @@ The constants live in `continuity.py`; this is what they say today.
 
 - **Cooldown and cap:** at most one nudge per 20 minutes (`COOLDOWN_S`) and 30 per 24 hours (`DAILY_MAX`;
   8 ran out by 23:30 on 12-03). A nudged session still gets 10 minutes to show activity (`STARTUP_GRACE_S`).
-- **`stop_dev`** (fresh weekly reading at or above 95 %): skip, queue untouched, re-evaluated every pass.
-- **`defer`** (fresh five-hour reading at or above 95 %): due items get `not_before` = that window's reset.
+- **`stop_dev`** (fresh weekly reading at or above 98 %): skip, queue untouched, re-evaluated every pass.
+- **`defer`** (fresh five-hour reading at or above 98 %): due items get `not_before` = that window's reset.
   A reset that is missing, past, or further ahead than the window's length plus slack (5 h 30 min; 7 days 6 h)
   is ignored and the fallback of 30 minutes is used.
 - **`unknown`** (stale reading) no longer blocks: only a running session refreshes usage, so blocking
@@ -73,12 +73,63 @@ The constants live in `continuity.py`; this is what they say today.
 - **Stale inference** (`infer_stale_verdict`, driver only): when the stale reading is at most 5 hours old and
   every reset time is plausible (finite, positive, within window length plus slack of now):
   - each window last seen at 85 % or more has reset since: treat as `normal` (10 idle minutes);
-  - a window last seen at 95 % or more has not reset: skip this pass like `stop_dev`. The queue is never
+  - a window last seen at 98 % or more has not reset: skip this pass like `stop_dev`. The queue is never
     written, and the stall alarm treats it like `defer`/`stop_dev`;
-  - otherwise (window at 85-94 % not reset, or anything implausible or too old): the 30-minute rule above.
+  - otherwise (window from 85 % to below 98 % not reset, or anything implausible or too old): the 30-minute rule above.
   A window last seen below 85 % counts as fine even if not reset; the woken session re-checks usage, and
   cooldown, grace and the daily cap still bound wakes. Stale reset times are kept under the internal
   `_resets_at` key, which `cimcime usage-check` strips, so they are never shown or quoted.
   A reset time more than 5 minutes before the reading was taken is impossible and counts as implausible.
   An inferred skip therefore lasts at most 5 hours from the last reading; after that the 30-minute rule
   wakes the session, which re-checks usage.
+
+## Amendment 2026-12-22: usage stop at 98 % (decision 1195)
+
+Owner decision 1195: only the last 2 % of a window is reserved for answering the owner. `usage_guard.DEFER_PCT`
+moves from 95 to 98 for both windows (`defer` on five-hour, `stop_dev` on weekly); the numbers in the addendum
+above are updated. The 85 % watch threshold and learning ceiling are unchanged.
+
+The stop only refuses new work. Agents already running can use more than the remaining 2 %, so start no large job
+from about 95 %. This is a working rule for the session, not enforced by code.
+
+## Addendum 2026-12-22: terminal output alone is busy for 15 minutes only
+
+A tool call that never returns keeps its spinner writing to the terminal, so a hung turn looked busy forever.
+Without a transcript write (subagents' transcripts count), terminal output now keeps the session busy for
+`TERMINAL_BUSY_MIN` = 15 minutes: one foreground Bash call can be silent for 10, the rest is margin. After that the
+driver nudges. Only transcript writes hold back the stall alarm's clock. `CIMCIME_TERMINAL_BUSY_MIN` or
+`[continuity] terminal_busy_min` changes the limit; an MCP call or a script that is legitimately silent for longer needs it.
+
+## Addendum 2026-12-22: no nudge through live background work
+
+A nudge restarts claude and kills its background commands and agents; 26 of the 180 nudges since 11-29 did, among
+them Medici test gates. The driver now looks for that work first (`background.py`). Most of it was started by
+subagents, which the main transcript does not show, so the evidence is the processes under claude, this session's
+unfinished subagent transcripts, and progress between two passes (1 s of CPU, or a task output file that grew).
+
+| Evidence | Log reason | Nudge |
+|---|---|---|
+| progress | `background-working` | 2.5 h after the main session's own last turn |
+| command or unfinished agent, no progress | `background-quiet` | 45 min after the last progress |
+| the same, 45 min silent, no earlier sample | `background-measuring` | next pass, unless there is progress |
+| processes unreadable | `background-unknown` | like `background-quiet` |
+| none: finished with an unhandled result, or left over from an earlier session | `due-work` | as before |
+
+- **The 2.5 h clock reads the main session only**: its last `user` or `assistant` record. Subagent writes, and events
+  queued in the file of a hung turn, no longer renew the hold. A main session that rightly waits for agents looks the
+  same as a hung one; 11-05..12-22 it did so for 88 min at most (112 with a silent command), and the longest completed
+  agent run was 135 min. A forgotten server costs the same 2.5 h, because nothing tells it from a long gate.
+- **Owner message:** 30 min, when message and main session are both that old. If the session wrote after the message
+  came: 45 min after the message, once the session has been silent for 15. The watchdog's restart for an unanswered
+  message (15 min) follows the same rule; without background work it is unchanged. The owner is still told at 10 min.
+- **A gap in the message ids** is not a waiting message: the watchdog reports it and restarts nothing.
+- After a limit the nudge line shows `background=given-up:...` with what was still there.
+- 45 minutes: the longest useful wait without visible progress was 39. The gaps of 75-344 minutes were nearly all hung
+  `find ~` commands and forgotten wait loops. A planned longer `sleep` or remote wait is still cut off.
+- CPU includes children that already finished (macOS), so a gate of many short processes is progress. After a longer
+  gap between passes the 1 s grows with the gap.
+- The stall alarm's clock starts after 90 silent minutes, so the owner hears at about 2 h that due work waits. It also
+  fires when the same item has waited 4 h behind background work while the main session was alive.
+- The clocks are wall-clock time, so they also run while the Mac sleeps.
+- Rotation only reports while the driver holds for background work.
+- On Linux only the transcripts are read, not the processes.

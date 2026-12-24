@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from cimcime.message_log import DEFAULT_MESSAGE_LOG_PATH
+from cimcime.message_log import DEFAULT_MESSAGE_LOG_PATH, raw_rows
 
 DEFAULT_MEMORY_PATH = DEFAULT_MESSAGE_LOG_PATH.parent / "memory.db"
 MEMORY_ENV_VAR = "CIMCIME_MEMORY_DB"
@@ -390,11 +390,12 @@ class Memory:
         try:
             tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "messages" in tables:
+                raw = raw_rows(src, self._now())
                 for row_id, direction, sent_at, text in src.execute(
                     "SELECT id, direction, sent_at, text FROM messages ORDER BY id"
                 ):
                     at = _utc(sent_at)
-                    if at >= cutoff and text.strip():
+                    if at >= cutoff and text.strip() and row_id not in raw:
                         trust = "owner" if direction == "inbound" else "agent"
                         added += self._add_chunk(_message_scope(text), "messages", str(row_id), at, text, trust)
             if "decisions" in tables:
@@ -917,7 +918,7 @@ def feed(memory_path: Path, source: Path, now: Callable[[], datetime] | None = N
 
 def index_lag(memory_path: Path, source: Path, now: datetime | None = None) -> IndexLag:
     """How far the index is behind the message log. Read-only on both databases. Rows that index() skips
-    on purpose (blank text, older than RETENTION_DAYS) are never counted as behind."""
+    on purpose (blank text, raw arrivals, older than RETENTION_DAYS) are never counted as behind."""
     now = now or datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=RETENTION_DAYS)).astimezone(timezone.utc).isoformat()
     src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
@@ -925,8 +926,9 @@ def index_lag(memory_path: Path, source: Path, now: datetime | None = None) -> I
         tables = {r[0] for r in src.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         rows: list[tuple[str, str, str]] = []
         if "messages" in tables:
+            raw = raw_rows(src, now)
             rows += [("messages", str(i), _utc(at)) for i, at, text in
-                     src.execute("SELECT id, sent_at, text FROM messages") if text.strip()]
+                     src.execute("SELECT id, sent_at, text FROM messages") if text.strip() and i not in raw]
         if "decisions" in tables:
             rows += [("decisions", str(i), _utc(at)) for i, at in src.execute("SELECT id, decided_at FROM decisions")]
     finally:

@@ -1,9 +1,12 @@
 # Windows setup, guided by Claude
 
-This guide sets up Cimcime on Windows 10 or 11 for someone who is not a developer. It is written
+This guide sets up Cimcime on Windows 10 (version 1809 or newer) or 11 for someone who is not a developer. It is written
 **for Claude Code to follow together with the user**, one step at a time, and people can read it too.
 
-How a new user starts (also at the top of the README's Windows section):
+**Not yet tried on a real Windows computer.** We have no record of anyone running the steps below on
+Windows, and the automated tests run only on macOS. If a step behaves differently, stop and report it.
+
+How a new user starts:
 
 1. Open **PowerShell** from the Start menu. A normal window, **not** "Run as Administrator".
 2. Install Git, then Claude Code, from their official sources. Claude Code itself runs without Git
@@ -12,7 +15,9 @@ How a new user starts (also at the top of the README's Windows section):
    winget install --id Git.Git -e --source winget
    irm https://claude.ai/install.ps1 | iex
    ```
-3. Close PowerShell, open a new window, type `claude` and sign in with your own Claude account.
+3. Close PowerShell, open a new window, type `claude --permission-mode manual` and sign in with your own
+   Claude account. The added words make Claude ask you before each command; newer versions of Claude
+   Code otherwise start in "auto" mode, where a program decides instead of you.
 4. Paste this sentence into Claude:
    > Set up Cimcime for me following https://raw.githubusercontent.com/barisdemirkap/cimcime/master/docs/WINDOWS-SETUP.md
 
@@ -27,6 +32,8 @@ Claude takes it from there.
 - **Ask before every install** and every change to the user's accounts (creating a GitHub repo,
   creating issues). Say what the program is, who publishes it, and the exact command. Install only
   after a clear "yes".
+- **Manual mode only.** If the session is in auto mode, ask the user to press `Shift+Tab` until the line
+  under the input box says `manual mode on`, before you run anything.
 - **Official sources only:** winget's own source (`--source winget`) with the exact IDs below, and
   Claude Code's official installer. No other download sites, no scripts from elsewhere.
 - **Never use Administrator.** Never run `Start-Process -Verb RunAs`, `runas`, or tell the user to open
@@ -61,7 +68,10 @@ cimcime doctor
 
 - `True` on the first line means the session is elevated: stop, ask the user to close everything and
   start again from a normal PowerShell.
-- If `cimcime doctor` already passes, skip to Step 6.
+- "not found" for `gh`, `uv` or `cimcime` is normal on a first install.
+- If `cimcime` is already installed, do not repeat Step 5: do Step 4 if doctor says `FAIL` for `gh auth`,
+  then go to Step 6. If doctor already shows the user's own repository as `state repository`, skip
+  `gh repo create` and `cimcime init` there.
 - If `winget` is missing, see Troubleshooting.
 
 ## Step 2. Install the missing tools (ask for each one)
@@ -77,7 +87,8 @@ Only for tools that Step 1 showed as missing. Ask about each one separately. Sug
 Run them with `powershell -NoProfile -Command "winget install ..."`. Windows may show a
 "Do you want to allow this app to make changes?" prompt for the installer itself (Git usually
 does). That is the installer asking, not Claude Code: it is fine to accept when the publisher shown
-is the expected one. Never reopen PowerShell as Administrator to avoid the prompt.
+is the expected one. If winget stops because it wants its terms accepted, do not accept them for the
+user: ask them to run the same `winget install` line in their own PowerShell window. Never reopen PowerShell as Administrator to avoid the prompt.
 
 ## Step 3. Restart so the new tools are found
 
@@ -85,7 +96,7 @@ New programs are only visible to windows opened after the install. Tell the user
 
 1. Type `/exit` to leave Claude.
 2. Close PowerShell, open a new (normal) PowerShell window.
-3. Type `claude --continue` and say "continue the Cimcime setup".
+3. Type `claude --permission-mode manual --continue` and say "continue the Cimcime setup".
 
 Then run `git --version`, `gh --version`, `uv --version` again.
 
@@ -119,6 +130,8 @@ If uv says it needs to download Python, that is expected (uv's own managed Pytho
 Store `python` is not used). If `cimcime` is not found afterwards, run `uv tool update-shell` and
 repeat Step 3.
 
+To update later: `git pull` in the clone, then `uv tool install --force "$HOME/cimcime"`.
+
 `install.ps1` in the clone does the same as Steps 2 and 5 **for people setting up without Claude**;
 Claude does not run it. They run it themselves in their own window, with Bypass for this one command
 only: `powershell -ExecutionPolicy Bypass -File "$HOME\cimcime\install.ps1"`.
@@ -136,8 +149,15 @@ cimcime init <user>/cimcime-state
 This step is required: without `cimcime init`, Cimcime falls back to the repository it was cloned
 from, which belongs to someone else.
 
-Optional, ask first because it creates about a hundred issues in that repository:
-`cimcime seed --dry-run`, show the summary, then `cimcime seed`.
+Then set the working mode, so that Cimcime only works when asked (this cannot be undone for this
+repository):
+
+```sh
+cimcime set-phase runtime
+```
+
+`cimcime seed` (about a hundred study-topic issues) is not needed. It also does not work with the
+installed command; it only runs inside the code folder as `uv run cimcime seed`.
 
 ## Step 7. Check everything
 
@@ -146,7 +166,8 @@ cimcime doctor
 ```
 
 Explain each FAIL in plain words and fix it. WARN lines are optional extras (approval hook,
-always-on service, backups); say what each is in one line and that they can be skipped for now.
+model hook, model aliases, backup); say what each is in one line and that they can be skipped for now. One is not optional: `state repository` must be `ok` and show the user's own
+repository. If it does not, repeat `cimcime init` from Step 6.
 
 ## Step 8. Start Cimcime
 
@@ -154,15 +175,16 @@ Tell the user how to start it from now on, in a normal PowerShell window:
 
 ```powershell
 cd $HOME\cimcime
-claude --agent cimcime
+claude --permission-mode manual --agent cimcime
 ```
 
 Tell them, briefly:
 
-- Claude Code asks before running commands or changing files. Read the question; choose "Yes" for one
+- Started this way, Claude Code asks before running commands or changing files. Read the question; choose "Yes" for one
   time. Use "don't ask again" only for things that clearly only read information.
-- In its first phase Cimcime researches about a hundred topics on its own. That uses the user's
-  Claude plan limits. Press `Esc` to interrupt at any time.
+- Cimcime only works when asked. Work uses the user's Claude plan limits. Press `Esc` to interrupt
+  at any time.
+- At the first start, say: "I am a new user, not the original author. Answer me in English."
 - Permissions and safety are explained in [PERMISSIONS.md](PERMISSIONS.md).
 - Not recommended for a first install: `cimcime service install` (always-on mode) and the Telegram bridge.
 
@@ -171,6 +193,9 @@ Tell them, briefly:
 **"is not recognized as the name of a cmdlet" right after installing something.** The window was
 opened before the install. Close PowerShell, open a new one (Step 3). If it still fails for `cimcime`,
 run `uv tool update-shell` and reopen.
+
+**`claude` is still not found in a new window.** Follow Anthropic's own page, section "command not found":
+https://code.claude.com/docs/en/troubleshoot-install.md#command-not-found-claude-after-installation
 
 **winget is missing.** Install or update "App Installer" from the Microsoft Store (publisher:
 Microsoft Corporation), then reopen PowerShell. On a managed work laptop winget may be blocked;

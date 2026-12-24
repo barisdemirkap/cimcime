@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -18,25 +19,30 @@ class Check:
     required: bool = True
 
 
-def _version(cmd: list[str]) -> str:
+def _version(cmd: list[str]) -> tuple[bool, str]:
+    """(did not report an error, first line it printed)."""
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        return (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr).strip() else ""
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return True, ""
+    lines = (out.stdout or out.stderr).strip().splitlines()
+    return out.returncode == 0, lines[0] if lines else ""
 
 
 def _tool_check(binary: str, version_args: list[str], hint: str, required: bool = True) -> Check:
     path = shutil.which(binary)
     if not path:
         return Check(binary, False, f"not found on PATH. {hint}", required)
-    return Check(binary, True, _version([path, *version_args]) or path, required)
+    ran, said = _version([path, *version_args])
+    if not ran:  # e.g. /usr/bin/git on a Mac without Apple's command line tools
+        return Check(binary, False, f"{path} does not run{f' ({said})' if said else ''}. {hint}", required)
+    return Check(binary, True, said or path, required)
 
 
 def run_checks() -> list[Check]:
     checks = [
         Check("python", sys.version_info >= (3, 11), sys.version.split()[0] + " (need >= 3.11)"),
-        _tool_check("git", ["--version"], "Install from https://git-scm.com"),
+        _tool_check("git", ["--version"], "Install from https://git-scm.com (macOS: `xcode-select --install`)"),
         _tool_check("gh", ["--version"], "Install from https://cli.github.com, then `gh auth login`"),
         _tool_check("claude", ["--version"], "Install Claude Code: https://claude.com/claude-code"),
         _tool_check("uv", ["--version"], "Optional: https://docs.astral.sh/uv", required=False),
@@ -47,6 +53,7 @@ def run_checks() -> list[Check]:
         except (OSError, subprocess.SubprocessError):
             ok = False
         checks.append(Check("gh auth", ok, "logged in" if ok else "run `gh auth login`"))
+    checks.append(state_repo_check())
     checks.append(approval_hook_check())
     checks.append(model_hook_check())
     checks.append(model_alias_check())
@@ -72,6 +79,23 @@ def run_checks() -> list[Check]:
     return checks
 
 
+def state_repo_check() -> Check:
+    """Which repository gets Cimcime's issues? Without `cimcime init` it is the origin of the current folder: in a
+    downloaded copy that is the author's repository. Warn only: a checkout of one's own may rely on the origin."""
+    from cimcime.config import REPO_ENV_VAR, _repo_from_git_remote, load_config
+
+    fix = "run `cimcime init <your GitHub name>/cimcime-state`"
+    try:
+        repo = os.environ.get(REPO_ENV_VAR) or load_config().get("repo")
+    except (OSError, ValueError) as exc:
+        return Check("state repository", False, f"config unreadable ({type(exc).__name__}): {fix} --force", required=False)
+    if repo:
+        return Check("state repository", True, str(repo), required=False)
+    origin = _repo_from_git_remote()
+    where = f"this folder's origin {origin} would be used" if origin else "no repository is configured"
+    return Check("state repository", False, f"not chosen, {where}: {fix}", required=False)
+
+
 def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
     """Is the ADR-0016 approval-gate hook wired into a Claude Code settings file? (warn only: installing is the owner's step)"""
     home, cwd = home or Path.home(), cwd or Path.cwd()
@@ -93,21 +117,40 @@ def approval_hook_check(home: Path | None = None, cwd: Path | None = None) -> Ch
     )
 
 
+CHECKOUT = Path(__file__).resolve().parents[2]
+
+
 def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check:
     """Is the Agent model hook (model_hook.py, PreToolUse on `Agent`) registered in a Claude Code settings file?
     Without it the `[kind complexity risk]` tag is ignored and no model is picked. Hooks are not shipped in the
     checked-in .claude/settings.json (python3 is a Store stub on Windows); the block lives in
-    .claude/settings.owner.example.json and is copied into .claude/settings.local.json."""
+    .claude/settings.owner.example.json and is copied into .claude/settings.local.json. A registered hook must also
+    start on a minimal PATH, as headless runs have, and have logged no failure in the last day: from 14 to 22
+    December 2026 it was registered, failed on every headless call and nobody was told.
+    Only a command from the user's own settings or from Cimcime's own checkout is run: the current folder may be
+    somebody else's project, and what its settings file says is not to be executed by a check."""
     home, cwd = home or Path.home(), cwd or Path.cwd()
+    own_checkout = cwd.resolve() == CHECKOUT
+    not_tried = None
     for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", home / ".claude" / "settings.json"):
         try:
             for entry in json.loads(path.read_text()).get("hooks", {}).get("PreToolUse", []):
-                if str(entry.get("matcher", "")) == "Agent" and any(
-                    "model_hook" in str(h.get("command", "")) for h in entry.get("hooks", [])
-                ):
-                    return Check("agent model hook", True, f"registered in {path}", required=False)
+                commands = [str(h.get("command", "")) for h in entry.get("hooks", [])]
+                command = next((c for c in commands if "model_hook" in c or "model-hook" in c), None)
+                if str(entry.get("matcher", "")) == "Agent" and command:
+                    if not own_checkout and path != home / ".claude" / "settings.json":
+                        not_tried = not_tried or path
+                        continue
+                    problem = (model_hook_start_problem(command, home, cwd if own_checkout else home)
+                               or model_hook_recent_failure())
+                    detail = f"registered in {path}" + (f", but {problem}. See docs/model-selector.md" if problem else "")
+                    return Check("agent model hook", not problem, detail, required=False)
         except (OSError, ValueError, AttributeError, TypeError):
             continue
+    if not_tried:
+        problem = model_hook_recent_failure()
+        return Check("agent model hook", False, f"registered in {not_tried}, but not tried: doctor runs only commands from "
+                     "~/.claude/settings.json or Cimcime's own checkout" + (f"; {problem}" if problem else ""), required=False)
     return Check(
         "agent model hook",
         False,
@@ -115,6 +158,44 @@ def model_hook_check(home: Path | None = None, cwd: Path | None = None) -> Check
         ".claude/settings.owner.example.json into .claude/settings.local.json",
         required=False,
     )
+
+
+def model_hook_start_problem(command: str, home: Path, project: Path) -> str | None:
+    """Run the registered command as a headless run would, with an event it ignores. None when it works, or when it
+    cannot be tried here (no `sh`: Windows without Git Bash)."""
+    sh = shutil.which("sh")
+    if not sh:
+        return None
+    path = "/usr/bin:/bin" if os.name == "posix" else os.environ.get("PATH", "")
+    env = {**os.environ, "PATH": path, "HOME": str(home), "CLAUDE_PROJECT_DIR": str(project)}
+    try:
+        res = subprocess.run([sh, "-c", command], input='{"tool_name": "doctor"}', capture_output=True, text=True,
+                             timeout=30, env=env, cwd=project)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"it does not run ({type(exc).__name__})"
+    if res.returncode == 0 and not res.stdout.strip():
+        return None
+    last = (res.stderr.strip().splitlines() or [f"exit code {res.returncode}"])[-1]
+    return f"it does not start with PATH={path}: {last[:200]}"
+
+
+def model_hook_recent_failure(now: datetime | None = None) -> str | None:
+    """Failures the hook logged in the last 24 hours."""
+    from cimcime.model_hook import error_log
+
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=1)).isoformat()
+    recent = []
+    try:
+        for line in error_log().read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                row = json.loads(line)
+                if row["at"] >= since:
+                    recent.append(row["detail"])
+            except (ValueError, KeyError, TypeError):
+                continue
+    except OSError:
+        return None
+    return f"it failed {len(recent)} time(s) in the last 24 hours, last: {recent[-1]}" if recent else None
 
 
 def model_alias_check(home: Path | None = None, cwd: Path | None = None) -> Check:
@@ -362,6 +443,8 @@ def data_protection_checks(home: Path | None = None, platform: str | None = None
         except (OSError, subprocess.SubprocessError):
             on = False
         out.append(Check("disk encryption", on, "LUKS volume found" if on else "no LUKS/crypt volume detected: enable full-disk encryption", required=False))
+    if platform == "win32":  # no POSIX permission bits: every file would look open to everybody
+        return out
     for rel in (".claude/channels/telegram/messages.db", ".config/alfred/alfred.db", ".local/state/cimcime"):
         c = _private_perms_check(home / rel)
         if c:

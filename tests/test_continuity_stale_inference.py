@@ -20,55 +20,57 @@ def stale(five, week, r5=PAST, r7=LATER, age=9999):
 
 
 @pytest.mark.parametrize("usage, expected", [
-    (stale(97, 40, r5=PAST), ("normal", None)),                      # five-hour at limit, reset since
-    (stale(97, 40, r5=FUTURE), ("defer", FUTURE)),                    # five-hour at limit, not reset yet
-    (stale(10, 96, r7=PAST), ("normal", None)),                       # weekly at limit, reset since
-    (stale(10, 96, r5=FUTURE, r7=LATER), ("defer", LATER)),           # weekly at limit, not reset
-    (stale(97, 96, r5=FUTURE, r7=LATER), ("defer", LATER)),           # both at limit: wait for the later reset
-    (stale(97, 96, r5=PAST, r7=LATER), ("defer", LATER)),             # five-hour reset, weekly still at limit
-    (stale(97, 96, r5=PAST, r7=PAST), ("normal", None)),              # both reset
+    (stale(99, 40, r5=PAST), ("normal", None)),                      # five-hour at limit, reset since
+    (stale(99, 40, r5=FUTURE), ("defer", FUTURE)),                    # five-hour at limit, not reset yet
+    (stale(10, 98, r7=PAST), ("normal", None)),                       # weekly at limit, reset since
+    (stale(10, 98, r5=FUTURE, r7=LATER), ("defer", LATER)),           # weekly at limit, not reset
+    (stale(99, 98, r5=FUTURE, r7=LATER), ("defer", LATER)),           # both at limit: wait for the later reset
+    (stale(99, 98, r5=PAST, r7=LATER), ("defer", LATER)),             # five-hour reset, weekly still at limit
+    (stale(99, 98, r5=PAST, r7=PAST), ("normal", None)),              # both reset
     (stale(10, 20, r5=PAST, r7=LATER), ("normal", None)),             # below thresholds
     (stale(10, 20, r5=FUTURE, r7=LATER), ("normal", None)),           # below thresholds, not reset: idle, no growth
     (stale(88, 20, r5=FUTURE), ("stale", None)),                      # watch level, not reset: today's behaviour
     (stale(10, 88, r7=LATER), ("stale", None)),                       # weekly at watch level, not reset
     (stale(88, 20, r5=PAST), ("normal", None)),                       # watch level, reset since
-    (stale(97, 40, r5="garbage"), ("stale", None)),
-    (stale(97, 40, r5=None), ("stale", None)),
+    (stale(99, 40, r5="garbage"), ("stale", None)),
+    (stale(99, 40, r5=None), ("stale", None)),
     (stale(10, 20, r7=float("nan")), ("stale", None)),
     (stale(10, 20, r7=-5), ("stale", None)),
     (stale("x", 20), ("stale", None)),
-    ({**stale(97, 40), "_resets_at": {}}, ("stale", None)),           # usage.json source: no reset times
+    ({**stale(99, 40), "_resets_at": {}}, ("stale", None)),           # usage.json source: no reset times
     ({"verdict": "unknown", "reason": "no usage data"}, ("stale", None)),
     # boundaries (review F5)
-    (stale(95, 40, r5=FUTURE), ("defer", FUTURE)),                    # exactly DEFER_PCT defers
-    (stale(94.9, 40, r5=FUTURE), ("stale", None)),                    # just under DEFER_PCT, at watch level
+    (stale(98, 40, r5=FUTURE), ("defer", FUTURE)),                    # exactly DEFER_PCT defers
+    (stale(97.9, 40, r5=FUTURE), ("stale", None)),                    # just under DEFER_PCT, at watch level
+    (stale(10, 98, r7=LATER), ("defer", LATER)),                      # weekly: exactly DEFER_PCT defers
+    (stale(10, 97.9, r7=LATER), ("stale", None)),                     # weekly: just under DEFER_PCT
     (stale(85, 40, r5=FUTURE), ("stale", None)),                      # exactly WATCH_PCT is watch level
     (stale(84.9, 40, r5=FUTURE), ("normal", None)),                   # just under WATCH_PCT
-    (stale(97, 40, r5=NOW), ("normal", None)),                        # reset == now counts as reset
-    (stale(97, 40, r5=NOW + 0.5), ("defer", NOW + 0.5)),
+    (stale(99, 40, r5=NOW), ("normal", None)),                        # reset == now counts as reset
+    (stale(99, 40, r5=NOW + 0.5), ("defer", NOW + 0.5)),
     # implausible reset times make the window unusable (review F1)
-    (stale(97, 40, r5=MS_EPOCH), ("stale", None)),                    # epoch in milliseconds
-    (stale(97, 40, r5=1e18), ("stale", None)),
-    (stale(97, 40, r5=YEAR_2200), ("stale", None)),
-    (stale(97, 40, r5=NOW + 9 * 86400), ("stale", None)),             # five-hour reset 9 days ahead
-    (stale(97, 40, r5=NOW + 5.5 * 3600), ("defer", NOW + 5.5 * 3600)),  # five-hour: window + slack is still ok
-    (stale(97, 40, r5=NOW + 5.5 * 3600 + 1), ("stale", None)),
-    (stale(10, 96, r7=NOW + 7 * 86400 + 6 * 3600), ("defer", NOW + 7 * 86400 + 6 * 3600)),
-    (stale(10, 96, r7=NOW + 7 * 86400 + 6 * 3600 + 1), ("stale", None)),
+    (stale(99, 40, r5=MS_EPOCH), ("stale", None)),                    # epoch in milliseconds
+    (stale(99, 40, r5=1e18), ("stale", None)),
+    (stale(99, 40, r5=YEAR_2200), ("stale", None)),
+    (stale(99, 40, r5=NOW + 9 * 86400), ("stale", None)),             # five-hour reset 9 days ahead
+    (stale(99, 40, r5=NOW + 5.5 * 3600), ("defer", NOW + 5.5 * 3600)),  # five-hour: window + slack is still ok
+    (stale(99, 40, r5=NOW + 5.5 * 3600 + 1), ("stale", None)),
+    (stale(10, 98, r7=NOW + 7 * 86400 + 6 * 3600), ("defer", NOW + 7 * 86400 + 6 * 3600)),
+    (stale(10, 98, r7=NOW + 7 * 86400 + 6 * 3600 + 1), ("stale", None)),
     (stale(10, 20, r7=MS_EPOCH), ("stale", None)),                    # garbage even on a low window
     # reading age bound (review F4)
     (stale(10, 20, r5=FUTURE, age=5 * 3600), ("normal", None)),
     (stale(10, 20, r5=FUTURE, age=5 * 3600 + 1), ("stale", None)),
-    (stale(97, 40, r5=PAST, age=30 * 86400), ("stale", None)),        # old reading: no inference even if reset
-    (stale(10, 96, r5=FUTURE, r7=FUTURE, age=30 * 86400), ("stale", None)),
-    ({k: v for k, v in stale(97, 40).items() if k != "age_s"}, ("stale", None)),
-    (stale(97, 40, age="9999"), ("stale", None)),
+    (stale(99, 40, r5=PAST, age=30 * 86400), ("stale", None)),        # old reading: no inference even if reset
+    (stale(10, 98, r5=FUTURE, r7=FUTURE, age=30 * 86400), ("stale", None)),
+    ({k: v for k, v in stale(99, 40).items() if k != "age_s"}, ("stale", None)),
+    (stale(99, 40, age="9999"), ("stale", None)),
     # reset time before the reading is impossible (PR #199 review R2 L2)
-    (stale(97, 96, r5=3600, r7=600000, age=1200), ("stale", None)),  # seconds-until-reset, not an epoch
-    (stale(97, 40, r5=NOW - 1200 - 2 * 86400, age=1200), ("stale", None)),  # reset two days before the reading
+    (stale(99, 98, r5=3600, r7=600000, age=1200), ("stale", None)),  # seconds-until-reset, not an epoch
+    (stale(99, 40, r5=NOW - 1200 - 2 * 86400, age=1200), ("stale", None)),  # reset two days before the reading
     (stale(10, 20, r7=NOW - 1200 - 2 * 86400, age=1200), ("stale", None)),  # even on a low window
-    (stale(97, 40, r5=NOW - 1200 - 300, age=1200), ("normal", None)),  # exactly at the slack: still accepted
-    (stale(97, 40, r5=NOW - 1200 - 301, age=1200), ("stale", None)),
+    (stale(99, 40, r5=NOW - 1200 - 300, age=1200), ("normal", None)),  # exactly at the slack: still accepted
+    (stale(99, 40, r5=NOW - 1200 - 301, age=1200), ("stale", None)),
 ])
 def test_infer_stale_verdict(usage, expected):
     assert infer_stale_verdict(usage, NOW) == expected
@@ -104,7 +106,7 @@ def env(tmp_path):
 
 
 def test_decide_inferred_normal_uses_idle_min(env):
-    env.usage = stale(97, 40, r5=PAST)
+    env.usage = stale(99, 40, r5=PAST)
     env.idle_min = IDLE_MIN + 1
     line = env.go()
     assert "decision=nudge" in line and "usage_inferred=normal" in line and env.restarts == 1
@@ -118,7 +120,7 @@ def test_decide_inferred_normal_still_respects_busy(env):
 
 
 def test_decide_inferred_defer_skips_and_never_writes_the_queue(env):
-    env.usage = stale(97, 40, r5=FUTURE)
+    env.usage = stale(99, 40, r5=FUTURE)
     env.idle_min = STALE_USAGE_IDLE_MIN + 5
     before = env.q.list()
     line = env.go()
@@ -141,7 +143,7 @@ class Alarm:
 
 def test_no_stall_alarm_while_a_stale_reading_infers_defer(env):
     env.q.add("old", now=NOW - 7200, not_before=NOW - 3 * 3600)  # due for 3 h, far past STALL_AFTER_S
-    env.usage = stale(97, 40, r5=FUTURE)
+    env.usage = stale(99, 40, r5=FUTURE)
     a = Alarm()
     for k in range(3):
         line = continuity.run_once(env.dir, NOW + k * 300, unanswered=lambda: None, activity_files=lambda: [],
@@ -154,7 +156,7 @@ def test_no_stall_alarm_while_a_stale_reading_infers_defer(env):
 def test_stall_alarm_still_fires_for_an_inferred_stale_reading(env):
     """Control for the test above: the exemption is only for an inferred defer."""
     env.q.add("old", now=NOW - 7200, not_before=NOW - 3 * 3600)
-    env.usage = stale(97, 40, r5=MS_EPOCH)  # unusable reset: inferred stale, session not idle long enough
+    env.usage = stale(99, 40, r5=MS_EPOCH)  # unusable reset: inferred stale, session not idle long enough
     env.idle_min = IDLE_MIN + 5
     a = Alarm()
     act = env.tmp / "act.out"
@@ -169,14 +171,14 @@ def test_stall_alarm_still_fires_for_an_inferred_stale_reading(env):
 
 @pytest.mark.parametrize("r5", [MS_EPOCH, 1e18, YEAR_2200, NOW + 9 * 86400])
 def test_decide_implausible_reset_never_parks_the_queue_or_crashes(env, r5):
-    env.usage = stale(97, 40, r5=r5)
+    env.usage = stale(99, 40, r5=r5)
     env.idle_min = STALE_USAGE_IDLE_MIN + 5
     line = env.go()
     assert "usage_inferred=stale" in line and "decision=nudge" in line
     assert all(i.get("not_before") is None or i["not_before"] < NOW for i in env.q.list())
 
 
-def _fresh_defer(five=97, week=40, r5=None, r7=None):
+def _fresh_defer(five=99, week=40, r5=None, r7=None):
     return {"verdict": "defer", "five_hour": five, "seven_day": week, "resets_at": {"five_hour": r5, "seven_day": r7}}
 
 
@@ -188,8 +190,8 @@ def _fresh_defer(five=97, week=40, r5=None, r7=None):
     (_fresh_defer(r5=NOW + 9 * 86400), NOW + continuity.DEFER_FALLBACK_S),  # five-hour reset 9 days ahead
     (_fresh_defer(r5=float("inf")), NOW + continuity.DEFER_FALLBACK_S),
     (_fresh_defer(r5=NOW), NOW + continuity.DEFER_FALLBACK_S),
-    (_fresh_defer(five=10, week=96, r7=NOW + 6 * 86400), NOW + 6 * 86400),
-    (_fresh_defer(five=10, week=96, r7=NOW + 9 * 86400), NOW + continuity.DEFER_FALLBACK_S),
+    (_fresh_defer(five=10, week=98, r7=NOW + 6 * 86400), NOW + 6 * 86400),
+    (_fresh_defer(five=10, week=98, r7=NOW + 9 * 86400), NOW + continuity.DEFER_FALLBACK_S),
 ])
 def test_defer_until_from_ignores_implausible_resets(usage, expected):
     assert continuity.defer_until_from(usage, NOW) == expected
@@ -203,7 +205,7 @@ def test_fresh_defer_with_ms_epoch_reset_parks_30_minutes_and_logs(env):
 
 
 def test_decide_inferred_stale_keeps_the_30_minute_wait(env):
-    env.usage = stale(97, 40, r5="garbage")
+    env.usage = stale(99, 40, r5="garbage")
     env.idle_min = IDLE_MIN + 5
     line = env.go()
     assert "reason=usage-unknown idle_min=15" in line and "usage_inferred=stale" in line and env.restarts == 0
@@ -214,7 +216,7 @@ def test_decide_inferred_stale_keeps_the_30_minute_wait(env):
 def _write_stale_statusline(d, r5, r7):
     d.mkdir(parents=True, exist_ok=True)
     (d / "statusline.json").write_text(json.dumps({"captured_at": NOW - 3600, "data": {"rate_limits": {
-        "five_hour": {"used_percentage": 97, "resets_at": r5}, "seven_day": {"used_percentage": 40, "resets_at": r7}}}}))
+        "five_hour": {"used_percentage": 98, "resets_at": r5}, "seven_day": {"used_percentage": 40, "resets_at": r7}}}}))
 
 
 def test_check_carries_last_reset_times_only_under_the_internal_key(tmp_path):

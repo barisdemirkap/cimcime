@@ -2,7 +2,7 @@
 
 Picks a model alias (`haiku`, `sonnet`, `opus`, `fable`) plus a reason string for a task.
 Code: `src/cimcime/model_selector.py` (pure, stdlib only, no Cimcime imports, so Medici's
-router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V] [--built-by M]`
+router can lift it unchanged). CLI: `cimcime model-select KIND [--complexity C] [--risk R] [--verdict V] [--built-by M] [--written]`
 (prints JSON; exit 1 when refused, exit 2 with `{"error": ...}` on invalid input; verdict defaults to the live
 `usage-check` verdict, and to `unknown` when that is missing or unrecognised).
 
@@ -27,6 +27,7 @@ shows up as `agent/claude-opus-5-6` with no change.
 - verdict: normal, watch, defer, stop_dev, unknown. Invalid values raise ValueError.
 - built_by (optional): the model that built the work under review. `self_review` defaults it to opus,
   because the Cimcime session runs on Opus (owner m2334).
+- written (optional): the job's output is a written result. Needed for fable, see "Fable only for a written result".
 
 ## Output
 `Selection(model, reason, refused)`. `model` is None when refused.
@@ -43,13 +44,13 @@ refused (a refusal still prints the whole object). Every CLI call appends one li
 2. Pinned kinds: stop_dev refuses anything but complexity low (e.g. the translator); defer/stop_dev refuse
    high/very_high and cap the rest at haiku; normal uses the pinned model; watch/unknown step down one tier
    (fable -> opus -> sonnet -> haiku).
-3. Fable kinds: normal -> fable; watch/unknown -> opus (never lower); defer/stop_dev -> refused.
+3. Fable kinds: normal -> fable if the job is a written result (next section), else opus; watch/unknown -> opus (never lower); defer/stop_dev -> refused.
 4. stop_dev (owner msg 975, no new dev agents): every table kind except translation/lookup/formatting is refused.
 5. defer/stop_dev: complexity high/very_high is refused; low/med is capped at haiku.
 6. Base tier by kind: haiku for translation/lookup/formatting, sonnet for edit/tests, opus for planning/review/security.
 7. Bump one tier (cap opus) if complexity is high/very_high or risk is high. Applied once.
 8. watch or unknown: downgrade one tier (floor haiku); fable never. The reason says which verdict.
-9. normal, complexity very_high, tier already opus: fable.
+9. normal, complexity very_high, tier already opus: fable if the job is a written result, else opus.
 10. Reviewer is not the builder: if the result equals built_by, move to the adjacent tier (up first when normal,
     down first otherwise), never to fable outside normal and never below opus for Fable kinds; if no tier
     is left, refused. So self_review at watch is refused (opus built it, below opus is not allowed): queue it.
@@ -62,28 +63,127 @@ refused (a refusal still prints the whole object). Every CLI call appends one li
     off with a warning on stderr. Malformed transcript lines are skipped (`worker_cap.skipped`); if metering fails
     outright the cap is unknown (`used`/`reached` null, `error` set, warning on stderr) and nothing is refused.
 
-Examples: architecture/any/normal -> fable; same under watch -> opus; security/very_high/watch -> sonnet;
+Examples: architecture/any/normal -> opus, declared written -> fable; both under watch -> opus; security/very_high/watch -> sonnet;
 edit/low/low/normal -> sonnet; edit/high -> opus; review/normal/built_by opus -> fable; edit/stop_dev -> refused.
 
+## Fable only for a written result (owner 2026-12-22)
+
+Fable is for the short critical part of a job, a written decision; Opus or Sonnet build and test. The night of
+2026-12-22 (8 Fable jobs, 55.9M raw tokens) showed why:
+
+| Kind | Jobs | Raw tokens each | What the job did |
+|---|---|---|---|
+| architecture | 4 | 1.2M, 1.9M, 2.2M, 2.4M | read, then wrote one note |
+| architecture | 1 | 6.8M | wrote developer agents and skills |
+| complex_problem | 2 | 9.1M, 10.6M | design plus building, or checking claims and starting a pack |
+| design | 1 | 21.8M | design plus rendering and critic rounds |
+
+The hook sees only the title and the prompt, and guessing from prose is easy to get wrong, so the caller says it:
+**`written` as the last word of the tag**, `[architecture high high written] Title` (CLI: `--written`).
+
+- Without the word, a pick that would be fable is opus. Forgetting it may cost some quality on one job, never a large bill.
+  So `design` and `complex_problem` (3 of 3 were mixed) default to opus, with Fable on request; the same rule
+  covers `architecture`, `data_model`, `pinned:fable` and very_high planning/security.
+- `decision`, `review` and `self_review` name a written result by themselves and need no word; a pick with
+  `built_by` is a review too.
+- An untagged Agent call with `model: fable` is denied with the choices: declare it, split it, or use opus. It is
+  not silently turned into opus, because it can be the review of opus-built work. Use `[self_review c r]` for that.
+- The hook adds a short paragraph to the prompt of every Fable job: written result only, no build, test run,
+  render or wait; leave that work as a list for another job; and the token budget as a number of tool calls. A
+  wrong declaration therefore ends in a handoff, not in a 20M job. This is an instruction to the agent, not a lock.
+
+**Budget.** 2.5M raw tokens per Fable job (`[models] fable_job_budget`, env `CIMCIME_FABLE_JOB_BUDGET`, 0 = off).
+Passing it gives a WARNING line in `cimcime status` and `cimcime jobs`, and `over_budget: true` when the outcome is
+recorded. Nothing watches a running job: the warning appears the next time one of these commands runs, during
+the job at the earliest, and it never stops the job.
+
+## Job log (`cimcime jobs`)
+
+One row per dispatched subagent, from the transcripts Claude Code already writes: kind, complexity, risk, model
+actually used, raw tokens (cached re-reads and other), tool calls, peak context, duration, state, outcome.
+Stored in `<state dir>/jobs.db` (`CIMCIME_JOB_LOG` overrides) with the job title and no prompt or message text.
+
+    cimcime jobs [--days 7] [--json]               by kind and model, first-check success, warnings
+    cimcime jobs list [--kind K] [--model M]       one line per job
+    cimcime jobs outcome <agent id> accepted|reworked|failed
+
+- `outcome` is the result of the **first** independent check: accepted as delivered, reworked (needed fixes) or
+  failed (thrown away or redone). A later pass does not change it; `--force` corrects a typing mistake.
+- No recorded outcome is `unknown`. It is shown in its own column and is never part of the success rate.
+- A kind gets a warning when under 80% of its known outcomes are accepted, from 5 known outcomes on.
+- The log is updated when `cimcime jobs` or `cimcime status` runs, reading only changed transcripts (the first run
+  reads all of them). The Agent hook never opens it, so a broken log cannot stop a dispatch.
+- Only subagents of this project directory are counted: not the main session, `claude -p` runs or siblings. Jobs
+  dispatched without a tag are `untagged`. The duration of a job that was resumed includes the pause.
+
+Comparing Fable and Opus on the same decisions: `docs/agents/fable-ab-test.md` (prepared, not run).
+
 ## Limits
-- Static table; no cost, latency, or past-outcome feedback.
+- The picker is a static table: the job log informs people, it does not change picks by itself.
 - Watch downgrade is deliberately blunt: a high-risk security task under watch gets sonnet.
-- Fable is only reachable via opus-tier work; a very_high lookup gets sonnet, not fable.
+- Fable is only reachable via opus-tier work declared as a written result; a very_high lookup gets sonnet, not fable.
 - It recommends; callers enforce. Aliases are not mapped to concrete model IDs.
 - Board reviews do not call the CLI per dispatch: `cimcime council start` calls `select_model` once per dispatch (kind `pinned:<model>`) and once for the review as a whole (kind `review`, complexity `high`), ADR-0024.
 
-## Fable trial table (fill per task pair, same task run on opus vs fable)
-| Task | Model | Quality (1-5, blind) | Usage (% of 5h window) | Time (min) |
-|---|---|---|---|---|
-| T1 | opus | | | |
-| T1 | fable | | | |
-| T2 | opus | | | |
-| T2 | fable | | | |
-| Verdict | keep / widen / narrow fable rule | | | |
+## Installing the Agent model hook, and what happens when it cannot run
+Register one `PreToolUse` command with matcher `Agent` in `.claude/settings.local.json` or `~/.claude/settings.json`
+(full block: `.claude/settings.owner.example.json`), then run `cimcime doctor`.
+
+| Setup | Command |
+|---|---|
+| macOS, Linux, a checkout | `python3 -I "$CLAUDE_PROJECT_DIR/src/cimcime/model_hook.py"` |
+| any system, installed with `uv tool install` (use this on Windows, where `python3` is a Store placeholder) | `"$HOME/.local/bin/cimcime" model-hook` |
+
+`uv tool dir --bin` prints the folder if it is not `~/.local/bin`; on Windows without Git Bash write
+`& "$env:USERPROFILE\.local\bin\cimcime.exe" model-hook`.
+
+**Which Python.** Cimcime needs 3.11, but a headless run (launchd, cron, `claude -p`) often has only macOS's
+`/usr/bin/python3`, which is 3.9. `model_hook.py` starts on any `python3` from 3.9 and runs itself again on the first
+Python 3.11 or newer it finds: the checkout's `.venv`, the `uv tool` install, PATH, `~/.local/bin`, `/opt/homebrew/bin`,
+`/usr/local/bin`, then the Pythons uv manages. The PATH of the run does not matter. This also covers the shims in
+Carmack and Leonardo, which call this file with their own `python3`.
+
+**When it cannot run, the Agent call goes ahead unchanged, and says so.** Blocking would stop every dispatch in every
+project because of a broken cost guard, so the hook stays fail-open. The price is that such a call skips the picker
+and the usage stop, so no failure is silent:
+
+- no Python 3.11+, a failed import or an internal error: the user gets a `systemMessage`, the calling agent gets the
+  same text as context, stderr gets a line, and `~/.local/state/cimcime/model-hook-errors.log` gets a row;
+- `cimcime doctor` warns when that log has a failure from the last 24 hours;
+- no usable `python3` at all, or a wrong path: the hook's own code never starts, so it cannot report. Claude Code
+  records a hook error in the transcript only (a missing file is exit 2, which blocks the call). `cimcime doctor`
+  therefore also runs the registered command with PATH `/usr/bin:/bin` and warns when it does not start. It runs only a
+  command from `~/.claude/settings.json` or, inside Cimcime's own checkout, from that checkout's settings; one registered
+  by another project is reported and not run. Run it after every change to the registration.
+
+To block instead, add `"onFailure": "block"` to the hook entry: it covers a hook that never starts.
+
+## Calls that keep their model: Carmack's topic-agent and spot-checker
+Carmack has its own dispatch gate (its ADR-0026): it picks the model of a `topic-agent` and of a `spot-checker`, so
+that no study is checked by the model that wrote it, and denies a call on another model. The Agent model hook
+therefore never changes their model: no step down and no haiku cap, at any usage verdict. The usage stop does apply.
+The picker is asked as for `[pinned:<model>]` with the complexity of the call's tag (default `med`), and when it refuses
+the call is denied: at `stop_dev` unless the complexity is `low`, and a `high` or `very_high` one from `defer` on or
+with an `unknown` verdict.
+
+`model_hook.gated_by_carmack` requires all of this; otherwise the picker runs as for any other call:
+
+- `subagent_type` is `topic-agent` or `spot-checker`;
+- the call asks for `sonnet` or `opus`, or names no model, and a `[pinned:<model>]` tag does not contradict `model`.
+  The tag may carry complexity, risk and `written` as usual (`[pinned:opus med low]`); a pinned tag that cannot be read
+  is refused. A full id of one of the two models, current or older (`claude-opus-5-5`), counts as its alias, and an
+  older one is still replaced by the alias;
+- the session's project (`CLAUDE_PROJECT_DIR`, set by Claude Code) contains `ops/topic-cap-hook.sh`,
+  `ops/topic_cap_hook.py` and `src/carmack/learner_model.py`, and its `.claude/settings.json` registers that hook for
+  `Agent` calls.
+
+Limit: this shows that the gate is installed, not that it ran. Hooks run in parallel, and Carmack's gate lets a call
+pass when it finds no Python 3.11 or newer; such a call then runs on the model it asked for. If Carmack renames one of
+these files or agents, the picker applies again: change both sides together.
 
 ## Decisions (owner m2278)
 
-Kind `decision` (and the other Fable kinds) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
+Kind `decision` (and the other Fable kinds, when declared `written`) bypasses the table: usage normal -> fable at any complexity; watch/unknown -> opus (never lower, fable disallowed); defer/stop_dev -> refused (decision deferred). Applies to Cimcime's significant decisions and board-style audits' synthesis step, not to routine work. The ADR-0001 gates are unaffected by which model decides.
 
 ## Fable on/off (owner m3198)
 `[models] fable = false` in cimcime.toml (env `CIMCIME_FABLE=on|off` overrides; absent = on, unreadable = off

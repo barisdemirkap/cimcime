@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import xml.dom.minidom as md
 from pathlib import Path
 
@@ -31,11 +32,12 @@ class Env:
         self.unanswered = None
         self.usage = NORMAL
         self.idle_min = 30
+        self.activity = "act.out"
         self.is_running = True
         self.tmp = tmp_path
 
     def go(self, now=NOW, **kw):
-        files = [] if self.idle_min is None else [_file(self.tmp, "act.out", self.idle_min)]
+        files = [] if self.idle_min is None else [_file(self.tmp, self.activity, self.idle_min)]
 
         def restart():
             self.restarts += 1
@@ -113,14 +115,14 @@ def test_usage_watch_allows(env):
 
 def test_usage_defer_sets_not_before_from_reset(env):
     reset = NOW + 7200
-    env.usage = {"verdict": "defer", "five_hour": 95, "seven_day": 10, "resets_at": {"five_hour": reset, "seven_day": NOW + 99999}}
+    env.usage = {"verdict": "defer", "five_hour": 98, "seven_day": 10, "resets_at": {"five_hour": reset, "seven_day": NOW + 99999}}
     assert "usage-defer" in env.go() and env.restarts == 0
     assert env.q.list()[0]["not_before"] == reset
     assert env.q.due(NOW) == [] and len(env.q.due(reset)) == 1
 
 
 def test_usage_defer_fallback_without_reset(env):
-    env.usage = {"verdict": "defer", "five_hour": 95, "seven_day": 10, "resets_at": {}}
+    env.usage = {"verdict": "defer", "five_hour": 98, "seven_day": 10, "resets_at": {}}
     env.go()
     assert env.q.list()[0]["not_before"] == NOW + continuity.DEFER_FALLBACK_S
 
@@ -209,7 +211,7 @@ def test_parse_when():
 
 
 def test_defer_until_from_picks_blocking_window():
-    u = {"five_hour": 10, "seven_day": 95, "resets_at": {"five_hour": NOW + 1, "seven_day": NOW + 5000}}
+    u = {"five_hour": 10, "seven_day": 98, "resets_at": {"five_hour": NOW + 1, "seven_day": NOW + 5000}}
     assert continuity.defer_until_from(u, NOW) == NOW + 5000
 
 
@@ -444,6 +446,7 @@ def test_no_stall_alarm_when_usage_rules_defer_work(stalled, verdict):
 def test_no_stall_alarm_when_paused_busy_unanswered_or_service_down(stalled):
     a = Alarm()
     stalled.idle_min = 2
+    stalled.activity = "act.jsonl"  # terminal output alone would not stop the clock (test_hung_turn.py)
     stalled.go(alarm=a)  # busy
     stalled.idle_min = 30
     stalled.unanswered = type("U", (), {"age_min": 1})()
@@ -718,7 +721,7 @@ def test_launchd_args_check_reads_what_launchd_reads_but_plistlib_refuses(tmp_pa
 
 def _pass(d, t, idle_min, alarm, usage=NORMAL, nudges=None):
     """One driver pass at time t with the session's newest activity idle_min ago."""
-    f = d.parent / "act.out"
+    f = d.parent / "act.jsonl"
     f.write_text("x")
     os.utime(f, (t - idle_min * 60, t - idle_min * 60))
     if nudges is not None:
@@ -860,6 +863,47 @@ def test_drill_skip_for_a_legitimate_reason_is_ok(tmp_path):
     WorkQueue(tmp_path / "state").add("work", now=NOW - 100)
     ok, detail = _drill(tmp_path, activity_files=lambda: [_file(tmp_path, "act.out", 2)])
     assert ok and detail == "decision=skip reason=busy"
+
+
+def test_drill_run_from_root_finds_the_installed_sessions_transcript(tmp_path, monkeypatch):
+    """launchd starts a job without WorkingDirectory in /: the session is found through its own unit."""
+    home, workdir = tmp_path / "home", tmp_path / "checkout"
+    projects = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
+    projects.mkdir(parents=True)
+    (projects / "session.jsonl").write_text("{}\n")
+    unit = tmp_path / "channel.plist"
+    unit.write_text("<?xml version='1.0'?><plist version='1.0'><!-- --agent cimcime --><dict>"
+                    f"<key>WorkingDirectory</key><string>{workdir}</string></dict></plist>")
+    monkeypatch.setattr(Path, "home", lambda: home)
+    # raising=False: on the code before the fix there is no unit lookup, and the drill must fail as blind
+    monkeypatch.setattr(continuity.rotation, "session_plist", lambda: unit, raising=False)
+    monkeypatch.delenv("CIMCIME_TRANSCRIPT_DIR")
+    monkeypatch.chdir("/")
+
+    ok, detail = _drill(tmp_path)
+
+    assert ok, detail
+    assert continuity._default_activity_files() == [projects / "session.jsonl"]
+    assert continuity.rotation.transcript_root() == projects
+
+
+@pytest.mark.parametrize("unit", [None, "not a plist", "<plist version='1.0'><dict/></plist>"])
+def test_session_workdir_falls_back_to_the_current_directory(tmp_path, monkeypatch, unit):
+    path = tmp_path / "channel.plist"
+    if unit is not None:
+        path.write_text(unit)
+    monkeypatch.setattr(continuity.rotation, "session_plist", lambda: path)
+    monkeypatch.chdir(tmp_path)
+    assert continuity.rotation.session_workdir() == Path.cwd()
+
+
+def test_session_workdir_reads_the_shipped_channel_template(tmp_path, monkeypatch):
+    """Its XML comments contain "--", which a plain plistlib.loads rejects."""
+    template = Path(__file__).parent.parent / "scripts" / "com.cimcime.telegram-channel.plist"
+    unit = tmp_path / "channel.plist"
+    unit.write_text(template.read_text(encoding="utf-8").replace("REPO_PATH", "/opt/checkout"), encoding="utf-8")
+    monkeypatch.setattr(continuity.rotation, "session_plist", lambda: unit)
+    assert continuity.rotation.session_workdir() == Path("/opt/checkout")
 
 
 def _template(name):

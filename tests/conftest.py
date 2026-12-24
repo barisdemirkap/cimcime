@@ -9,6 +9,22 @@ def _no_real_session_transcripts(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_session_unit(monkeypatch, tmp_path_factory):
+    """The installed session unit of this machine must not decide which directory a test looks in."""
+    from cimcime import rotation
+
+    path = tmp_path_factory.mktemp("no-unit") / "com.cimcime.telegram-channel.plist"
+    monkeypatch.setattr(rotation, "session_plist", lambda: path)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_owner_settings(monkeypatch):
+    """The config of the machine that runs the tests must not decide the language of a voice test."""
+    monkeypatch.setenv("CIMCIME_OWNER_LANGUAGE", "tr")
+    monkeypatch.setenv("CIMCIME_OWNER_TIMEZONE", "Europe/Istanbul")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_claude_refresh(monkeypatch):
     """Tests must never spawn a real `claude -p` turn."""
     from cimcime import usage_guard
@@ -28,6 +44,16 @@ def _no_real_telegram(monkeypatch):
     monkeypatch.setattr(watchdog, "read_token", lambda: None)
     monkeypatch.setattr(watchdog, "send_alert", forbidden)
     monkeypatch.setattr(watchdog, "api_ok", lambda token: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_service_shell(monkeypatch):
+    """The live channel service must not decide a watchdog test."""
+    from cimcime import startcheck
+
+    monkeypatch.setattr(startcheck, "sessionless_shell", lambda: None)
+    monkeypatch.setattr(startcheck, "session_age_s", lambda: None)
+    monkeypatch.setattr(startcheck, "job", lambda: None, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +95,13 @@ def _no_real_pick_log(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_job_log(monkeypatch, tmp_path_factory):
+    """`status` and `jobs` sync the per-job log; tests must not write the real one or read the real budget."""
+    monkeypatch.setenv("CIMCIME_JOB_LOG", str(tmp_path_factory.mktemp("jobs") / "jobs.db"))
+    monkeypatch.setenv("CIMCIME_FABLE_JOB_BUDGET", "2500000")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_delegation_log(monkeypatch, tmp_path_factory):
     """`model-select` also records each pick in the delegation log (ADR-0012); tests must not write the real one."""
     monkeypatch.setenv("CIMCIME_DELEGATION_LOG", str(tmp_path_factory.mktemp("deleg") / "delegations.db"))
@@ -82,3 +115,17 @@ def _profile_isolated(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("CIMCIME_PROFILE", raising=False)
     path = tmp_path_factory.mktemp("profile") / "profile.json"
     monkeypatch.setattr(config, "profile_state_path", lambda: path)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_channel_logs(monkeypatch, tmp_path_factory):
+    """The live session's terminal output must not decide a test."""
+    monkeypatch.setenv("CIMCIME_CHANNEL_LOG_DIR", str(tmp_path_factory.mktemp("channel-logs")))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_background_work(monkeypatch):
+    """Commands running under the live session must not decide a driver test."""
+    from cimcime import background
+
+    monkeypatch.setattr(background, "gather", lambda *a, **k: background.Evidence())

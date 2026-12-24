@@ -13,7 +13,7 @@ interactive Claude session running `git push`, which Claude Code's auto-mode cla
 
 - The push is fast-forward only, never forced: if the public repo has diverged the job fails
   loudly instead of overwriting anything.
-- `actions/checkout` runs with `persist-credentials: false`, otherwise its `GITHUB_TOKEN`
+- The checkout (a plain `git fetch` under `RUNNER_TEMP`) never stores its `GITHUB_TOKEN`: stored
   credentials take precedence over the PAT and the push is rejected (the first run failed this way).
 - The token is a fine-grained PAT scoped to `barisdemirkap/cimcime` with Contents read/write,
   valid for one year. Renew it before it expires, or publishing stops. The failure is visible

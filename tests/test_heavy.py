@@ -173,6 +173,23 @@ def test_killed_wrapper_and_dead_leader(gate):
     assert not alive(member)
 
 
+def test_orphan_on_another_unit_is_ended_too(gate):
+    for i in range(3):
+        gate.hold(str(i))
+    until(lambda: gate.up() == 3, "units 0 to 2 busy")
+    holder = gate.start("--", sys.executable, "-c", PY_SLEEP, gate.tmp / "orphan")
+    orphan = pid_in(gate.tmp / "orphan")
+    gate.pids.append(orphan)
+    assert (gate.state / "heavy-unit-3").read_text()
+    holder.kill()
+    holder.wait()
+    gate.release()
+    assert [done(p) for p in gate.procs[:3]] == [0] * 3
+    assert done(gate.start("--", "true")) == 0  # gets unit 0
+    assert not alive(orphan)
+    assert (gate.state / "heavy-unit-3").read_text() == ""
+
+
 def test_own_session_survives(gate):
     holder = orphan_job(gate, SPAWN.format(inner=PY_SLEEP, extra=",start_new_session=True", leader=PY_SLEEP))
     leader, member = pid_in(gate.tmp / "leader"), pid_in(gate.tmp / "member")
@@ -195,7 +212,9 @@ def test_reused_group_number_is_not_killed(gate):
                 json.dumps({"holder": 999999, "pgid": other.pid, "started": [old, old], "job": "x"}))
         assert done(gate.start("--", "true")) == 0
         assert other.poll() is None
-        assert any(r.get("event") == "not-killed" and r["pgid"] == other.pid for r in gate.log())
+        assert done(gate.start("--", "true")) == 0
+        # one record in four unit files, two later jobs: said once
+        assert [r["pgid"] for r in gate.log() if r.get("event") == "not-killed"] == [other.pid]
     finally:
         other.kill()
         other.wait()

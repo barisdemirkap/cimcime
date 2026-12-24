@@ -140,25 +140,37 @@ def _is_same_group(rec: dict, members: dict[int, float]) -> bool:
     return bool(out) and f"CIMCIME_HEAVY_JOB={rec['job']}" in out
 
 
-def _clear_orphans(fd: int) -> None:
-    """The unit is ours, so its last holder is gone. A record means that it did not end its job itself."""
+def _clear_orphans(fd: int, seen: dict[tuple, bool]) -> None:
+    """The unit is ours, so its last holder is gone. A record means that it did not end its job itself.
+    A job of several units left the same record in each: `seen` (record -> settled) deals with it once."""
     try:
         rec = json.loads(os.pread(fd, 4096, 0))
         pgid = rec["pgid"]
         if not isinstance(pgid, int) or pgid <= 1:
             return
+        key = (pgid, str(rec["job"]))
+        if key in seen:
+            if seen[key]:
+                os.ftruncate(fd, 0)
+            return
         members = _members(pgid)
         if members == {}:
+            os.ftruncate(fd, 0)
             return
         event = {"pgid": pgid, "holder": rec["holder"], "pids": sorted(members or [])}
         if members is None or pgid == os.getpgrp() or not _is_same_group(rec, members):
             _say(f"warning: process group {pgid} may be left from a killed job; not sure, so not ended")
             _log({"event": "not-killed", **event})
+            seen[key] = members is not None
+            if seen[key]:  # decided: without this every later job would say it again
+                os.ftruncate(fd, 0)
             return
     except (ValueError, KeyError, TypeError, IndexError):
         return  # empty (the normal case) or damaged: nothing to go by
     _say(f"ending process group {pgid}, left by a killed job")
-    ended = _end_group(pgid)
+    ended = seen[key] = _end_group(pgid)
+    if ended:
+        os.ftruncate(fd, 0)
     _log({"event": "ended-orphans" if ended else "orphans-still-alive", **event})
 
 
@@ -202,6 +214,22 @@ def _take(fds: list[int], want: int, stop: _Stop) -> list[int]:
             said = True
         time.sleep(POLL_S)
     return []
+
+
+def _sweep(fds: list[int], seen: dict[tuple, bool]) -> None:
+    """End orphans on the units that are not ours: a one-unit job may never get to them. Units without a
+    record are not even locked, so this does not take a free unit away from another job."""
+    for fd in fds:
+        try:
+            if not os.pread(fd, 1, 0):
+                continue
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:  # BlockingIOError: its job is running
+            continue
+        try:
+            _clear_orphans(fd, seen)
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _start(cmd: list[str], units: list[int]) -> subprocess.Popen:
@@ -258,8 +286,11 @@ def gate(cmd: list[str], cores: int, timeout: float) -> int:
             signal.signal(s, signal.SIG_DFL)
         _say(f"warning: state dir not usable ({exc}), running directly")
         return _direct(cmd)
+    seen: dict[tuple, bool] = {}
     for fd in units:
-        _clear_orphans(fd)
+        _clear_orphans(fd, seen)
+    if not stop.signum:
+        _sweep([fd for fd in fds if fd not in units], seen)
     if stop.signum:
         return 128 + stop.signum
     granted, load, cpu = time.monotonic(), os.getloadavg()[0], _cpu()

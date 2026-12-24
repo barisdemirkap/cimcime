@@ -201,6 +201,66 @@ def test_reused_group_number_is_not_killed(gate):
         other.wait()
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS ps hides the environment of system programs")
+def test_group_of_only_system_programs_is_not_killed(gate):
+    """Dead leader, and /bin/sh and sleep do not show the job id: in doubt nothing is killed."""
+    spawn = ("import os,subprocess,sys,time; subprocess.Popen(['/bin/sh','-c','echo $$ > \"$1\"; while :; do sleep 1; "
+             "done','sh',sys.argv[2]]); open(sys.argv[1],'w').write(str(os.getpid())); time.sleep(600)")
+    holder = orphan_job(gate, spawn)
+    leader, member = pid_in(gate.tmp / "leader"), pid_in(gate.tmp / "member")
+    gate.pids += [leader, member]
+    holder.kill()
+    holder.wait()
+    os.kill(leader, signal.SIGKILL)
+    until(lambda: not alive(leader), "leader gone")
+    assert done(gate.start("--", "true")) == 0
+    assert alive(member)
+    assert any(r.get("event") == "not-killed" and r["pgid"] == leader for r in gate.log())
+
+
+def record(gate, pgid: int, started: list[float]):
+    gate.state.mkdir()
+    for i in range(4):
+        (gate.state / f"heavy-unit-{i}").write_text(
+            json.dumps({"holder": 999999, "pgid": pgid, "started": started, "job": "x"}))
+
+
+def test_foreign_group_with_a_dead_leader_is_not_killed(gate):
+    other = gate.popen([sys.executable, "-c", SPAWN.format(inner=PY_SLEEP, extra="", leader=PY_SLEEP),
+                        gate.tmp / "leader", gate.tmp / "member"])
+    member = pid_in(gate.tmp / "member")
+    gate.pids.append(member)
+    other.kill()
+    other.wait()
+    record(gate, other.pid, [time.time() - 60, time.time()])
+    assert done(gate.start("--", "true")) == 0
+    assert alive(member)
+    assert any(r.get("event") == "not-killed" and r["pids"] == [member] for r in gate.log())
+
+
+def test_the_gate_never_ends_its_own_group(gate):
+    """The record fits in every other way: this group, and the start time of its leader."""
+    wait = 'while [ ! -e recorded ]; do sleep 0.1; done; exec "$@"'
+    p = gate.popen(["sh", "-c", wait, "sh", *CLI, "--", "sh", "-c", "echo ran"])
+    record(gate, p.pid, [time.time() - 60, time.time()])
+    (gate.tmp / "recorded").touch()
+    assert output(p).split() == ["ran"]
+    assert done(p) == 0
+    assert any(r.get("event") == "not-killed" and r["pgid"] == p.pid for r in gate.log())
+
+
+def test_nothing_is_killed_when_ps_fails(gate):
+    other = gate.popen([sys.executable, "-c", PY_SLEEP, gate.tmp / "other"])
+    pid_in(gate.tmp / "other")
+    record(gate, other.pid, [time.time() - 60, time.time()])
+    (gate.tmp / "bin").mkdir()
+    (gate.tmp / "bin" / "ps").write_text("#!/bin/sh\nexit 1\n")
+    (gate.tmp / "bin" / "ps").chmod(0o755)
+    assert done(gate.start("--", "true", PATH=f"{gate.tmp / 'bin'}:{os.environ['PATH']}")) == 0
+    assert other.poll() is None
+    assert any(r.get("event") == "not-killed" and r["pids"] == [] for r in gate.log())
+
+
 def test_leftovers_of_a_finished_job_are_ended(gate):
     script = f"import subprocess,sys,time,os; subprocess.Popen([sys.executable,'-c',{PY_SLEEP!r},sys.argv[1]])\n" \
              "while not (os.path.exists(sys.argv[1]) and os.path.getsize(sys.argv[1])): time.sleep(.1)"
@@ -323,7 +383,7 @@ def snippet(gate, *args, **env):
 @pytest.fixture
 def cimcime(gate):
     path = gate.tmp / "cimcime"
-    path.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m cimcime.cli "$@"\n')
+    path.write_text(f'#!/bin/sh\necho $$ > "{gate.tmp}/wrapper"\nexec "{sys.executable}" -m cimcime.cli "$@"\n')
     path.chmod(0o755)
     return str(path)
 
@@ -382,6 +442,26 @@ def test_snippet_stopped_while_waiting_does_not_run_the_command(gate, cimcime):
     p.terminate()
     assert done(p) == 143
     assert runs(gate) == 0
+
+
+def test_snippet_wrapper_killed_while_waiting_does_not_run_the_command(gate, cimcime):
+    for i in range(4):
+        gate.hold(str(i))
+    until(lambda: gate.up() == 4, "all units busy")
+    p = snippet(gate, "--", "sh", "-c", FAIL, CIMCIME_BIN=cimcime)
+    until(lambda: "waiting" in p.err.read_text(), "the job waits")
+    os.kill(pid_in(gate.tmp / "wrapper"), signal.SIGKILL)
+    assert done(p) == 137
+    assert runs(gate) == 0
+
+
+def test_snippet_wrapper_killed_after_the_start_does_not_run_it_again(gate, cimcime):
+    script = 'echo x >> runs; echo $$ > child; exec sleep 600'
+    p = snippet(gate, "--", "sh", "-c", script, CIMCIME_BIN=cimcime)
+    gate.pids.append(pid_in(gate.tmp / "child"))
+    os.kill(pid_in(gate.tmp / "wrapper"), signal.SIGKILL)
+    assert done(p) == 137
+    assert runs(gate) == 1
 
 
 def test_snippet_passes_stdin_and_term(gate, cimcime):

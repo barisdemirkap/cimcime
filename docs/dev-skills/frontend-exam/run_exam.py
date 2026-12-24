@@ -71,16 +71,16 @@ WHOLE_DISK = re.compile(r"\b(?:find|ls|du|tree|rg|grep|cd)\b[^|;&\n]*\s/(?=\s|$)
 SYSTEM = re.compile(r"/dev/(?:null|stdout|stderr|stdin|tty|fd/\d+)$|(?:/usr|/usr/local|/opt/homebrew)?/s?bin/[\w.+-]+$")
 OWN_OUTPUT = re.compile(r"(?:/private)?/tmp/claude-\d+/.*/tasks/[\w-]+\.output$")   # output of its own background command
 
-# Two places that cannot show the exam, other projects or the owner's files. No part may start with a dot, so no "..",
+# Three places that cannot show the exam, other projects or the owner's files. No part may start with a dot, so no "..",
 # and nothing that the shell expands, except "*". What follows a path in a command must end it (`x""/..` does not).
-OS_FILES = re.compile(r"/System/Library(?:/[\w*+@:,-][\w.*+@:,-]*)*/?")
-OS_REAL = re.compile(r"(?:/System/Volumes/Preboot/Cryptexes/(?:OS|App))?/System/Library(?:/|$)")
+OS_FILES = re.compile(r"(?:/System/Library|/Library/Developer/CommandLineTools)(?:/[\w*+@:,-][\w.*+@:,-]*)*/?")
+OS_REAL = re.compile(r"(?:/System/Volumes/Preboot/Cryptexes/(?:OS|App))?/System/Library(?:/|$)|/Library/Developer/CommandLineTools(?:/|$)")
 PATH_ENDS = re.compile(r"['\"]?(?=[\s;|&<>(),\]]|$)")
 LIST_APPS = re.compile(r"(?:^|[;&|(\n])[ \t]*ls(?:[ \t]+-[1aAlhtrFp]+)*[ \t]+(/Applications/?)(?=[ \t]*(?:$|[;&|)\n]|2>))")
 
 
 def os_file(text: str) -> bool:
-    """A path under /System/Library that stays there, or in Apple's sealed copy of it, when links are followed."""
+    """A path under /System/Library or Apple's command line tools that stays there, or in Apple's sealed copy of it, when links are followed."""
     return bool(OS_FILES.fullmatch(text) and OS_REAL.match(os.path.realpath(text)))
 
 

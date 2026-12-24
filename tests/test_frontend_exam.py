@@ -59,6 +59,7 @@ JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/js
 
 @pytest.mark.parametrize("args", [
     {"command": f"{JSC} tests/app_test.js"}, {"command": f"ls {JSC[:-3]}"}, {"command": f"python3 -c 'run([\"{JSC}\", \"a.js\"])'"},
+    {"command": "cat /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap"},
     {"command": "ls /System/Library/Frameworks/Java*"}, {"file_path": "/System/Library/CoreServices/SystemVersion.plist"},
     {"command": "ls /Applications"}, {"command": "node --version; ls -la /Applications/ 2>/dev/null | grep -i chrome"},
 ])
@@ -70,6 +71,8 @@ def test_operating_system_places_are_allowed(tmp_path, args):
     "cat /System/Library/../../Users/someone/notes.md", "ls /System/Library/..", "ls /System/Library/{Fonts,../../Users}",
     'cat /System/Library""/../../Users/someone/a', "cat /System/Library/.?/.?/Users/someone/a", "cat /System/Library/\\.\\./x",
     "cd /System/Library && cat ../../Users/someone/a", "cd /System/Library && ls ..", f"{JSC} /Users/someone/a.js",
+    "ls /Library", "ls /Library/Developer", "cat /Library/Preferences/a.plist", "ls /Library/Developer/CommandLineToolsX",
+    "cat /Library/Developer/CommandLineTools/../../../Users/someone/a",
     "ls /System/Volumes/Data/Users/someone", "ls /System/Volumes", "ls /System", "ls /System/LibraryX",
     "ls /Applications/Some.app", "ls /Applications/../Users", "ls -R /Applications", "ls /Applications /Users", "cd /Applications && ls",
     "find /Applications -name x", "cat /Applications/a", "ls /Applications/*", "ls /Applications; ls /Applications/x",

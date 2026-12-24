@@ -112,6 +112,31 @@ def test_machine_fixtures_trip_many_rules():
         assert len(rules(text, lang)) >= least, sorted(rules(text, lang))
 
 
+@pytest.mark.parametrize("text", [
+    "No fees, no contracts, just bread.",       # a character class holding a space
+    "It's not a product—it's a movement.",      # no space around the dash
+])
+def test_not_x_but_y_spacing(text):
+    assert "en-not-x-but-y" in rules(text, "en")
+
+
+def test_formal_endings_give_one_finding_with_the_other_lines():
+    short = "Sistem veriyi toplamaktadır. Sonra merkeze iletmektedir.\n"
+    found = [f for f in check_text.check(short + "\nKapı açık.\n\n" + short, "tr") if f.rule == "tr-resmi-ek"]
+    assert [f.line for f in found] == [1] and "satır 5" in found[0].note
+
+
+def test_two_formal_endings_in_a_long_paragraph_are_left_alone():
+    text = "Ev eski. Çatısı yeni. Bahçe ekilmektedir. Su kuyudan gelmektedir. Yol dar. Köy yakın."
+    assert "tr-resmi-ek" not in rules(text, "tr")
+
+
+def test_lists_of_three_count_only_when_close_together():
+    item = "We sell bread, milk and eggs. "
+    assert "three-lists" in rules(item * 3, "en")
+    assert "three-lists" not in rules((item + "The shop is old. " * 10) * 3, "en")
+
+
 def test_line_number_and_matched_text():
     found = check_text.check("Bir.\n\nİki.\n\nİşinizi bir üst\nseviyeye taşıyın.\n", "tr")
     assert [(f.line, f.rule, f.text) for f in found] == [(5, "tr-ceviri", "bir üst seviyeye taşı")]
@@ -132,8 +157,8 @@ def test_same_facts_give_nothing():
 
 
 @pytest.mark.parametrize("lang,text,value", [
-    ("tr", "1.500,50", "1500.5"), ("tr", "1.500", "1500"), ("tr", "3,5", "3.5"), ("tr", "3.5", "3.5"),
-    ("en", "1,500.50", "1500.5"), ("en", "1.500", "1.5"), ("en", "1,500", "1500"),
+    ("tr", "1.500,50", "1500.50"),("tr", "1.500", "1500"), ("tr", "3,5", "3.5"), ("tr", "3.5", "3.5"),
+    ("en", "1,500.50", "1500.50"), ("en", "1.500", "1.500"), ("en", "1,500", "1500"),
     ("tr", "12.12.2026", "12.12.2026"), ("en", "10:30", "10:30"), ("tr", "-18,5", "-18.5"),
 ])
 def test_number_format(lang, text, value):
@@ -141,10 +166,10 @@ def test_number_format(lang, text, value):
 
 
 @pytest.mark.parametrize("before,after,expected", [
-    ("Fiyat 1.500 TL.", "Fiyat 1,500 TL.", ("changed", "number", "1500 TRY", "1.5 TRY")),
+    ("Fiyat 1.500 TL.", "Fiyat 1,500 TL.", ("changed", "number", "1500 TRY", "1.500 TRY")),
     ("Fiyat 20 TL.", "Fiyat 20 dolar.", ("changed", "number", "20 TRY", "20 USD")),
     ("Doz 5 mg.", "Doz 5 g.", ("changed", "number", "5 mg", "5 g")),
-    ("Sıcaklık -18 °C.", "Sıcaklık 18 °C.", ("changed", "number", "-18 °c", "18 °c")),
+    ("Sıcaklık -18 °C.", "Sıcaklık 18 °C.", ("changed", "number", "-18 °C", "18 °C")),
     ("2019'da açıldı.", "Eskiden açıldı.", ("lost", "number", "2019", "")),
     ("Çok müşteri var.", "40 müşteri var.", ("added", "number", "", "40")),
     ("Bak https://a.test/x", "Bak https://a.test/y", ("changed", "url", "https://a.test/x", "https://a.test/y")),

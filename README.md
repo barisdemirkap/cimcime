@@ -206,6 +206,8 @@ personal configuration is never committed.
 `remote wifi-add <device> --ssid <name>`: reach a device you run elsewhere over SSH, diagnose it read-only
 and intervene with an audit trail (see `cimcime.toml.example` and ADR-0021).
 
+`heavy [--cores N] [--timeout S] -- <command>`, `heavy report [--hours 12]`: run a test suite or other heavy job when one of four units is free (ADR-0026).
+
 ## Known issues
 
 See [docs/SETUP-NOTES.md](docs/SETUP-NOTES.md) for known issues and hardening steps (restart/permission prompts, approval hook, doctor checks).

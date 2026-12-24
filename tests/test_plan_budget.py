@@ -41,13 +41,13 @@ def check(env, capsys, row="Ritz", estimate="1M"):
     return run(env, capsys, "check", "--row", row, "--estimate", estimate)
 
 
-def meter(env, rows=(), queue=(), log=""):
+def meter(env, rows=(), queue=(), log="", cap="20M", **row):
     d = env / "learner"
     (d / "log").mkdir(parents=True, exist_ok=True)
     (d / "queue.json").write_text(json.dumps({"items": [{"status": s} for s in queue]}))
     (d / "log" / "tokens.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     (d / "log" / "driver.log").write_text(log)
-    plan(env, [{"name": "Carmack", "cap": "20M", "meter": str(d)}], ceiling="70M")
+    plan(env, [{"name": "Carmack", "cap": cap, "meter": str(d), **row}], ceiling="70M")
     return d
 
 
@@ -143,6 +143,52 @@ def test_unreadable_meter_is_unknown_never_zero(env, capsys, damage):
     code, out = run(env, capsys, "show")
     row = next(line for line in out.splitlines() if line.startswith("Carmack"))
     assert code == 0 and "unknown" in row and "0.00M" not in row.split()[1]
+
+
+BUSY = {"queue": ["active"]}
+
+
+def test_run_in_progress_with_run_estimate_counts_it(env, capsys):
+    meter(env, [used(3_000_000)], **BUSY, cap="6M", run_estimate="2M")
+    assert check(env, capsys, row="Carmack")[0] == 0  # 3M used + 2M running + 1M new
+    code, out = check(env, capsys, row="Carmack", estimate="1.1M")
+    assert code == 1 and "row Carmack" in out and "running 2.00M" in out and "unknown" not in out
+
+
+def test_open_run_in_driver_log_counts_run_estimate(env, capsys):
+    meter(env, [used(1_000_000)], log="t run start due=1\n", run_estimate="2M")
+    out = run(env, capsys, "show")[1]
+    rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line}
+    assert rows["Carmack"] == ["1.00M", "2.00M", "20.00M", "17.00M"]
+    assert rows["total"] == ["1.00M", "2.00M", "70.00M", "67.00M"]  # counted once
+
+
+def test_idle_learner_adds_no_run_estimate(env, capsys):
+    meter(env, [used(3_000_000)], queue=["done"], log="t run start due=1\nt run end exit=0\n", cap="4M",
+          run_estimate="2M")
+    assert check(env, capsys, row="Carmack")[0] == 0
+
+
+@pytest.mark.parametrize("damage", ["missing", "damaged", "unmeasured", "no queue"])
+def test_damaged_meter_with_run_estimate_is_still_unknown(env, capsys, damage):
+    d = meter(env, [used(None, measured=False) if damage == "unmeasured" else used(1000)], **BUSY,
+              run_estimate="1M")
+    if damage == "missing":
+        (d / "log" / "tokens.jsonl").unlink()
+    elif damage == "damaged":
+        (d / "log" / "tokens.jsonl").write_text("{not json\n")
+    elif damage == "no queue":
+        (d / "queue.json").unlink()
+    code, out = check(env, capsys, row="Carmack")
+    assert code == 1 and "unknown" in out
+
+
+@pytest.mark.parametrize("extra", [{"run_estimate": "1M"}, {"meter": "x", "run_estimate": "lots"},
+                                   {"meter": "x", "run_estimate": None}])
+def test_misplaced_or_bad_run_estimate_is_a_damaged_plan(env, capsys, extra):
+    plan(env, [{"name": "Ritz", "cap": "4M", **extra}])
+    code, out = check(env, capsys)
+    assert code == 1 and "damaged" in out
 
 
 @pytest.mark.parametrize("text", [

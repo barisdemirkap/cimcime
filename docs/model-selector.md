@@ -137,7 +137,7 @@ directory, as for `cimcime jobs`). Example:
   "rows": [
     {"name": "Ritz", "cap": "4M", "words": ["ritz"]},
     {"name": "Exam", "cap": "9M", "jobs": ["a1b2c3d4"], "used": "1.2M"},
-    {"name": "Carmack", "cap": "20M", "meter": "~/.local/state/carmack"}
+    {"name": "Carmack", "cap": "20M", "meter": "~/.local/state/carmack", "run_estimate": "1.5M"}
   ],
   "estimates": {"e5f6a7b8": "1.5M"}
 }
@@ -148,7 +148,9 @@ directory, as for `cimcime jobs`). Example:
   the total; both cases and jobs in no row are listed. Jobs in no row are not in the total.
 - A running job counts the larger of its use so far and its entry in `estimates`; without an entry it is unknown.
 - `used` is added by hand, for work no log shows. `meter` is a learner's state directory (`log/tokens.jsonl`). A
-  learner run is logged only when it ends, so while one is in progress the meter is unknown.
+  learner run is logged only when it ends, so while one is in progress the meter is unknown, unless the row has a
+  `run_estimate` (only with `meter`): that many tokens then count as running. A meter that cannot be read stays
+  unknown.
 - Unknown (unreadable or damaged data, a listed job not in the log) is shown as `unknown`, never 0, and refuses every
   `check`, because the total needs it.
 - Two checks made before either job appears in the log do not see each other.

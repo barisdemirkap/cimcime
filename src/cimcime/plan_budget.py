@@ -22,7 +22,7 @@ from cimcime import job_log, worker_meter
 PLAN_ENV = "CIMCIME_PLAN_BUDGET"
 PLAN_FILE = "plan-budget.json"
 _TOP = {"ceiling", "start", "rows", "estimates"}
-_ROW = {"name", "cap", "words", "jobs", "used", "meter"}
+_ROW = {"name", "cap", "words", "jobs", "used", "meter", "run_estimate"}
 _RUN = re.compile(r"^\S+ run (start|end)\b")
 
 
@@ -69,10 +69,13 @@ def load_plan(path: Path) -> dict:
         meter = r.get("meter")
         if not isinstance(r["name"], str) or not (meter is None or isinstance(meter, str) and meter.strip()):
             raise ValueError(f"name and meter must be texts: {r!r}")
+        if "run_estimate" in r and not meter:
+            raise ValueError(f"run_estimate needs a meter: {r!r}")
         rows.append({"name": r["name"], "cap": tokens(r["cap"]), "used": tokens(r.get("used", 0)),
                      "words": [w.lower() for w in _texts(r.get("words", []), "words")],
                      "jobs": _texts(r.get("jobs", []), "jobs", 6),
-                     "meter": Path(meter).expanduser() if meter else None})
+                     "meter": Path(meter).expanduser() if meter else None,
+                     "run_estimate": tokens(r["run_estimate"]) if "run_estimate" in r else None})
     for key in ("name", "meter"):
         values = [r[key] for r in rows if r[key] is not None]
         if len(values) != len(set(values)):
@@ -85,11 +88,11 @@ def load_plan(path: Path) -> dict:
             "estimates": {k: tokens(v) for k, v in estimates.items()}}
 
 
-def read_meter(directory: Path, start: float) -> tuple[int, list[str]]:
-    """(tokens of a learner's runs that ended after `start`, reasons why that is not the whole truth). A run is
-    logged only when it ends, so a run in progress (claimed queue item, or a driver.log start without an end)
-    makes the meter unknown."""
-    total, problems = 0, []
+def read_meter(directory: Path, start: float, run_estimate: int | None = None) -> tuple[int, int, list[str]]:
+    """(tokens of a learner's runs that ended after `start`, tokens reserved for a run in progress, reasons why
+    that is not the whole truth). A run is logged only when it ends, so a run in progress (claimed queue item, or a
+    driver.log start without an end) counts as `run_estimate`; without one it makes the meter unknown."""
+    total, running, problems = 0, 0, []
     try:
         lines = (directory / "log" / "tokens.jsonl").read_text(encoding="utf-8").splitlines()
         rows = [json.loads(line) for line in lines if line.strip()]
@@ -108,11 +111,13 @@ def read_meter(directory: Path, start: float) -> tuple[int, list[str]]:
             marks = [m.group(1) for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
                      if (m := _RUN.match(line))]
             busy = busy or marks[-1:] == ["start"]
-        if busy:
+        if busy and run_estimate is not None:
+            running = run_estimate
+        elif busy:
             problems.append(f"meter {directory}: a run is in progress and is logged only when it ends")
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         problems.append(f"meter {directory} cannot be read ({type(exc).__name__}: {exc})")
-    return total, problems
+    return total, running, problems
 
 
 def read_jobs(start: float, directory: Path | None, now: float) -> tuple[list[dict], list[dict], list[str]]:
@@ -142,8 +147,10 @@ def measure(plan: dict, directory: Path | None = None, now: float | None = None)
             if not any(j["id"].startswith(wanted) for j in logged):
                 r["problems"].append(f"row {r['name']}: job {wanted} is not in the job log")
         if r["meter"]:
-            used, problems = read_meter(r["meter"], plan["start"])
+            used, running, problems = read_meter(r["meter"], plan["start"], r["run_estimate"])
             r["used"] += used
+            r["running"] += running
+            total["running"] += running
             r["problems"] += problems
             total["problems"] += problems
         total["used"] += r["used"]

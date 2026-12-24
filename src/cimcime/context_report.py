@@ -333,18 +333,26 @@ def build_report(files: list[Path], now: datetime | None = None, days: float = 7
     }
 
 
+LOOP_RUN = 4  # compactions in a row of one session; fewer than this is never judged a loop
+
+
 def health(root: Path, now: datetime | None = None, hours: float = 24) -> dict:
     """The live numbers `doctor` and the driver judge (gate a): compactions, p90 and mean context of the
-    main-session calls in the last `hours`."""
+    main-session calls in the last `hours`, and `tightest_run`: the fewest calls from the first to the last of
+    LOOP_RUN consecutive compactions of one session (None when no session has that many)."""
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(hours=hours)
-    calls, comps = [], []
+    calls, comps, runs = [], [], []
     for f in session_files(root, now, hours / 24):
         s = scan_session(f)
         calls += [c.ctx for c in s.calls if c.at >= since]
-        comps += [c.at for c in s.compactions if c.at >= since]
+        own = sorted(c.at for c in s.compactions if c.at >= since)
+        comps += own
+        # per session: another session's calls or compactions say nothing about this one looping
+        runs += [sum(first < c.at <= last for c in s.calls) for first, last in zip(own, own[LOOP_RUN - 1:])]
     return {"compactions": len(comps), "p90": _pct(calls, 90), "mean": sum(calls) / len(calls) if calls else 0,
-            "calls": len(calls), "compaction_times": [t.isoformat() for t in sorted(comps)]}
+            "calls": len(calls), "compaction_times": [t.isoformat() for t in sorted(comps)],
+            "tightest_run": min(runs, default=None)}
 
 
 def incidents(db: Path, now: datetime | None = None, days: float = 7) -> list[dict]:

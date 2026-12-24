@@ -1,5 +1,5 @@
 """Gate (a) of board run 20261207-134425-e965: a `doctor` check and a driver alarm on the last hook result,
-compactions per day and p90 context. Active only when `[memory] mode` is not legacy (in legacy, p90 is
+compaction density (calls between compactions) and p90 context. Active only when `[memory] mode` is not legacy (in legacy, p90 is
 412k by design and no compaction hook is installed): there the check only reports the numbers."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cimcime import continuity, doctor, memory
+from cimcime import context_report, continuity, doctor, memory
 from cimcime.cli import _local_command
 from cimcime.workqueue import WorkQueue
 
@@ -71,11 +71,6 @@ def test_compact_mode_fails_on_p90_over_160k(tmp_path) -> None:
     assert "p90 200k over 160k" in c.detail
 
 
-def test_compact_mode_fails_on_too_many_compactions(tmp_path) -> None:
-    c = doctor.compaction_health_check(tmp_path, health=_health(compactions=13), mode="compact", now=T0)
-    assert not c.ok and "13 compactions in 24 h" in c.detail
-
-
 def test_compact_mode_fails_when_the_last_hook_failed(tmp_path) -> None:
     memory.log_hook("PostCompact", False, "boom", directory=tmp_path, now=T0 - timedelta(hours=1))
     c = doctor.compaction_health_check(tmp_path, health=_health(), mode="compact", now=T0)
@@ -97,6 +92,92 @@ def test_compact_mode_ok(tmp_path) -> None:
     c = doctor.compaction_health_check(tmp_path, health=_health(compactions=1, compaction_times=[at]),
                                        mode="compact", now=T0)
     assert c.ok and c.required, c.detail
+
+
+# --- compaction density, from transcripts -----------------------------------------------------------
+
+
+def _session(tmp_path, gaps, name="s1", start_h=20.0):
+    """Write one cimcime transcript: a compaction, then per entry of `gaps` that many calls and another
+    compaction. Every compaction gets its three hook records. Calls are 10 s apart."""
+    at, records, n = T0 - timedelta(hours=start_h), [{"type": "agent-setting", "agentSetting": "cimcime"}], 0
+
+    def compact():
+        records.append({"type": "system", "subtype": "compact_boundary", "timestamp": at.isoformat(),
+                        "compactMetadata": {"trigger": "auto"}})
+        for event, dt in (("PreCompact", -5), ("PostCompact", 1), ("SessionStart", 2)):
+            memory.log_hook(event, True, "", directory=tmp_path, now=at + timedelta(seconds=dt))
+
+    compact()
+    for gap in gaps:
+        for _ in range(gap):
+            at += timedelta(seconds=10)
+            n += 1
+            records.append({"type": "assistant", "timestamp": at.isoformat(),
+                            "message": {"id": f"{name}_{n}", "content": [], "usage": {"input_tokens": 80_000}}})
+        at += timedelta(seconds=10)
+        compact()
+    root = tmp_path / "transcripts"
+    root.mkdir(exist_ok=True)
+    (root / f"{name}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    return root
+
+
+def _density_check(tmp_path, root):
+    return doctor.compaction_health_check(tmp_path, health=context_report.health(root, T0), mode="compact", now=T0)
+
+
+def test_busy_healthy_day_passes(tmp_path) -> None:
+    c = _density_check(tmp_path, _session(tmp_path, [47] * 17))
+    assert c.ok, c.detail
+    assert "18 compactions in 24 h" in c.detail and "closest 4 compactions 141 calls apart" in c.detail
+
+
+def test_compaction_loop_fails(tmp_path) -> None:
+    c = _density_check(tmp_path, _session(tmp_path, [3] * 10))
+    assert (c.ok, c.required) == (False, True)
+    assert "compaction loop: 4 compactions within 9 calls" in c.detail
+
+
+def test_short_loop_inside_a_busy_day_fails(tmp_path) -> None:
+    c = _density_check(tmp_path, _session(tmp_path, [200] * 5 + [5] * 4 + [200] * 5))
+    assert not c.ok and "compaction loop: 4 compactions within 15 calls" in c.detail
+
+
+@pytest.mark.parametrize("gaps,ok", [([25, 25, 25], True), ([25, 25, 24], False)])
+def test_loop_threshold_is_under_25_calls_per_compaction(tmp_path, gaps, ok) -> None:
+    assert _density_check(tmp_path, _session(tmp_path, gaps)).ok is ok
+
+
+def test_one_short_interval_is_not_a_loop(tmp_path) -> None:
+    c = _density_check(tmp_path, _session(tmp_path, [32, 16, 33]))  # the closest spacing seen on 2026-12-23
+    assert c.ok, c.detail
+
+
+def test_concurrent_sessions_are_judged_separately(tmp_path) -> None:
+    for name in ("s1", "s2", "s3", "s4"):
+        root = _session(tmp_path, [60], name=name)
+    c = _density_check(tmp_path, root)
+    assert c.ok, c.detail
+
+
+@pytest.mark.parametrize("compactions", [0, 1])
+def test_zero_or_one_compaction_passes(tmp_path, compactions) -> None:
+    root = _session(tmp_path, [])
+    if not compactions:
+        (root / "s1.jsonl").write_text('{"agentSetting": "cimcime"}\n', encoding="utf-8")
+    c = _density_check(tmp_path, root)
+    assert c.ok and f"{compactions} compactions in 24 h" in c.detail, c.detail
+
+
+def test_other_failures_still_fail_on_a_healthy_density(tmp_path) -> None:
+    root = _session(tmp_path, [47] * 5)
+    memory.log_hook("PostCompact", False, "boom", directory=tmp_path, now=T0 - timedelta(hours=1))
+    c = _density_check(tmp_path, root)
+    assert not c.ok and "last hook PostCompact failed" in c.detail
+    (tmp_path / memory.HOOK_LOG).unlink()
+    c = _density_check(tmp_path, root)
+    assert not c.ok and "6 compaction(s) without PreCompact hook record" in c.detail
 
 
 # --- driver alarm -----------------------------------------------------------------------------------

@@ -536,13 +536,15 @@ def memory_index_check(memory_path: Path | None = None, source: Path | None = No
 COMPACT_P90_MAX = 160_000  # memory plan section 8, threshold 5, mode compact
 COMPACT_MEAN_MAX = 110_000
 MODE_SWITCH_GRACE_H = 24  # the 24 h window still holds legacy history right after a switch to compact
-COMPACTIONS_PER_DAY_MAX = 12 # about 7 a day expected at 150k (plan section 1a); more means runaway growth
+# Fewer calls than this per compaction, over context_report.LOOP_RUN compactions in a row, is a loop. Healthy
+# compact-mode days 2026-12-14..24: closest run 83 calls (the limit is 75), busiest day 43 compactions.
+COMPACTION_LOOP_CALLS_MIN = 25
 HOOK_EVENTS_PER_COMPACTION = (("PreCompact", -600, 60), ("PostCompact", -60, 600), ("SessionStart", -60, 600))
 
 
 def compaction_health_check(directory: Path | None = None, health: dict | None = None, mode: str | None = None,
                             now=None) -> Check:
-    """Gate (a) of board run 20261207-134425-e965: last compaction-hook result, compactions per day and p90
+    """Gate (a) of board run 20261207-134425-e965: last compaction-hook result, compaction loops and p90
     context over the last 24 h. Required when `[memory] mode` is compact or budget; in legacy it only reports
     (p90 is 412k by design and no compaction hook is installed). Who acts on a failure: the continuity driver
     alarms the owner and opens a queue item for the live Cimcime session (first response, plan section 9
@@ -552,6 +554,7 @@ def compaction_health_check(directory: Path | None = None, health: dict | None =
 
     from cimcime import memory
     from cimcime.config import memory_mode
+    from cimcime.context_report import LOOP_RUN
 
     now = now or datetime.now(timezone.utc)
     mode = mode or memory_mode()[0]
@@ -566,6 +569,9 @@ def compaction_health_check(directory: Path | None = None, health: dict | None =
                 if last else "no hook run recorded")
     numbers = (f"{health['compactions']} compactions in 24 h, p90 {health['p90'] / 1000:.0f}k, "
                f"mean {health['mean'] / 1000:.0f}k over {health['calls']} calls; {last_txt}")
+    run = health.get("tightest_run")
+    if run is not None:
+        numbers += f"; closest {LOOP_RUN} compactions {run} calls apart"
     if mode == "legacy":
         return Check("compaction health", True, f"legacy mode, report only: {numbers}", required=False)
     problems = []
@@ -573,8 +579,10 @@ def compaction_health_check(directory: Path | None = None, health: dict | None =
         problems.append(f"p90 {health['p90'] / 1000:.0f}k over {COMPACT_P90_MAX // 1000}k")
     if health["mean"] > COMPACT_MEAN_MAX:
         problems.append(f"mean {health['mean'] / 1000:.0f}k over {COMPACT_MEAN_MAX // 1000}k")
-    if health["compactions"] > COMPACTIONS_PER_DAY_MAX:
-        problems.append(f"{health['compactions']} compactions in 24 h (max {COMPACTIONS_PER_DAY_MAX})")
+    loop_below = COMPACTION_LOOP_CALLS_MIN * (LOOP_RUN - 1)
+    if run is not None and run < loop_below:
+        problems.append(f"compaction loop: {LOOP_RUN} compactions within {run} calls (min {loop_below}, "
+                        f"{COMPACTION_LOOP_CALLS_MIN} per compaction)")
     if last and not last.get("ok"):
         problems.append(f"last hook {last['event']} failed ({last.get('detail', '')[:120]})")
 

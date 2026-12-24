@@ -217,8 +217,12 @@ with its age; the startup protocol runs it right after `unanswered-messages`. Ro
   `handoff --latest --hook`. Every hook run is logged to `<state>/hooks.log`.
 - **Compaction health.** `doctor`'s `compaction health` check reads the last hook result, the
   compactions and p90/mean context of the last 24 h, and that every compaction has its three hook
-  records. Required outside legacy (p90 at most 160k, mean at most 110k, at most 12 compactions a
-  day); report-only in legacy. Outside legacy the driver checks hourly and on a failure alarms the
+  records. Required outside legacy (p90 at most 160k, mean at most 110k, no compaction loop);
+  report-only in legacy. There is no limit on compactions per day: a busy day has many. A **loop** is
+  4 compactions in a row of one session with fewer than 75 calls from the first to the last (under 25
+  calls per compaction), all within the 24 h; so 0 to 3 compactions never count. It judges the closest
+  run, not the day's average, so a short loop on a busy day is not averaged away. On the data of
+  2026-12-14 to 24 the closest healthy run was 83 calls (a single interval went down to 16). Outside legacy the driver checks hourly and on a failure alarms the
   owner once a day **and opens a queue item**: the live Cimcime session owns the first response
   (diagnose, apply the kill rules of plan section 9), and the weekly workflow review item
   (q246/q247 pattern) audits the week's alarms.

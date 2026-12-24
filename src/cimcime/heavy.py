@@ -306,9 +306,11 @@ def gate(cmd: list[str], cores: int, timeout: float) -> int:
             timed_out = time.monotonic() - granted >= timeout
         timed_out = timed_out and proc.poll() is None
         # Also after a normal end: what the command left in its group would run on without a unit.
-        if not timed_out and not stop.signum and _members(proc.pid):
+        left = _members(proc.pid)
+        if left and not timed_out and not stop.signum:
             _say("ending processes that the command left in its group")
-        gone = _end_group(proc.pid, proc.poll)
+        # An empty group gets no signal: its number is free again and could be a stranger's by now.
+        gone = left == {} or _end_group(proc.pid, proc.poll)
         code = proc.poll()
         if timed_out:
             _say(f"time limit of {timeout:g} s reached, ended")

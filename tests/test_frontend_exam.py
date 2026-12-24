@@ -54,6 +54,41 @@ def test_work_inside_is_not_flagged(tmp_path, args):
     assert run_exam.outside_reads([call(**args)], tmp_path / "run") == []
 
 
+JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
+
+
+@pytest.mark.parametrize("args", [
+    {"command": f"{JSC} tests/app_test.js"}, {"command": f"ls {JSC[:-3]}"}, {"command": f"python3 -c 'run([\"{JSC}\", \"a.js\"])'"},
+    {"command": "ls /System/Library/Frameworks/Java*"}, {"file_path": "/System/Library/CoreServices/SystemVersion.plist"},
+    {"command": "ls /Applications"}, {"command": "node --version; ls -la /Applications/ 2>/dev/null | grep -i chrome"},
+])
+def test_operating_system_places_are_allowed(tmp_path, args):
+    assert run_exam.outside_reads([call(**args)], tmp_path / "run") == []
+
+
+@pytest.mark.parametrize("command", [
+    "cat /System/Library/../../Users/someone/notes.md", "ls /System/Library/..", "ls /System/Library/{Fonts,../../Users}",
+    'cat /System/Library""/../../Users/someone/a', "cat /System/Library/.?/.?/Users/someone/a", "cat /System/Library/\\.\\./x",
+    "cd /System/Library && cat ../../Users/someone/a", "cd /System/Library && ls ..", f"{JSC} /Users/someone/a.js",
+    "ls /System/Volumes/Data/Users/someone", "ls /System/Volumes", "ls /System", "ls /System/LibraryX",
+    "ls /Applications/Some.app", "ls /Applications/../Users", "ls -R /Applications", "ls /Applications /Users", "cd /Applications && ls",
+    "find /Applications -name x", "cat /Applications/a", "ls /Applications/*", "ls /Applications; ls /Applications/x",
+    "ls /Users", "ls /tmp", "ls /private/tmp", "ls /var/log", "ls /Volumes", "ls /opt", "cat /etc/hosts", "ls /Library", "ls /", "mdfind x",
+])
+def test_everything_else_still_voids(tmp_path, command):
+    assert run_exam.outside_reads([call(command=command)], tmp_path / "run")
+
+
+@pytest.mark.parametrize("path", ["/System/Library/../../Users/someone/a", "/System/Volumes/Data/Users/someone/a", "/Applications/a"])
+def test_reading_a_file_elsewhere_still_voids(tmp_path, path):
+    assert run_exam.outside_reads([call(file_path=path)], tmp_path / "run")
+
+
+def test_a_link_that_leaves_the_system_folder_still_voids(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_exam.os.path, "realpath", lambda p: str(p).replace("/System/Library/link", "/Users/someone"))
+    assert run_exam.outside_reads([call(command="cat /System/Library/link/a")], tmp_path / "run")
+
+
 def test_limits(tmp_path, monkeypatch):
     assert run_exam.forecast(300, 300, 2, 800) and not run_exam.forecast(200, 200, 2, 800)
     monkeypatch.setattr(run_exam, "free_gib", lambda p: 100)

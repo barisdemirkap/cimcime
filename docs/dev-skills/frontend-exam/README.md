@@ -32,7 +32,8 @@ The checks need a Python with `playwright` and its headless Chromium already on 
 
 - Each run starts in a new folder with the task only, outside every checkout, without user settings and
   without MCP servers. The transcript is searched for tool calls that name a place outside the folder;
-  one such call voids the run, also when the call failed, and stops the exam. The search reads commands
+  one such call voids the run, also when the call failed, and stops the exam. Allowed are system
+  commands, files and programs under `/System/Library`, and a plain `ls /Applications`. The search reads commands
   as text: it can miss a path that a script puts together, so look at `outside_reads` and skim the
   transcript.
 - Tokens: the cap for all runs is 650,000 (0.8M less 0.15M for writing). After run 1 the runner stops if

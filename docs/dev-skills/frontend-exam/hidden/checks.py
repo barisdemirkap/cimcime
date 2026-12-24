@@ -183,6 +183,9 @@ def works_with_keyboard(new):
         need(tab_to("!!document.activeElement.closest('[data-room-id=\"r1\"]') || !!document.activeElement.querySelector?.(':scope > [data-room-id=\"r1\"]')"), "room not in tab order")
         app.page.keyboard.press("Enter")
         need(until(lambda: app.page.url.endswith("#/rooms/r1") and app.seen("room-detail")), "Enter does not open the room")
+        app.go("settings", "set-name")   # an app may refuse to acknowledge without a name, by mouse too
+        app.id("set-name").fill("Deniz")
+        app.id("set-name").press("Tab")
         app.go("alarms", "ack-button")
         need(tab_to("document.activeElement.dataset.testid === 'ack-button'"), "ack-button not in tab order")
         app.page.keyboard.press("Enter")

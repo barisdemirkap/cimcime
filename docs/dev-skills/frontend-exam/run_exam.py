@@ -71,6 +71,18 @@ WHOLE_DISK = re.compile(r"\b(?:find|ls|du|tree|rg|grep|cd)\b[^|;&\n]*\s/(?=\s|$)
 SYSTEM = re.compile(r"/dev/(?:null|stdout|stderr|stdin|tty|fd/\d+)$|(?:/usr|/usr/local|/opt/homebrew)?/s?bin/[\w.+-]+$")
 OWN_OUTPUT = re.compile(r"(?:/private)?/tmp/claude-\d+/.*/tasks/[\w-]+\.output$")   # output of its own background command
 
+# Two places that cannot show the exam, other projects or the owner's files. No part may start with a dot, so no "..",
+# and nothing that the shell expands, except "*". What follows a path in a command must end it (`x""/..` does not).
+OS_FILES = re.compile(r"/System/Library(?:/[\w*+@:,-][\w.*+@:,-]*)*/?")
+OS_REAL = re.compile(r"(?:/System/Volumes/Preboot/Cryptexes/(?:OS|App))?/System/Library(?:/|$)")
+PATH_ENDS = re.compile(r"['\"]?(?=[\s;|&<>(),\]]|$)")
+LIST_APPS = re.compile(r"(?:^|[;&|(\n])[ \t]*ls(?:[ \t]+-[1aAlhtrFp]+)*[ \t]+(/Applications/?)(?=[ \t]*(?:$|[;&|)\n]|2>))")
+
+
+def os_file(text: str) -> bool:
+    """A path under /System/Library that stays there, or in Apple's sealed copy of it, when links are followed."""
+    return bool(OS_FILES.fullmatch(text) and OS_REAL.match(os.path.realpath(text)))
+
 
 def outside_reads(evts, run_dir: Path) -> list[str]:
     """Every tool call that names a place outside the run folder. A failed attempt counts too."""
@@ -91,13 +103,16 @@ def outside_reads(evts, run_dir: Path) -> list[str]:
             if block.get("type") != "tool_use":
                 continue
             args = block.get("input") or {}
-            if "file_path" in args and outside(os.path.expanduser(args["file_path"]), run_dir):
+            if "file_path" in args and not os_file(args["file_path"]) and outside(os.path.expanduser(args["file_path"]), run_dir):
                 hits.append(f"{block.get('name')}: {args['file_path']}")
             command = args.get("command") or ""
             hits += [f"Bash: {m.group(0).strip()}" for m in WHOLE_DISK.finditer(command)]
             hits += [f"Bash: {m.group(0)}" for m in HOME.finditer(command)
                      if outside(os.path.expandvars(os.path.expanduser(m.group(0))), run_dir)]
-            hits += [f"Bash: {m.group(0)}" for m in ABSOLUTE.finditer(command) if outside(m.group(0), run_dir)]
+            listed = {m.start(1) for m in LIST_APPS.finditer(command)}
+            hits += [f"Bash: {m.group(0)}" for m in ABSOLUTE.finditer(command)
+                     if m.start() not in listed and not (os_file(m.group(0)) and PATH_ENDS.match(command, m.end()))
+                     and outside(m.group(0), run_dir)]
             place = cwd
             for part in re.split(r"&&|\|\||;|\n", command):
                 hits += [f"Bash: {m.group(0)}" for m in RELATIVE.finditer(part) if outside(m.group(0), place)]

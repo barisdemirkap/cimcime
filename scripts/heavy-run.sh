@@ -8,6 +8,13 @@
 # CIMCIME_BIN           the cimcime program (default: on PATH, then ~/.local/bin/cimcime)
 # The command sees CIMCIME_HEAVY_CORES, the number of units it got; when it runs directly this is not
 # set, so use ${CIMCIME_HEAVY_CORES:-1}.
+#
+# - What the command leaves running in its process group is ended with it: put start, test and stop of a server
+#   in ONE gated command, or start the server outside the gate or in its own session.
+# - The time limit and TERM reach only that group. Children with their own group (Postgres from pgserver,
+#   Chrome from Puppeteer) survive.
+# - A terminal as stdin becomes /dev/null. Ctrl-Z stops the wrapper, not the job.
+# - Searches: at most 2 units. This is a rule for callers, not enforced.
 
 heavy_direct() {
     while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done

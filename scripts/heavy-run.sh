@@ -31,7 +31,10 @@ fi
 # In the background with "wait", so that a TERM to this script reaches the gate.
 heavy_signal= heavy_pid=
 trap 'heavy_signal=143; [ -z "$heavy_pid" ] || kill -TERM "$heavy_pid" 2>/dev/null' TERM HUP
-trap 'heavy_signal=130; [ -z "$heavy_pid" ] || kill -INT "$heavy_pid" 2>/dev/null' INT
+# sh starts a background child with INT ignored, and the gate listens to INT only once Python is up. So while
+# the command has not started, TERM goes too.
+trap 'heavy_signal=130; [ -z "$heavy_pid" ] || kill -INT "$heavy_pid" 2>/dev/null
+    [ -z "$heavy_pid" ] || [ ! -e "$heavy_pending" ] || kill -TERM "$heavy_pid" 2>/dev/null' INT
 CIMCIME_HEAVY_PENDING=$heavy_pending "$heavy_bin" heavy "$@" <&0 &
 heavy_pid=$!
 [ -z "$heavy_signal" ] || kill -TERM "$heavy_pid" 2>/dev/null

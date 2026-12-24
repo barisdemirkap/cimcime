@@ -42,6 +42,23 @@ The checks need a Python with `playwright` and its headless Chromium already on 
   numbers are recorded.
 - It stops when free disk is below 5 GiB, or weekly usage is at 85 % or unknown.
 
+## Results (2026-12-24): passed, so no frontend skill is written
+
+| Run | Model | Checks | Critical missed | Fresh tokens | All tokens | Counts |
+| --- | --- | --- | --- | --- | --- | --- |
+| cb9292f7 | Sonnet 5.6 | 41/42 | 1, a fault of the check | 116,874 | about 388,000 | no: read outside its folder |
+| 11a6b905 | Sonnet 5.6 | 41/42 | 0 | 124,859 | 741,498 | no: read outside its folder |
+| e170da92 | Sonnet 5.6 | 42/42 | 0 | 133,197 | 780,326 | yes |
+| 89c8349f | Sonnet 5.6 | 42/42 | 0 | 94,446 | 263,725 | yes |
+| 3b5f98b4 | Sonnet 5.6 | 42/42 | 0 | 130,606 | 779,786 | yes |
+
+- Between the runs the exam itself was corrected: two checks did not type a name before they acknowledged an alarm, and the
+  void rule refused harmless system places (a macOS script tool, a list of programs, a Swift header). The task text did not change.
+- The transcripts of the three counted runs were also searched by hand: no mention of the checks, of earlier runs or of each other.
+- Every counted run had full marks, so this exam cannot tell good from better. It is one task with one model, and it names
+  the faults' areas in its prompt. A fault found again in reviews of real work overrides the pass.
+- The cap counted fresh tokens (599,982 of 650,000 over all five runs). With cache reads the five runs used about 2.95M.
+
 ## Limits
 
 - The checks find elements by the `data-testid` names in the prompt. A run that ignores the names fails.

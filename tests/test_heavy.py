@@ -290,6 +290,16 @@ def test_leftovers_of_a_finished_job_are_ended(gate):
     assert not alive(left)
 
 
+def test_an_empty_group_gets_no_signal(gate):
+    """Its number is free again, so a signal could reach a stranger."""
+    spy = ("import sys; from cimcime import heavy; heavy._end_group = lambda *a: print('signalled') or True; "
+           "sys.exit(heavy.run(['--', 'sh', '-c', 'exit 6']))")
+    p = gate.popen([sys.executable, "-c", spy])
+    assert output(p) == ""
+    assert done(p) == 6
+    assert all((gate.state / f"heavy-unit-{i}").read_text() == "" for i in range(4))
+
+
 def test_nested_call_runs_at_once(gate):
     """All four units belong to the outer job, so a nested call that queued would never return."""
     inner = " ".join(f"'{a}'" for a in CLI)
@@ -365,6 +375,16 @@ def test_off_switch(gate):
     assert done(p) == 3
     assert output(p).strip() == "[]"
     assert not gate.state.exists()
+
+
+@pytest.mark.parametrize("off", ["1", "0"])
+def test_deleted_working_directory(gate, off):
+    script = 'mkdir gone && cd gone && rmdir ../gone && exec "$@"'
+    p = gate.popen(["/bin/sh", "-c", script, "sh", *CLI, "--", "/bin/sh", "-c", "echo ran; exit 3"],
+                   CIMCIME_HEAVY_OFF=off)
+    assert done(p) == 3, p.err.read_text()
+    assert output(p).split() == ["ran"]
+    assert [r["repo"] for r in gate.jobs()] == ([] if off == "1" else ["?"])
 
 
 def test_unusable_state_dir(gate):
@@ -494,6 +514,39 @@ def test_snippet_passes_stdin_and_term(gate, cimcime):
     p.terminate()
     assert done(p) == 143
     assert not alive(child)
+
+
+def test_snippet_ctrl_c_while_python_starts(gate):
+    """sh starts a background child with INT ignored, and Python sets its own handler only after start-up."""
+    slow = gate.tmp / "slow"
+    slow.write_text(f'#!/bin/sh\ntouch starting\n"{sys.executable}" -c "import time; time.sleep(15)"\n'
+                    f'exec "{sys.executable}" -m cimcime.cli "$@"\n')
+    slow.chmod(0o755)
+    p = snippet(gate, "--", "sh", "-c", FAIL, CIMCIME_BIN=str(slow))
+    until((gate.tmp / "starting").exists, "cimcime is starting")
+    p.send_signal(signal.SIGINT)
+    assert done(p) == 130
+    assert runs(gate) == 0
+
+
+def test_snippet_ctrl_c_ends_a_running_job(gate, cimcime):
+    p = snippet(gate, "--", sys.executable, "-c", PY_SLEEP, gate.tmp / "child", CIMCIME_BIN=cimcime)
+    child = pid_in(gate.tmp / "child")
+    gate.pids.append(child)
+    p.send_signal(signal.SIGINT)
+    assert done(p) == 130
+    assert not alive(child)
+
+
+def test_snippet_without_a_temporary_file(gate, cimcime):
+    (gate.tmp / "bin").mkdir()
+    (gate.tmp / "bin" / "mktemp").write_text("#!/bin/sh\nexit 1\n")
+    (gate.tmp / "bin" / "mktemp").chmod(0o755)
+    p = snippet(gate, "--", "sh", "-c", FAIL, CIMCIME_BIN=cimcime, PATH=f"{gate.tmp / 'bin'}:{os.environ['PATH']}")
+    assert done(p) == 9
+    assert runs(gate) == 1
+    err = p.err.read_text()
+    assert "temporary file" in err and "not found" not in err
 
 
 def test_snippet_is_plain_sh():

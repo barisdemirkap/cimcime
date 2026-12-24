@@ -102,6 +102,11 @@ def done(p: subprocess.Popen) -> int:
     return p.wait(LIMIT)
 
 
+def output(p: subprocess.Popen) -> str:
+    done(p)  # first, so that a job that never starts fails the test instead of hanging it
+    return p.stdout.read().decode()
+
+
 def test_six_jobs_never_exceed_four(gate):
     jobs = [gate.hold(str(i)) for i in range(6)]
     until(lambda: gate.up() == 4, "four jobs running")
@@ -120,14 +125,14 @@ def test_wide_job_starts_with_what_is_free(gate):
         gate.hold(str(i))
     until(lambda: gate.up() == 3, "three jobs running")
     wide = gate.start("--cores", 4, "--", "sh", "-c", 'echo "$CIMCIME_HEAVY_CORES"')
-    assert wide.stdout.read().decode().strip() == "1"
+    assert output(wide).strip() == "1"
     assert done(wide) == 0
     assert (gate.jobs()[0]["cores_asked"], gate.jobs()[0]["cores"]) == (4, 1)
 
 
 def test_wide_job_gets_all_when_all_are_free(gate):
     wide = gate.start("--cores", 9, "--", "sh", "-c", 'echo "$CIMCIME_HEAVY_CORES"')
-    assert wide.stdout.read().decode().strip() == "4"
+    assert output(wide).strip() == "4"
     assert done(wide) == 0
 
 
@@ -149,7 +154,7 @@ def test_killed_wrapper_next_job_waits_for_its_children(gate):
     assert alive(leader) and alive(member)
     check = f'for p in {leader} {member}; do kill -0 $p 2>/dev/null && echo alive; done; echo started'
     nxt = gate.start("--", "sh", "-c", check)
-    assert nxt.stdout.read().decode().split() == ["started"]
+    assert output(nxt).split() == ["started"]
     assert done(nxt) == 0
     assert any(r.get("event") == "ended-orphans" for r in gate.log())
 
@@ -211,7 +216,7 @@ def test_nested_call_runs_at_once(gate):
     inner = " ".join(f"'{a}'" for a in CLI)
     p = gate.start("--cores", 4, "--", "sh", "-c", f"{inner} -- sh -c 'echo in $CIMCIME_HEAVY_CORES; exit 5'")
     assert done(p) == 5
-    assert p.stdout.read().decode().split() == ["in", "4"]
+    assert output(p).split() == ["in", "4"]
     assert [bool(r.get("nested")) for r in gate.jobs()] == [True, False]
 
 
@@ -271,7 +276,7 @@ def test_exit_codes(gate):
 def test_priority_and_group(gate):
     script = "import os; print(os.nice(0), os.getpgrp() == os.getpid(), os.environ['CIMCIME_HEAVY_HOLDER'])"
     p = gate.start("--", sys.executable, "-c", script)
-    nice, own_group, holder = p.stdout.read().decode().split()
+    nice, own_group, holder = output(p).split()
     assert (int(nice), own_group, int(holder)) == (max(5, os.nice(0)), "True", p.pid)
     assert done(p) == 0
 
@@ -279,7 +284,7 @@ def test_priority_and_group(gate):
 def test_off_switch(gate):
     p = gate.start("--", "sh", "-c", 'echo "[$CIMCIME_HEAVY_CORES]"; exit 3', CIMCIME_HEAVY_OFF="1")
     assert done(p) == 3
-    assert p.stdout.read().decode().strip() == "[]"
+    assert output(p).strip() == "[]"
     assert not gate.state.exists()
 
 
@@ -287,7 +292,7 @@ def test_unusable_state_dir(gate):
     gate.state.write_text("a file, not a folder")
     p = gate.start("--", "sh", "-c", "echo ran; exit 4")
     assert done(p) == 4
-    assert p.stdout.read().decode().split() == ["ran"]
+    assert output(p).split() == ["ran"]
     assert "warning" in p.err.read_text()
 
 
@@ -303,7 +308,7 @@ def test_log_and_report(gate):
         f.write(json.dumps(row | {"time": "2020-01-01T00:00:00+00:00", "repo": "/x/ancient"}) + "\n")
         f.write(json.dumps(row | {"repo": "/x/wide", "cores": 2, "run_s": 100, "cpu_s": 150}) + "\n")
     p = gate.start("report", "--hours", 1)
-    out = p.stdout.read().decode()
+    out = output(p)
     assert done(p) == 0
     assert "0.75" in next(line for line in out.splitlines() if "wide" in line)
     assert "ancient" not in out

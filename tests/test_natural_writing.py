@@ -181,6 +181,12 @@ def test_fact_difference(before, after, expected):
     assert facts(before, after) == [expected]
 
 
+@pytest.mark.parametrize("lang", ["tr", "en"])
+@pytest.mark.parametrize("before,after", [("20 °C", "20 °F"), ("20 ° C", "20 ° F"), ("20°C", "20°F")])
+def test_a_changed_temperature_scale_is_reported_once(lang, before, after):
+    assert [d.kind for d in check_text.compare(f"x {before}.", f"x {after}.", lang)] == ["number"]
+
+
 def test_list_numbers_are_not_facts():
     assert facts("1. Aç\n2. Kapat\n", "Aç, sonra kapat.\n") == []
 
@@ -214,6 +220,7 @@ CHANGED = [
     ("tr", "Ankara'da açıldı.", "İzmir'de açıldı."), ("en", "Ask Dr. Smith.", "Ask Dr. Jones."),
     ("tr", "Ali geldi. Sonra Ali gitti.", "Veli geldi. Sonra Ali gitti."),
     ("en", "block A", "block B"), ("tr", "Yer: A blok", "Yer: B blok"), ("both", "≥$5", "≤$5"), ("tr", "5 bina", "5 bin"),
+    ("tr", "3 saat", "3 dakika"), ("tr", "3 saatte biter", "3 dakikada biter"),
     ("both", "x mill.co.uk","x mall.co.uk"), ("both", "x 'very good' x", "x 'very bad' x"),
 ]
 
@@ -237,6 +244,8 @@ def test_swap_is_a_soft_finding():
     ("tr", "%5 ve %10", "yüzde 5 ve yüzde 10"), ("en", "$5 million", "$5m"), ("en", "3 March", "March 3rd"),
     ("en", "It isn't open.", "It is not open."), ("tr", "12 kişiye", "12 kişinin"),
     ("tr", "5 yıllık", "5 yılda"), ("en", "Tue 10:30", "Tuesday 10:30"),
+    ("tr", "09.00-18.00 saatleri arasında", "09.00-18.00 arasında"), ("tr", "9-18 saatleri arasında", "9-18 arasında"),
+    ("tr", "14.30 saatinde başlar", "14.30'da başlar"),
 ])
 def test_same_fact_written_differently_is_not_a_finding(lang, before, after):
     assert facts(before, after, lang) == []
@@ -273,6 +282,97 @@ def test_rewording_that_keeps_every_fact_is_nearly_silent():
     assert sum(1 for r in results if r) <= 2, results
 
 
+# --- Turkish verb negation: negative form / positive form -------------------------------------------------
+
+HARD_NEGATION = """
+paylaşmayız paylaşırız|etmeyiz ederiz|edemeyiz ederiz|alamayız alırız|almazsın alırsın|gelmezsiniz gelirsiniz
+almazlar alırlar|vermez verir|ısınmaz ısınır|görünmez görünür|solmaz solar|almazdı alırdı|gelmezmiş gelirmiş
+çalışmıyor çalışıyor|gelmiyorum geliyorum|görmüyoruz görüyoruz|olmuyorsa oluyorsa|alamıyorsunuz alıyorsunuz
+almadı aldı|gelmedim geldim|görmediniz gördünüz|bulmadılar buldular|yapmadık yaptık|gelmediyse geldiyse
+almamış almış|gelmemiştir gelmiştir|görmemişler görmüşler|tamamlanmadı tamamlandı|tamamlamayız tamamlarız
+almayacak alacak|gelmeyeceğiz geleceğiz|olmayacağını olacağını|alamayacaksınız alacaksınız
+gelmeyebilir gelebilir|almayabiliriz alabiliriz|olamayabilir olabilir
+kullanılmamalı kullanılmalı|girmemelisiniz girmelisiniz|kullanılmamalıdır kullanılmalıdır
+olmasın olsun|gelmesinler gelsinler|dokunmayın dokunun|girmeyiniz giriniz|gitmeyelim gidelim|almayayım alayım
+olmazsa olursa|gelmezseniz gelirseniz|olmasa olsa|gelmeseydi gelseydi|almasanız alsanız
+olmayan olan|bilmeyenler bilenler|almadığı aldığı|gelmediğimiz geldiğimiz|olmadıkça oldukça|görmeyince görünce
+almayıp alıp|olmayarak olarak|ödemeksizin ödeyerek|yapmaksızın yaparak
+yapmamak yapmak|ödenmemesi ödenmesi|açılmamasını açılmasını|gelmemeniz gelmeniz
+değil evet|değildir evet|değilse evet|yoktur vardır|yoktu vardı|yokmuş varmış"""
+SOFT_NEGATION = """
+almam alırım|yapmam yaparım|gelemem gelebilirim|göstermem gösteririm
+ödemeden ödeyip|almadan alarak|ücretsiz ücretli|kablosuz kablolu|şekersizdir şekerlidir|arızasız arızalı
+ödememe ödeme|yoksa varsa|anlaşmazlık anlaşma"""
+ASCII = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+
+
+def pairs(table):
+    return [tuple(x.split()) for line in table.strip().splitlines() for x in line.split("|")]
+
+
+def negation(before, after, lang="tr"):
+    return [d for d in check_text.compare(before, after, lang) if d.kind == "negation"]
+
+
+@pytest.mark.parametrize("sure,no,yes", [(True, *p) for p in pairs(HARD_NEGATION)]
+                         + [(False, *p) for p in pairs(SOFT_NEGATION)])
+def test_turkish_negation_is_seen_in_every_form(sure, no, yes):
+    for a, b in ((no, yes), (no.translate(ASCII), yes.translate(ASCII)),
+                 (check_text.lower(no, "tr").replace("i", "İ").replace("ı", "I").upper(), yes)):
+        for before, after in ((a, b), (b, a)):
+            found = negation(f"Bu ürün için {before} demek doğru olur.", f"Bu ürün için {after} demek doğru olur.")
+            assert [d.certain for d in found] == [sure], (before, after)
+
+
+@pytest.mark.parametrize("before,after", [
+    ("Verilerinizi üçüncü kişilerle paylaşmayız.", "Verilerinizi üçüncü kişilerle paylaşırız."),
+    ("Kargo ücreti almayız.", "Kargo ücreti alırız."), ("Ek ücret talep etmeyiz.", "Ek ücret talep ederiz."),
+    ("Bu üründe iade kabul edemeyiz.", "Bu üründe iade kabul ederiz."),
+    ("Kurulum için ücret almam.", "Kurulum için ücret alırım."),
+    ("Kartınızdan çekim yapmam.", "Kartınızdan çekim yaparım."),
+    ("Ürün yarın gelmeyebilir.", "Ürün yarın gelebilir."), ("Kapak açık olmasın.", "Kapak açık olsun."),
+    ("Kapağa dokunma!", "Kapağa dokun!"),  # a bare command is told from the noun only at the end of a sentence
+])
+def test_reviewed_turkish_negations_are_found(before, after):
+    assert negation(before, after) and negation(after, before)
+
+
+@pytest.mark.parametrize("word", """almayı almaya alması almasını almasından almadır almamız firmayız firmadan klimayı mahkemeden
+    kelimeyi tamam tamamı imam hamam sinemadan elmasın karmaşa karmaşık umuyoruz gömüyor zamanında namaz ramazan yılmaz temmuz komedi
+    fransız hırsız yalnız sensiniz geliyorsunuz almakta sistemden akşamdan mayıs mayın""".split())
+def test_words_that_only_look_negative(word):
+    assert negation(f"Burada {word} var, dedi.", "Burada bir şey var, dedi.") == []
+
+
+@pytest.mark.parametrize("before,after", [
+    ("Kimliğimi göstermem gerekiyor.", "Kimliğimi göstereceğim."),         # "my showing it"
+    ("Cihazı kullanmadan önce kılavuzu okuyun.", "Cihazı kullanmaya başlarken önce kılavuzu okuyun."),
+    ("Bu görüşmeden sonra karar verdik.", "Görüşüp karar verdik."),
+])
+def test_ambiguous_form_settled_by_the_next_word(before, after):
+    assert negation(before, after) == []
+
+
+def test_possible_nouns_are_only_places_to_look():
+    for before, after in (("Selin Korkmaz aradı.", "Selin aradı."), ("Ahmet'in olmasın dedi.", "Ahmet'in olsun dedi."),
+                          ("Verileri yok ederiz.", "Verileri sileriz.")):
+        found = negation(before, after)
+        assert found and not any(d.certain for d in found) and found[0].note
+
+
+@pytest.mark.parametrize("lang,before,after", [
+    ("en", "The warranty does not cover water damage. It covers fire.", "The warranty covers water damage. It does not cover fire."),
+    ("tr", "Su hasarını karşılamayız. Yangını karşılarız.", "Su hasarını karşılarız. Yangını karşılamayız."),
+    ("tr", "İade kabul etmeyiz, değişim yaparız.", "İade kabul ederiz, değişim yapmayız."),
+])
+def test_negation_that_moved_to_another_clause_is_a_place_to_look(lang, before, after):
+    assert [(d.status, d.certain) for d in negation(before, after, lang)] == [("order", False)]
+
+
+def test_reordered_clauses_keep_their_negation():
+    assert negation("We do not cover water damage. We cover fire.", "We cover fire, but we do not cover water damage.", "en") == []
+
+
 # --- false alarms and gaps found in review --------------------------------------------------------------
 
 @pytest.mark.parametrize("rule,text", [
@@ -303,7 +403,7 @@ def run(*args, timeout=None):
 @pytest.mark.parametrize("piece,times", [
     ("a-", 20_000), ("<!--", 20_000), ("a_", 20_000), ("_", 40_000), ("in", 20_000), ("„", 20_000),
     ("bread, milk and eggs. ", 20_000), ("bread, milk and eggs.\n", 20_000), ("toplamaktadır. ", 20_000),
-    ("5 elma, Ali 7 TL, ", 20_000),
+    ("5 elma, Ali 7 TL, ", 20_000), ("almayız, ", 20_000), ("mama", 40_000), ("ne ", 40_000), ("ücretsiz", 20_000),
 ], ids=lambda x: str(x)[:8].strip())
 def test_long_input_finishes(tmp_path, piece, times):
     path = tmp_path / "long.txt"
@@ -329,8 +429,28 @@ def test_limits_are_stated_in_help_output_and_skill(tmp_path):
     path.write_text("x", encoding="utf-8")
     skill = " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8").split())
     for text in (run("--help").stdout, run("compare", path, path, "--lang", "en").stdout, skill):
-        for limit in ("numbers written as words", "single name that starts a sentence", "at least", "conditions"):
+        for limit in check_text.LIMITS:  # word for word, so the three cannot drift apart
             assert limit in " ".join(text.split()), limit
+    for limit in ("numbers written as words", "single name that starts a sentence", "at least", "conditions", "yapma"):
+        assert limit in " ".join(check_text.LIMITS), limit
+
+
+def test_json_carries_the_limits(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("x", encoding="utf-8")
+    assert json.loads(run("compare", path, path, "--lang", "tr", "--json").stdout) == {
+        "differences": [], "limits": check_text.LIMITS}
+    out = json.loads(run("check", path, "--lang", "tr", "--json").stdout)
+    assert out["findings"] == [] and "not proof" in " ".join(out["limits"])
+    assert '"differences"' in run("--help").stdout and '"limits"' in run("--help").stdout
+
+
+def test_skill_asks_for_cut_sentences_and_never_for_invention():
+    returned = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("## Return")[1]
+    assert "sentences you cut" in " ".join(returned.split())
+    for name, rule, words in (("english.md", "en-promo", "never make it up"), ("turkish.md", "tr-tanitim", "uydurmayın")):
+        doc = (SKILL / "references" / name).read_text(encoding="utf-8")
+        assert words in next(x for x in doc.splitlines() if f"`{rule}`" in x)
 
 
 def test_cli_reports_and_does_not_judge(tmp_path):
@@ -342,7 +462,7 @@ def test_cli_reports_and_does_not_judge(tmp_path):
     b.write_text("Ücret 1.500 TL.", encoding="utf-8")
     out = run("compare", a, b, "--lang", "tr", "--json")
     assert out.returncode == 0
-    assert json.loads(out.stdout)[0]["status"] == "changed"
+    assert json.loads(out.stdout)["differences"][0]["status"] == "changed"
 
 
 def test_cli_missing_file_is_an_error(tmp_path):

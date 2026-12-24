@@ -7,6 +7,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from cimcime import usage_history
+
 STATE_DIR = Path.home() / ".local" / "state" / "cimcime"
 MAX_AGE_S = 15 * 60
 # Thresholds (percent used). Owner msg 2317 (2026-12-03): watch 80 -> 85, defer/stop_dev 90 -> 95.
@@ -109,6 +111,7 @@ def _numbers(*values: object) -> None:
 def _verdict(state_dir: Path, now: float | None) -> dict:
     now = time.time() if now is None else now
     best: dict | None = None
+    measured: list[dict] = []  # for the history; without usage.json, a copy of the statusline reading (no reset times)
     try:
         sl = json.loads((state_dir / "statusline.json").read_text())
         rl = sl["data"]["rate_limits"]
@@ -118,6 +121,7 @@ def _verdict(state_dir: Path, now: float | None) -> dict:
             "five_hour": rl["five_hour"]["used_percentage"], "seven_day": rl["seven_day"]["used_percentage"],
             "resets": {"five_hour": rl["five_hour"].get("resets_at"), "seven_day": rl["seven_day"].get("resets_at")},
         }
+        measured.append(best)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     try:
@@ -134,11 +138,14 @@ def _verdict(state_dir: Path, now: float | None) -> dict:
         u = json.loads((state_dir / "usage-probe.json").read_text())
         t = float(u["checked_at"])
         _numbers(t, u["five_hour"], u["seven_day"])
+        probe = {"source": "probe", "t": t, "five_hour": u["five_hour"], "seven_day": u["seven_day"],
+                 "resets": {"five_hour": u.get("five_hour_resets_at"), "seven_day": u.get("seven_day_resets_at")}}
+        measured.append(probe)
         if best is None or t > best["t"]:
-            best = {"source": "probe", "t": t, "five_hour": u["five_hour"], "seven_day": u["seven_day"],
-                    "resets": {"five_hour": u.get("five_hour_resets_at"), "seven_day": u.get("seven_day_resets_at")}}
+            best = probe
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
+    usage_history.record(state_dir, measured, now, MAX_AGE_S)
     if best is None:
         return dict(NO_DATA)
     age = int(now - best["t"])
@@ -230,4 +237,5 @@ def refresh_if_stale(state_dir: Path = STATE_DIR, now: float | None = None, *, p
         return "refresh-failed"
     (state_dir / "usage-probe.json.tmp").write_text(json.dumps({"checked_at": now, **parsed}))
     (state_dir / "usage-probe.json.tmp").replace(state_dir / "usage-probe.json")
+    check(state_dir, now)  # stores the new reading in the history
     return "refresh-ok"

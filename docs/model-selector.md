@@ -118,6 +118,25 @@ Stored in `<state dir>/jobs.db` (`CIMCIME_JOB_LOG` overrides) with the job title
 
 Comparing Fable and Opus on the same decisions: `docs/agents/fable-ab-test.md` (prepared, not run).
 
+## Meter (`cimcime meter`)
+
+Where the tokens of a period went, over **all** projects on this machine: main sessions, headless runs and agents;
+agent jobs per kind with calls per job; models; each split into cache read, cache write, fresh input and output. Then
+**outcome coverage**: how many finished jobs have a recorded outcome, overall and per kind, against the 50% gate.
+
+    cimcime meter [--days 7] [--until 2026-12-25T01:12:00+03:00] [--json]
+
+- It writes nothing, not even the job log. Labels and numbers only, no job titles.
+- Each API message counts once. Tokens are unweighted; how the usage limit weighs them is not known.
+- The gate is judged on the finished jobs of all projects. "known to job log" is the part `cimcime jobs` has logged;
+  jobs of sibling systems are not in that log, so they never have an outcome.
+- What cannot be read is listed as unknown. Without a readable job log the coverage is `unknown`, not 0%.
+
+**Usage history.** Each time a usage verdict is asked for (`usage-check`, the continuity driver), the fresh reading
+it saw is stored in `<state dir>/usage-history.db` (`CIMCIME_USAGE_HISTORY` overrides): first and last time seen, both
+percentages, both reset times. No extra polling. Unchanged readings extend the last row; the newest 20,000 rows are
+kept. If the file cannot be written, the verdict is the same and the reading is lost.
+
 ## Plan budget (`cimcime plan-budget`)
 
 Adds up raw tokens (cache reads included) per row of a plan and refuses a new job that does not fit. It reads; it

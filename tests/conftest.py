@@ -102,6 +102,12 @@ def _no_real_job_log(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_usage_history(monkeypatch, tmp_path_factory):
+    """Every usage verdict stores the reading it saw; tests must not write the real history."""
+    monkeypatch.setenv("CIMCIME_USAGE_HISTORY", str(tmp_path_factory.mktemp("usage") / "usage-history.db"))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_delegation_log(monkeypatch, tmp_path_factory):
     """`model-select` also records each pick in the delegation log (ADR-0012); tests must not write the real one."""
     monkeypatch.setenv("CIMCIME_DELEGATION_LOG", str(tmp_path_factory.mktemp("deleg") / "delegations.db"))

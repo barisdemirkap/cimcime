@@ -570,6 +570,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import cleanup
 
         return cleanup.run(argv[1:])
+    if argv[0] == "meter":  # a report: it writes nothing
+        from cimcime import meter
+
+        return meter.run(argv[1:])
     if argv[0] == "plan-budget":
         from cimcime import plan_budget
 
@@ -908,7 +912,7 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "handoff", "worker-meter", "jobs", "usage-calibrate", "council", "context-report", "session-start",
     "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
     "learning-lock", "model-hook", "owner-settings", "plan-budget",
-    "cleanup", "heavy",
+    "cleanup", "heavy", "meter",
 }
 
 # Claude Code hook event (slice 0 payloads, docs/memory.md) -> snapshot trigger.

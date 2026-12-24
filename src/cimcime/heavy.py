@@ -257,7 +257,10 @@ def _start(cmd: list[str], units: list[int]) -> subprocess.Popen:
 
 
 def _repo() -> str:
-    here = Path.cwd()
+    try:
+        here = Path.cwd()
+    except OSError:  # deleted: no reason not to run the command
+        return "?"
     return str(next((p for p in (here, *here.parents) if (p / ".git").exists()), here))
 
 
@@ -267,12 +270,12 @@ def _cpu() -> float:
 
 
 def gate(cmd: list[str], cores: int, timeout: float) -> int:
-    shown = {"repo": _repo(), "command": shlex.join(cmd)[:200], "cores_asked": cores}
     if os.environ.get("CIMCIME_HEAVY_OFF") == "1":
         return _direct(cmd)
     if fcntl is None:
         _say("warning: no file locks on this system, running directly")
         return _direct(cmd)
+    shown = {"repo": _repo(), "command": shlex.join(cmd)[:200], "cores_asked": cores}
     if _alive(os.environ.get("CIMCIME_HEAVY_HOLDER", "")):
         _log({**shown, "nested": True})
         return _direct(cmd)

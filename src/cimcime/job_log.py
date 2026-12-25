@@ -93,12 +93,16 @@ def fable_budget() -> tuple[int | None, str | None]:
 
 def read_tag(description: object) -> dict:
     """Kind, complexity, risk, written and title of a job description. Lenient: old or odd tags must not lose a
-    job. No known kind: `untagged`; a word that is not a valid level: `unknown`."""
+    job. No known kind: `untagged`; a word that is not a valid level: `unknown`; a pin to something that is not a
+    model: `pinned`. So free text of a tag can only end up in the title."""
     text = description if isinstance(description, str) else ""
     m = _TAG.match(text)
     words = m.group(1).split() if m else []
     kind = words[0] if words else ""
-    if not (kind in _KINDS or kind == "pinned" or kind.startswith("pinned:")):
+    if kind.startswith("pinned:"):
+        model = family(kind.removeprefix("pinned:"))
+        kind = f"pinned:{model}" if model else "pinned"
+    if not (kind in _KINDS or kind.partition(":")[0] == "pinned"):
         return {"kind": UNTAGGED, "complexity": UNKNOWN, "risk": UNKNOWN, "written": 0,
                 "title": text.strip()[:TITLE_CHARS]}
     levels = words[1:]

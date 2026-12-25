@@ -74,6 +74,17 @@ def test_backup_copies_the_user_config(fake_home: Path, tmp_path: Path) -> None:
     assert (dest / "cimcime-messages.db").is_file()
 
 
+def test_backup_copies_the_job_log_and_the_usage_history(fake_home: Path, tmp_path: Path) -> None:
+    state = fake_home / ".local" / "state" / "cimcime"
+    _db(state / "jobs.db", ["job"])
+    _db(state / "usage-history.db", ["reading"])
+    dest = _run_backup(fake_home, tmp_path)
+    for name, row in (("cimcime-jobs", "job"), ("cimcime-usage-history", "reading")):
+        con = sqlite3.connect(dest / f"{name}.db")
+        assert con.execute("SELECT text FROM messages").fetchall() == [(row,)]
+        con.close()
+
+
 def test_backup_takes_cimcime_config_env_over_the_default_path(fake_home: Path, tmp_path: Path) -> None:
     other = tmp_path / "elsewhere.toml"
     other.write_text('repo = "a/b"\n', encoding="utf-8")

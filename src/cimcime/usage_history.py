@@ -22,7 +22,7 @@ from pathlib import Path
 HISTORY_ENV = "CIMCIME_USAGE_HISTORY"
 HISTORY_FILE = "usage-history.db"
 MAX_ROWS = 20_000  # the oldest go first; at 500 changes a day that is 40 days, about 2 MB
-LOCK_WAIT_S = 0.5  # a verdict must not wait longer than this for the history
+LOCK_WAIT_S = 0  # never wait for another process: SQLite applies a wait to each statement, and a verdict is waiting
 _VALUES = ("five_hour", "seven_day", "five_hour_resets_at", "seven_day_resets_at")
 _SCHEMA = """CREATE TABLE IF NOT EXISTS readings (
     t REAL NOT NULL, last_t REAL NOT NULL, five_hour REAL NOT NULL, seven_day REAL NOT NULL,
@@ -35,7 +35,8 @@ def history_path(state_dir: Path) -> Path:
 
 def record(state_dir: Path, readings: list[dict], now: float, max_age_s: float) -> None:
     """Add the fresh ones of `readings` ({source, t, five_hour, seven_day, resets}). Never raises: the caller is a
-    usage verdict, which must not depend on this file."""
+    usage verdict, which must not depend on this file. Never waits either: while another process holds the lock the
+    readings are skipped, and the next check stores them if they are still the current ones."""
     try:
         fresh = sorted((r for r in readings if 0 <= now - r["t"] <= max_age_s), key=lambda r: r["t"])
         if not fresh:

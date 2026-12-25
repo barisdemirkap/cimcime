@@ -199,13 +199,18 @@ def _table(title: str, groups: dict[str, dict], total: int, extra: dict | None =
     return lines
 
 
-def _coverage_lines(o: dict) -> list[str]:
+def _coverage_lines(r: dict) -> list[str]:
+    """The period stands next to the percentage, because the same log gives very different ones for 2 and 30 days."""
+    o, days = r["outcomes"], f"{(r['until'] - r['since']) / 86400:g}"
+
     def line(name: str, c: dict) -> str:
         recorded = "unknown" if c["recorded"] is None else c["recorded"]
         return f"{name:<20}{c['finished']:>10}{recorded:>10}{_pct(c['coverage']):>10}"
 
     state = {True: "met", False: "NOT met", None: "unknown"}[o["gate_met"]]
-    lines = ["", f"outcome coverage: gate of {o['gate']:.0%} {state}" + (f" ({o['why_unknown']})" if o["why_unknown"] else ""),
+    lines = ["", f"outcome coverage over {days} day{'' if days == '1' else 's'} ({_time(r['since'])} to {_time(r['until'])}): "
+                 f"{_pct(o['overall']['coverage'])}, gate of {o['gate']:.0%} {state}"
+                 + (f" ({o['why_unknown']})" if o["why_unknown"] else ""),
              f"{'finished jobs':<20}{'finished':>10}{'recorded':>10}{'coverage':>10}", line("all", o["overall"])]
     if o["job_log"]:
         lines.append(line("known to job log", o["job_log"]))
@@ -222,7 +227,7 @@ def format_report(r: dict) -> str:
             "jobs": lambda g: g["jobs"], "per job": lambda g: f"{g['calls_per_job']:.1f}",
             "median": lambda g: f"{g['median_calls']:g}"})
         lines += _table("model", r["by_model"], total)
-        lines += _coverage_lines(r["outcomes"])
+        lines += _coverage_lines(r)
     else:
         lines.append("no calls found in this period")
     u, h = r["unknown"], r["usage_readings"]

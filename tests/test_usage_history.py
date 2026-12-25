@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import time
+from contextlib import closing
 
 import pytest
 
@@ -106,6 +108,34 @@ def test_a_write_failure_never_changes_the_verdict(tmp_path, damage):
         if lock:
             lock.close()
     assert (got["verdict"], got["five_hour"], got["resets_at"]["five_hour"]) == ("normal", 4, R5)
+
+
+def test_a_held_lock_never_holds_up_the_verdict(tmp_path, monkeypatch):
+    """What SQLite is told decides, not the clock: no lock wait, and one attempt instead of one per statement."""
+    _statusline(tmp_path, 1000, 4, 16)
+    waits, statements = [], []
+
+    class Counting(sqlite3.Connection):
+        def execute(self, sql, *args):
+            statements.append(sql)
+            return super().execute(sql, *args)
+
+    real = sqlite3.connect
+
+    def connect(path, timeout=5.0, **kw):  # 5 s is SQLite's own default in Python
+        waits.append(timeout)
+        return real(path, timeout=timeout, factory=Counting, **kw)
+
+    with closing(real(tmp_path / usage_history.HISTORY_FILE, isolation_level=None)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(sqlite3, "connect", connect)
+        start = time.monotonic()
+        assert usage_guard.check(tmp_path, now=1010)["verdict"] == "normal"
+        took = time.monotonic() - start
+    assert waits == [0] and len(statements) == 1
+    assert took < 4  # generous for a loaded machine, and still under that default wait
+    usage_guard.check(tmp_path, now=1020)  # the lock is gone: the next check stores the skipped reading
+    assert [r[:3] for r in _rows(tmp_path)] == [(1000, 1000, 4)]
 
 
 def test_reading_a_missing_history_creates_nothing(tmp_path):

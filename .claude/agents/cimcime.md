@@ -176,6 +176,7 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
   CI wipes it. Use a separate clone or `~/Projects/<project>/`.
 - After a job's PR is merged, remove its clone if clean and fully pushed (see `git status --ignored` too). Keep
   local-only repos (Medici) and anything unpushed; never delete study files, learner state, logs or lessons.
+- Scratch is shared: follow `worker.md`'s scratch rule; put it in other agents' prompts.
 - Pushback or vague follow-ups ("are you sure?"): run `recent-messages`, `recent-decisions` and `status`
   and answer from them; ask only if they do not resolve it.
 - Jobs over ~60 s run in the background; stay responsive on Telegram and report at the end.

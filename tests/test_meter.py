@@ -112,6 +112,26 @@ def test_gate_is_met_at_exactly_half_and_not_by_rounding(projects):
     assert meter.coverage([]) == {"finished": 0, "recorded": 0, "coverage": None, "met": None}
 
 
+@pytest.mark.parametrize("days,named", [(2, "2 days"), (7, "7 days"), (1, "1 day"), (0.5, "0.5 days")])
+def test_the_coverage_line_names_its_period(projects, days, named):
+    _log(projects, aaaaaa1="accepted")
+    (line,) = [x for x in meter.format_report(_measure(projects, days=days)).splitlines() if x.startswith("outcome coverage")]
+    assert f"over {named} (" in line and "33.3%" in line and "NOT met" in line
+    assert f"{meter._time(NOW - days * DAY)} to {meter._time(NOW)}" in line
+
+
+@pytest.mark.parametrize("description", [
+    "[pinned:SECRETWORD low low] x", "[pinned:opus-SECRETWORD low low] x", "[SECRETWORD low low] x",
+    "[edit SECRETWORD SECRETWORD] x", "[edit low low SECRETWORD] x", "[edit low low written SECRETWORD] x",
+    "[pinned SECRETWORD] x", "[edit:SECRETWORD low low] x", "[SECRETWORD", {"SECRETWORD": 1}])
+def test_free_text_in_a_tag_never_reaches_the_output(projects, description, capsys):
+    _agent(projects / "a", "dddddd1", description, _call("d1", NOW - 5))
+    _log(projects)
+    for extra in ([], ["--json"]):
+        assert cli._local_command(["meter", "--projects-dir", str(projects), "--until", _iso(NOW), *extra]) == 0
+        assert "SECRET" not in capsys.readouterr().out
+
+
 def test_missing_or_broken_job_log_makes_coverage_unknown_not_zero(projects, monkeypatch, tmp_path):
     for path in (tmp_path / "none.db", tmp_path / "bad.db"):
         monkeypatch.setenv(job_log.LOG_ENV, str(path))

@@ -130,12 +130,15 @@ agent jobs per kind with calls per job; models; each split into cache read, cach
 - Each API message counts once. Tokens are unweighted; how the usage limit weighs them is not known.
 - The gate is judged on the finished jobs of all projects. "known to job log" is the part `cimcime jobs` has logged;
   jobs of sibling systems are not in that log, so they never have an outcome.
+- Coverage depends strongly on the period (on 25 Dec: 50.7% over 2 days, 33% over 7, 6.8% over 30), so its line names
+  the period. Quote the two together.
 - What cannot be read is listed as unknown. Without a readable job log the coverage is `unknown`, not 0%.
 
 **Usage history.** Each time a usage verdict is asked for (`usage-check`, the continuity driver), the fresh reading
 it saw is stored in `<state dir>/usage-history.db` (`CIMCIME_USAGE_HISTORY` overrides): first and last time seen, both
 percentages, both reset times. No extra polling. Unchanged readings extend the last row; the newest 20,000 rows are
-kept. If the file cannot be written, the verdict is the same and the reading is lost.
+kept. A verdict never waits for this file: if another process holds it, the reading is skipped, and the next check
+stores it if it is still the current one. If the file cannot be written at all, the verdict is the same.
 
 ## Plan budget (`cimcime plan-budget`)
 

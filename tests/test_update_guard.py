@@ -209,7 +209,7 @@ def test_workflow_order():
 @pytest.mark.parametrize("uv, restart", [
     ("echo 'skip no-version-changed'", "false"), ("echo 'defer changed: x -> queue#1'", "false"),
     ("echo 'restart changed: x'", "true"), ("echo 'restart service-down'", "true"),
-    ("exit 1", "true"), ("true", "true"),  # a crash or no answer restarts, as in deploy.yml
+    ("exit 1", "false"), ("true", "false"),  # a crash or no answer never kills running agents
 ])
 def test_workflow_obeys_the_guard(tmp_path, uv, restart):
     assert run_step("cli update-restart)", tmp_path, uv=uv)[1] == f"restart={restart}\n"

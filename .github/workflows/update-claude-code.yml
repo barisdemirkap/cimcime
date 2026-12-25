@@ -44,15 +44,18 @@ jobs:
         id: scope
         run: |
           # A restart kills the session's turn and background agents (2026-12-25: five, with nothing upgraded).
-          # src/cimcime/deploy_guard.py decides, as for deploy.yml. A crash = restart, as there.
+          # src/cimcime/deploy_guard.py decides, as for deploy.yml. Unlike there, a
+          # crash = no restart: the old version still works, and the record stays for the next run's decision.
           decision="$(uv run --quiet python -m cimcime.cli update-restart)" \
-            || decision="restart update-restart-failed (safe default)"
+            || decision="failed: no answer from update-restart"
           echo "update-restart: $decision"
           case "$decision" in
+            restart*) restart=true ;;
             skip*) restart=false ;;
             defer*) restart=false
               echo "::notice::Session restart deferred, background work is running: $decision" ;;
-            *) restart=true ;;
+            *) restart=false
+              echo "::warning::No restart decided, the next run decides again: $decision" ;;
           esac
           echo "restart=$restart" >> "$GITHUB_OUTPUT"
       - name: Restart the telegram-channel service so it picks up the new binary

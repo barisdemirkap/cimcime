@@ -29,6 +29,8 @@ TOOLS = "Read,Write,Edit,Bash"
 MIN_FREE_GIB = 5
 WEEKLY_CEILING = 85
 RUN_TIMEOUT_S = 90 * 60
+# Else the CLI tells the run about its memory folder, which is outside the run folder: a look there voids the run.
+NO_MEMORY = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
@@ -198,7 +200,7 @@ def run_once(exam: Exam, args, work: Path, spent: int) -> tuple[dict, dict | Non
     lines, state, started = [], {"stop": None, "seen": None}, time.time()
     with log.open("w") as out, (log.with_suffix(".err")).open("w") as err:
         proc = subprocess.Popen(command, cwd=run_dir, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL,
-                                text=True, start_new_session=True)
+                                text=True, start_new_session=True, env=os.environ | NO_MEMORY)
 
         def watch():
             while proc.poll() is None:

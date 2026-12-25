@@ -73,7 +73,7 @@ installed plugins before the upgrades and asks the same guard afterwards (`cimci
 | changed, no background work | restart |
 | changed, background work running | no restart; one queue item asks the session to restart when idle, shared with deploys |
 | versions unreadable | counts as changed, like a deploy whose diff cannot be read |
-| the guard itself fails | restart, as in `deploy.yml` |
+| the guard itself fails | no restart (unlike `deploy.yml`): the old version still works, and the next daily run decides again |
 
 The record is deleted after the decision, so an upgrade in a run that was cut off is seen by the next run.
 `service verify` always runs: without a restart it checks that the session already running is alive.

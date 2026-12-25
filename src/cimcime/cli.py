@@ -591,6 +591,10 @@ def _local_command(argv: list[str]) -> int | None:
         from cimcime import deploy_guard
 
         return deploy_guard.run(argv[1:])
+    if argv[0] == "update-restart":
+        from cimcime import deploy_guard
+
+        return deploy_guard.run_update(argv[1:])
     if argv[0] == "verify-work":
         from cimcime import verify_work
 
@@ -910,8 +914,8 @@ _LOCAL_COMMANDS = _MEMORY_COMMANDS | {
     "usage-report", "remote", "eval-memory", "export-data", "delete-data", "open-decisions", "decision",
     "doctor", "init", "service", "watchdog", "status", "voice", "usage-check", "continuity", "queue", "model-select",
     "handoff", "worker-meter", "jobs", "usage-calibrate", "council", "context-report", "session-start",
-    "pr-wait", "deploy-verify", "deploy-restart", "verify-work", "health", "ci-audit", "profile", "unpark-agents",
-    "learning-lock", "model-hook", "owner-settings", "plan-budget",
+    "pr-wait", "deploy-verify", "deploy-restart", "update-restart", "verify-work", "health", "ci-audit", "profile",
+    "unpark-agents", "learning-lock", "model-hook", "owner-settings", "plan-budget",
     "cleanup", "heavy", "meter",
 }
 

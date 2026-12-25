@@ -5,9 +5,10 @@ name: update-claude-code
 # calistirsin", later widened to all of brew) and every installed Claude Code plugin. Agent
 # model versions need no bump: the agents use the `haiku` / `inherit` aliases, which already
 # resolve to the latest model. Runs on the self-hosted runner, same host as the always-on
-# telegram-channel launchd service - afterwards that service is restarted so it actually
-# picks up the new binary/plugin (a running process keeps the old one mapped until
-# relaunched). workflow_dispatch allows a manual run too.
+# telegram-channel launchd service - when claude or a plugin changed, that service is restarted
+# so it actually picks up the new one (a running process keeps the old one mapped until
+# relaunched), or asked to restart itself later while background agents run.
+# workflow_dispatch allows a manual run too.
 on:
   schedule:
     - cron: "0 6 * * *" # once daily
@@ -23,6 +24,10 @@ jobs:
     timeout-minutes: 30
     # No checkout: the plugin and service steps use the live checkout as deploy.yml left it.
     steps:
+      - name: Record the installed versions
+        run: |
+          uv run --quiet python -m cimcime.cli update-restart --record \
+            || echo "::warning::versions not recorded; the decision below counts them as changed"
       - name: Upgrade Homebrew formulae and casks
         working-directory: ${{ runner.temp }}
         run: |
@@ -31,10 +36,30 @@ jobs:
           brew cleanup || true
       - name: Update Claude Code plugins
         run: |
-          claude plugin list | sed -n 's/^ *❯ //p' | while read -r plugin; do
+          # Built-in plugins come with the binary: updating one always fails with "not found".
+          claude plugin list | sed -n -e '/@builtin *$/d' -e 's/^ *❯ //p' | while read -r plugin; do
             claude plugin update "$plugin" || echo "could not update $plugin"
           done
+      - name: Decide whether the live session must restart
+        id: scope
+        run: |
+          # A restart kills the session's turn and background agents (2026-12-25: five, with nothing upgraded).
+          # src/cimcime/deploy_guard.py decides, as for deploy.yml. Unlike there, a
+          # crash = no restart: the old version still works, and the record stays for the next run's decision.
+          decision="$(uv run --quiet python -m cimcime.cli update-restart)" \
+            || decision="failed: no answer from update-restart"
+          echo "update-restart: $decision"
+          case "$decision" in
+            restart*) restart=true ;;
+            skip*) restart=false ;;
+            defer*) restart=false
+              echo "::notice::Session restart deferred, background work is running: $decision" ;;
+            *) restart=false
+              echo "::warning::No restart decided, the next run decides again: $decision" ;;
+          esac
+          echo "restart=$restart" >> "$GITHUB_OUTPUT"
       - name: Restart the telegram-channel service so it picks up the new binary
+        if: steps.scope.outputs.restart == 'true'
         run: ./scripts/install_telegram_launchd.sh
-      - name: Verify the restarted session is alive
+      - name: Verify the session is alive
         run: uv run --quiet python -m cimcime.cli service verify

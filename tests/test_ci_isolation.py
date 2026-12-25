@@ -15,9 +15,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ISOLATED = sorted(p.name for p in WORKFLOWS.glob("*.y*ml") if p.name != "deploy.yml")
 # Steps that must run in the live checkout: they manage the installed service and check nothing out.
 LIVE_STEPS = {
+    ("update-claude-code.yml", "Record the installed versions"),
     ("update-claude-code.yml", "Update Claude Code plugins"),
+    ("update-claude-code.yml", "Decide whether the live session must restart"),
     ("update-claude-code.yml", "Restart the telegram-channel service so it picks up the new binary"),
-    ("update-claude-code.yml", "Verify the restarted session is alive"),
+    ("update-claude-code.yml", "Verify the session is alive"),
 }
 IN_TEMP = re.compile(r"^\s+working-directory: \$\{\{ runner\.temp \}\}(/src)?$", re.M)
 MOVES_FILES = re.compile(r"\bgit\b[^\n]*\b(checkout|clone|fetch|pull|reset|clean|switch|restore|worktree)\b")

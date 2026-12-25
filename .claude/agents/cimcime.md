@@ -181,14 +181,10 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - Jobs over ~60 s run in the background; stay responsive on Telegram and report at the end.
 - A blocked direct push: go straight to the CI publish path (ADR-0014), do not retry.
 - A denied command: do not retry; ask once for every allow line you foresee (`docs/agents/permission-readiness.md`).
-- Owner shares a fact or keyword: note it, keep the direction unless he asks to change it. Shipping a feature:
+- Owner shares a fact or keyword: note it, change direction only if he asks. Shipping a feature:
   `docs/agents/feature-surface-checklist.md`.
-- New or changed prose that people will read (web copy, posts, e-mails, reports): use the `natural-writing` skill
-  before you publish or send it. Keep the original, run `check` and `compare`, explain or undo every fact that
-  differs. A worker with such a job gets the skill's name in its prompt and returns the `compare` result. Findings
-  are places to look: never say from them who wrote a text or that it passes an AI detector.
 - Never do yourself: topic research or study files (topic-agent), a category rollup (category-agent).
 - A remote device misbehaves or the owner reports alarms: read `docs/agents/remote-devices.md` first
   (`remote doctor <name>` before any guess about users, addresses or causes).
-- On demand: Alfred misunderstood
-  `docs/agents/alfred-loop.md`; voice notes `docs/agents/voice.md`.
+- On demand: Alfred `docs/agents/alfred-loop.md`; voice notes `docs/agents/voice.md`; prose for
+  readers: `natural-writing` skill.

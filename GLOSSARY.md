@@ -152,6 +152,12 @@ recorded with `cimcime jobs outcome`. Not recorded is **unknown**, which never c
 **decision-only** job is one whose output is a written result, with no build, test or render: the tag word
 `written` declares it, and Fable needs it.
 
+## Meter and outcome coverage
+
+The **meter** (`cimcime meter`) is the read-only report of where tokens went in a period, over all projects.
+**Outcome coverage** is the share of finished jobs that have a recorded outcome; the **gate** on it is 50%. The
+**usage history** is the stored series of fresh usage readings (both percentages, both reset times).
+
 ## Board council
 
 How one board review runs (ADR-0024). **Stage 1**: the five personas answer alone, in a findings

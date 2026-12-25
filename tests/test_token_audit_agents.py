@@ -18,6 +18,21 @@ def test_lean_worker_agent():
     assert "general-purpose only when" in fm["description"]
 
 
+def test_scratch_folder_rule():
+    """2026-12-25: a wildcard delete in the scratch folder all agents of a session share took another job's database."""
+    def text(path):
+        return " ".join((REPO / path).read_text(encoding="utf-8").split())
+
+    worker = text(".claude/agents/worker.md")
+    for rule in ("own subfolder, named after the job", "databases included", "delete only that subfolder, by its full name",
+                 "never use a wildcard", "never delete the shared folder", "permanent folder under `~/Projects`"):
+        assert rule in worker, rule
+    # other agent types do not read worker.md, so the orchestrator passes the rule on
+    assert "`worker.md`'s scratch rule; put it in other agents' prompts" in text(".claude/agents/cimcime.md")
+    for path in (".claude/skills/break-ui/SKILL.md", "docs/agents/ui-skills.md"):
+        assert "your own subfolder of the scratch folder" in text(path), path
+
+
 def test_orchestrator_prompt_is_short_and_keeps_its_rules():
     text = (REPO / ".claude" / "agents" / "cimcime.md").read_text(encoding="utf-8")
     # 13k, not 10k: the owner's never-skip rules stay inline (review of PR #211 restored the ones the cut dropped).

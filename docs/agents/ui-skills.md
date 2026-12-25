@@ -177,9 +177,10 @@ Source: https://github.com/pbakaus/impeccable, commit `953ce393b6b6b7357ca076eb7
 ### Proposed safe way to run `detect` (not yet run, pending review)
 
 1. Do not use `npx impeccable install` and add no hook. Do not run `npx impeccable` (auto-download).
-2. Fetch the release asset for the pinned engine (0.1.35, `engine-v0.1.35`) by hand into a scratch
-   dir, verify its SHA-256 against `engine-checksums.txt` from the pinned commit, then run it via
-   `IMPECCABLE_BIN=<path>` so no download logic runs.
+2. Fetch the release asset for the pinned engine (0.1.35, `engine-v0.1.35`) by hand into
+   your own subfolder of the scratch folder (at the end delete only that subfolder, by its full name), verify
+   its SHA-256 against `engine-checksums.txt` from the pinned commit, then run it via `IMPECCABLE_BIN=<path>`
+   so no download logic runs.
 3. Environment: `DO_NOT_TRACK=1 IMPECCABLE_NO_TELEMETRY=1 IMPECCABLE_OFFLINE=1
    IMPECCABLE_NO_UPDATE_CHECK=1 CI=1 IMPECCABLE_HOME=<scratch dir>` (CI=1 also suppresses setup reports;
    a scratch `IMPECCABLE_HOME` keeps it out of `~/.impeccable`). Not signed in, so no uploads.

@@ -208,6 +208,9 @@ and intervene with an audit trail (see `cimcime.toml.example` and ADR-0021).
 
 `heavy [--cores N] [--timeout S] -- <command>`, `heavy report [--hours 12]`: run a test suite or other heavy job when one of four units is free (ADR-0026).
 
+`meter` (`--days N`, `--until TIME`, `--json`): where the tokens went (main session, headless runs, agents; job kind;
+model) and how many finished jobs have a recorded outcome. It only reports; see [docs/model-selector.md](docs/model-selector.md).
+
 `cleanup` (`--path DIR`, `--json`, `--limit N`): lists the project copies directly under your projects folder
 (default `~/Projects`) that are finished and could be deleted without losing anything, the dependency folders
 (`.venv`, `node_modules`) of idle copies, and why every other copy is kept. It only reports; it has no delete

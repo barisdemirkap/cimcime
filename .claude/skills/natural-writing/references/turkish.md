@@ -16,7 +16,7 @@ liste İngilizce içindir ve sözcük sözcük çevrilince işe yaramaz. Tek bul
 | `tr-ceviri` | bir üst seviyeye taşıyın, potansiyelini ortaya çıkarın | Neyin değişeceğini söyleyin |
 | `tr-kaynaksiz` | uzmanlara göre, araştırmalar gösteriyor | Kaynağı yazın, yoksa sorun ya da çıkarın |
 | `tr-zorluk` | tüm zorluklara rağmen gelecek parlak | Sorunu adıyla yazın ya da çıkarın |
-| `tr-tanitim` | eşsiz, çığır açan, son teknoloji | Etkileyecek ayrıntıyı verin |
+| `tr-tanitim` | eşsiz, çığır açan, son teknoloji | Etkileyecek ayrıntıyı verin; metinde yoksa sorun, uydurmayın |
 | `tr-isim-zinciri` | verilerin analizinin sonuçlarının paylaşılması | Fiil kullanın: verileri inceleyip sonucu paylaşmak |
 | `tr-tarafindan` | ekibimiz tarafından kurulur (sık sık) | Ekibimiz kurar |
 | `tr-baglac` | Ayrıca ... Bununla birlikte ... Öte yandan ... | Çoğunu silin, sıra zaten bağı kurar |

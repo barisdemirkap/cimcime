@@ -8,6 +8,10 @@
 It reports; it does not judge. A finding is not proof of who or what wrote a text, and a text with no
 findings is not thereby good. Exit code 0 means the report ran, 2 means bad usage, an unreadable file
 or a file above 500,000 bytes.
+
+--json prints one object: {"findings": [...], "limits": [...]} for check, {"differences": [...],
+"limits": [...]} for compare. "limits" is always there: what the report does not see, one text per item.
+A difference with "certain": false is a place to look (`look:` in the plain output).
 """
 import argparse
 import json
@@ -19,15 +23,18 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 
 MAX_BYTES = 500_000
-NOT_SEEN = """\
-compare does not see these, so no finding does not mean no change. Read both texts for:
-- numbers written as words (five, beş), and relative dates (tomorrow, yarın)
-- a single name that starts a sentence, unless it also stands inside a sentence somewhere; names in lower case
-- which thing a number, name or negation belongs to: it reports a changed order, and nothing else
-- a Turkish negative command (yapma), and negation by another word (closed, impossible, -sız)
-- a unit further away than the next word; inch and foot marks (5", 5')
-- degree and conditions (at least, may, only, if; en az, belki, yalnızca, -sa), legal and safety wording
-- ordinary words: "the red valve" and "the blue valve" look the same"""
+LIMITS = [  # SKILL.md repeats these word for word; a test compares them
+    "numbers written as words (five, beş), and relative dates (tomorrow, yarın)",
+    "a single name that starts a sentence, unless it also stands inside a sentence somewhere; names in lower case",
+    "which thing a number, name or negation belongs to: a swap is only a place to look, and can be missed",
+    "a Turkish negative command without an ending (yapma), unless it ends the sentence: it looks like the noun",
+    "negation by another word (closed, impossible, kapalı, hariç)",
+    "a unit further away than the next word; inch and foot marks",
+    "degree, time and conditions (at least, may, only, if, before; en az, belki, önce, -sa), legal and safety wording",
+    "ordinary words: \"the red valve\" and \"the blue valve\" look the same",
+]
+NOT_SEEN = "\n- ".join(["compare does not see these, so no finding does not mean no change. Read both texts for:", *LIMITS])
+CHECK_LIMITS = ["Findings are places to look, not proof of who wrote this.", "No findings does not mean the text is good."]
 WINDOW = 150  # words; density rules count hits inside a stretch this long
 
 
@@ -465,7 +472,8 @@ ENDINGS = re.compile(r"(?:l[ae]r|l[ıiuü][kğ]|n?[ıiuü]n|s?[ıiuü]|y?[ae]|[d
 CASE_ENDING = re.compile(r"['’](?:n?[dt][ae]n?|[yn]?[ae]|[yns]?[ıiuü]|n?[ıiuü]n)\b")
 # After a number these are not what is being counted.
 NOT_A_UNIT = {
-    "tr": set("ve veya ya ile ila de da ki bu şu o bir için gibi olarak ise ama oranında olan".split()),
+    "tr": set("ve veya ya ile ila de da ki bu şu o bir için gibi olarak ise ama oranında olan "
+              "arası arasında arasındaki".split()),
     "en": set("a an the and or of to in on at by for from with is are was were be will has have had it its this that "
               "which who we you they he she our your my their his her as but if when while then than per because since until off".split())}
 
@@ -556,7 +564,11 @@ def _unit(before, number, after, lang):
     if lang == "tr" and re.search(r"\b(?:1[89]|20)\d\d$", before + number) and re.match(r" yılı", after):
         return ordinal, prefix, ""  # "2019 yılında" is the year 2019, like "2019'da"
     after = re.sub(r"^['’]\w+", "", after)
-    names =[prefix] if prefix else []
+    if lang == "tr":  # "18.00 saatleri arasında" names a time; "3 saat" counts
+        if re.fullmatch(r"[012]?\d[.:][0-5]\d", number) and re.match(r" saatin(?:de|den|e)\b", after):
+            return ordinal, prefix, ""
+        after = re.sub(r"^ saatler\w*", "", after)
+    names = [prefix] if prefix else []
     word = ""
     glued = bool(WORD.match(after))
     m = WORD.match(after, 0 if glued else after[:1] in (" ", "\u00a0", "-"))
@@ -629,12 +641,130 @@ NOT_A_NAME = {
 OPENERS = {  # ordinary words that often stand before a name at the start of a sentence
     "tr": set("sayın sevgili bugün dün yarın şimdi sonra önce ayrıca burada yeni".split()),
     "en": set("contact ask call email meet visit see dear today yesterday tomorrow now then also both new please".split())}
-NEGATION = {
-    "tr": re.compile(r"\b(?:(değil)\w*|(yok)(?:tur|tu|muş|ken|sa)?|(hayır|asla)|(ne) [^.!?\n]{1,40}? ne|"
-                     r"\w{2,}(?:m[ıiuü]yor|m[ae]z|m[ae]d[ıi]|m[ae]y[ae]c[ae][kğ]|m[ae]m[ıi]ş|m[ae]m[ae](?:k|l[ıi]|s[ıi])"
-                     r"|m[ae]y[ae]n|m[ae]d[ae]n|m[ae]y[ıi]n(?:[ıi]z)?\b)\w*)"),
-    "en": re.compile(r"\b(?:(no)(?!\.? ?\d)|(not|never|without|none|neither|nor|nothing|nobody)|can(not)|\w+n['’](t))\b")}
-NOT_NEGATION = re.compile(r"komedi|namaz|yılmaz|temmuz")
+ENGLISH_NEGATION = re.compile(
+    r"\b(?:(no)(?!\.? ?\d)|(not|never|without|none|neither|nor|nothing|nobody)|can(not)|\w+n['’](t))\b")
+
+# Turkish says "not" with -ma/-me between the verb stem and its ending. A word is negative if it splits into
+# a possible stem, -ma/-me and an ending that only a negative verb has. The word is first written without
+# Turkish letters (ş stays), so the ASCII spelling takes the same way: "I" below is ı/i, "A" follows -ma/-me.
+PLAIN = str.maketrans("ıüöçğâîû", "iuocgaiu")
+
+
+def _endings(*rows):
+    return {v: re.compile("|".join(f"(?:{r})" for r in rows).replace("A", v).replace("I", "i").replace("S", "[sş]"))
+            for v in "ae"}
+
+
+NEGATIVE_ENDINGS = _endings(
+    r"mAyIz|mAz(?:sIn(?:Iz)?|lAr\w*|dI\w*|mIS\w*|sA\w*|ken)?",                     # aorist
+    r"mAdI(?:m|n|k\w*|g\w*|nIz|lAr\w*|ys\w*|yd\w*)?|mAmIS\w*",                        # past; -madığı, -madıkça
+    r"mAyAcA[kg]\w*|mAyAbil\w*|mAmA\w+",                                              # future, ability; -mamalı, -maması
+    r"mAsIn(?:lAr)?|mAyIn(?:Iz)?|mAyAlIm|mAyAyIm",                                    # wishes and commands
+    r"mAsA(?:m|n|k|nIz|lAr|yd\w*|nA|nIzA)?",                                          # condition
+    r"mAyAn\w*|mAyIncA\w*|mAyIp|mAyArA[kg]|mAyAlI|mAyIS\w*|mAyIver\w*|mAksIzIn")      # participles, converbs
+MAYBE_NEGATIVE_ENDINGS = _endings(r"mAm|mAdAn|mAmA|mAz(?:lI[kg]\w*|I\w{0,3}|A)")   # also a noun: "my taking", "impasse"
+PRESENT = re.compile(r"m[iu]yor\w*")
+# What stands before -ma/-me in words that are not negative verbs: firma, klima, tamam, zaman, mahkeme, gömüyor ...
+NOT_A_STEM = set("fir kli ta ha na ra za cu ro for hur lok trav plaz panora dra mahke keli yu go ko".split())
+WITHOUT = re.compile(r"\w*[aeiou]\w*s[iu]z(?:ca|ce|d[iu]r|l[ae]r\w*|l[iu][kg]\w*)?")
+NOT_WITHOUT = re.compile(r"(?:fran|hir|tel|is|ok|an)s[iu]z")
+NEGATIVE_WORDS = [(re.compile(p), label) for p, label in (
+    (r"degil\w*", "değil"), (r"yok(?:tur|tu\w*|mu[sş]\w*|ken|sun\w*|lu[kg]\w*)?", "yok"), (r"hayir", "hayır"), (r"asla", "asla"))]
+SETTLED = {  # the next word shows that the ambiguous form is a noun: "almam gerekiyor", "almadan önce"
+    "mam": re.compile(r" (?:gerek|laz[iı]m|[sş]art|i[cç]in\b|m[uü]mk[uü]n)"), "madan": re.compile(r" (?:[oö]nce|sonra|evvel)")}
+
+
+def _negative_verb(word):
+    """True: a negative verb; False: perhaps one; None: no."""
+    result = None
+    for m in re.finditer("m[aeiu]", word):
+        stem, vowel = word[:m.start()], m.group()[1]
+        vowels = re.findall("[aeiou]", stem)
+        if len(stem) < 2 or not vowels or stem in NOT_A_STEM:
+            continue
+        if vowel in "iu":
+            if PRESENT.fullmatch(word, m.start()):
+                return True
+        elif vowels[-1] != ("e" if vowel == "a" else "a"):  # vowel harmony: not "elma", "sinema"
+            if NEGATIVE_ENDINGS[vowel].fullmatch(word, m.start()):
+                return True
+            if MAYBE_NEGATIVE_ENDINGS[vowel].fullmatch(word, m.start()):
+                result = False
+    return result
+
+
+def _turkish_negations(flat):
+    low = lower(flat, "tr")
+    result = [("ne", True, m.start()) for m in re.finditer(r"\bne [^.!?\n]{1,40}? ne\b", low)]
+    previous = ""
+    for m in re.finditer(rf"{LETTERS}+", low):
+        if m.end() - m.start() > 60:  # no verb is that long, and trying its endings would cost time
+            continue
+        word, following = m.group().translate(PLAIN), low[m.end():m.end() + 10]
+        label = next((label for pattern, label in NEGATIVE_WORDS if pattern.fullmatch(word)), "")
+        if label:
+            destroy = label == "yok" and re.match(r" (?:e[dt]|ol)", following)
+            result.append((label, not destroy, m.start()))
+        elif word == "yoksa":
+            result.append(("yok", False, m.start()))
+        elif WITHOUT.fullmatch(word) and not word.endswith(("maksizin", "meksizin")) and not NOT_WITHOUT.match(word):
+            result.append(("-sız/-siz", False, m.start()))
+        elif not word.startswith("yilmaz"):
+            sure = _negative_verb(word)
+            if sure is None and following[:1] in tuple(".!") and re.search("m[ae]$", word) and _negative_verb(word + "yin"):
+                sure = False  # "Dokunma!"
+            if sure and word.endswith(("masin", "mesin")) and GENITIVE.fullmatch(previous):
+                sure = False  # perhaps "kapının açılması"
+            if sure and word.endswith(("maz", "mez")) and flat[m.start()].isupper() and not flat[m.start() + 1].isupper() \
+                    and re.search(r"[\w,] $", flat[max(0, m.start() - 2):m.start()]):
+                sure = False  # a surname: Korkmaz
+            settled = next((p for end, p in SETTLED.items() if word.replace("e", "a").endswith(end)), None)
+            if sure is not None and not (settled and settled.match(following)):
+                result.append(("-ma/-me", sure, m.start()))
+        previous = ("xx'" if low[m.start() - 1:m.start()] in ("'", "’") else "") + m.group()  # Ahmet'in
+    return result
+
+
+def _negations(flat, lang):
+    """(word, sure, position) for each negation."""
+    if lang == "tr":
+        return _turkish_negations(flat)
+    found = ((next(g for g in m.groups() if g), m.start()) for m in ENGLISH_NEGATION.finditer(lower(flat, lang)))
+    return [("not" if word == "t" else word, True, position) for word, position in found]
+
+
+CLAUSE_END = re.compile(r"[.!?;:,\n]|\b(?:but|while|whereas|ama|fakat|ancak|oysa)\b")
+
+
+def _clauses(flat, negations, lang):
+    """[(negative, words)] for each clause, with only the words that stand once in the text."""
+    low = lower(flat, lang)
+    ends = [m.start() for m in CLAUSE_END.finditer(low)]
+    places = {position for _, _, position in negations}
+    negative = {bisect_left(ends, p) for p in places}
+    words = [(_stem(m.group(), lang), bisect_left(ends, m.start())) for m in re.finditer(rf"{LETTERS}+", low)
+             if m.start() not in places and len(m.group()) > 1 and m.group() not in NOT_A_NAME[lang]]
+    count = Counter(word for word, _ in words)
+    clauses = {}
+    for word, i in words:
+        if count[word] == 1:
+            clauses.setdefault(i, set()).add(word)
+    return [(i in negative, found) for i, found in clauses.items()]
+
+
+def _negation_moved(old, new):
+    """The shared words of a clause lost their negation, and those of another clause got one."""
+    now = {word: negative for negative, words in new for word in words}
+    moved = {}
+    for negative, words in old:
+        shared = [w for w in words if w in now]
+        other = [w for w in shared if now[w] != negative]
+        if other and 2 * len(other) >= len(shared):
+            moved.setdefault(negative, sorted(other))
+    if len(moved) < 2:
+        return []
+    return [Difference("order", "negation", "not: " + ", ".join(moved[True][:4]), "not: " + ", ".join(moved[False][:4]),
+                       False, "the negation may have moved: check what is denied")]
 
 
 def _words(text, lang):
@@ -677,6 +807,8 @@ def _names_and_dates(text, lang):
         if not capital:
             plain[key] += 1
             continue
+        if word in ("C", "F") and re.search(r"° ?$", near):
+            continue  # °C belongs to the number
         if kind == "mid" and len(word) == 1 and (word != "I" or lang == "tr") and flat[m.end():m.end() + 1] not in tuple("$€£₺¥"):
             if not after_number:
                 names.append((key, kind))  # block A
@@ -699,13 +831,10 @@ def _facts(text, lang):
     for pattern in (QUOTE, SINGLE_QUOTE):
         quotes += [" ".join(next(g for g in m.groups() if g).replace("’", "'").split()) for m in pattern.finditer(text)]
     names, dates, plain = _names_and_dates(text, lang)
-    negations = []
-    for m in NEGATION[lang].finditer(lower(_join_wrapped(text), lang)):
-        if not NOT_NEGATION.match(m.group()):
-            word = next((g for g in m.groups() if g), "-ma/-me")
-            negations.append("not" if word == "t" else word)
+    flat = _join_wrapped(text)
+    negations = _negations(flat, lang)
     return {"url": urls, "quote": quotes, "number": numbers(text, lang), "date": dates, "name": names,
-            "negation": negations, "plain": plain}
+            "negation": negations, "clauses": _clauses(flat, negations, lang), "plain": plain}
 
 
 ORDER = "order changed: check which one belongs to whom"
@@ -783,9 +912,11 @@ def compare(before, after, lang):
     result += _count_differences("name", a, b, lambda k: k in sure, "may not be a name, or is only repeated less or more")
     result += _order_difference("name", a, b)
 
-    a, b = old["negation"], new["negation"]
-    result += _count_differences("negation", a, b, lambda k: len(a) != len(b), "another negative word: check the meaning")
-    return result
+    a, b = [[(word, sure) for word, sure, _ in side["negation"]] for side in (old, new)]
+    found = _count_differences("negation", [w if sure else w + "?" for w, sure in a], [w if sure else w + "?" for w, sure in b],
+                               lambda k: len(a) != len(b) and not k.endswith("?"),
+                               "another negative word, or a form that is not always negative: check the meaning")
+    return result + (found or _negation_moved(old["clauses"], new["clauses"]))
 
 
 # --- command line ------------------------------------------------------------------------------------
@@ -819,19 +950,19 @@ def main(argv=None):
         text = _read(args.file)
         found = check(text, args.lang)
         if args.json:
-            print(json.dumps([asdict(f) for f in found], ensure_ascii=False, indent=1))
+            print(json.dumps({"findings": [asdict(f) for f in found], "limits": CHECK_LIMITS}, ensure_ascii=False, indent=1))
             return 0
         for f in found:
             print(f"{f.line}: {f.rule}: {f.text}  [{f.note}]")
         quotes = len(QUOTE.findall(_blank(CODE, text)))
         words = len(re.findall(r"\w+", text))
         print(f"{len(found)} findings in {words} words; {quotes} quoted passages not checked for style.")
-        print("Findings are places to look, not proof of who wrote this. No findings does not mean the text is good.")
+        print(" ".join(CHECK_LIMITS))
         return 0
 
     result = compare(_read(args.before), _read(args.after), args.lang)
     if args.json:
-        print(json.dumps([asdict(d) for d in result], ensure_ascii=False, indent=1))
+        print(json.dumps({"differences": [asdict(d) for d in result], "limits": LIMITS}, ensure_ascii=False, indent=1))
         return 0
     for d in result:
         note = f"  [{d.note}]" if d.note else ""

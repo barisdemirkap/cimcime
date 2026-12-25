@@ -35,17 +35,25 @@ fixing the vagueness helps nobody. Never say a text will pass an AI detector.
    It compares numbers with their units, dates, links, quotes, names and negation. Explain or undo every
    difference; a line starting with `look:` may be harmless. Then read both versions side by side for what
    it does not see:
-   - numbers written as words (beş), relative dates (yarın)
-   - a single name that starts a sentence and stands nowhere inside one; names in lower case
-   - which thing a number, name or negation belongs to; it reports a changed order, nothing else
-   - a Turkish negative command (yapma), negation by another word (closed, -sız)
+   - numbers written as words (five, beş), and relative dates (tomorrow, yarın)
+   - a single name that starts a sentence, unless it also stands inside a sentence somewhere; names in
+     lower case
+   - which thing a number, name or negation belongs to: a swap is only a place to look, and can be missed
+   - a Turkish negative command without an ending (yapma), unless it ends the sentence: it looks like the
+     noun
+   - negation by another word (closed, impossible, kapalı, hariç)
    - a unit further away than the next word; inch and foot marks
-   - degree and conditions (at least, may, only, if), legal and safety wording, ordinary words
-   Files above 500,000 bytes are refused; split them.
+   - degree, time and conditions (at least, may, only, if, before; en az, belki, önce, -sa), legal and
+     safety wording
+   - ordinary words: "the red valve" and "the blue valve" look the same
+
+   `--json` gives `{"differences": [...], "limits": [...]}`; `limits` is this list. Files above 500,000
+   bytes are refused; split them.
 6. **Check again**, then read the result once as its reader. Stop there. Chasing zero findings makes
    text worse.
 
 ## Return
 
-The text, then briefly: open questions, facts that differ and why, and findings you kept on purpose.
+The text, then briefly: open questions, the sentences you cut (each one listed), facts that differ and
+why, and findings you kept on purpose.
 If the original was already clear, say so and leave it alone.

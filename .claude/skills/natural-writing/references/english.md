@@ -18,7 +18,7 @@ little. Several together usually mean a passage with nothing specific in it.
 | `en-filler` | It's worth noting that, in today's fast-paced world | Start with the point |
 | `en-summary` | In conclusion, ... | Stop when finished. A long report may need a real summary, at the top |
 | `en-disclaimer` | should be treated as X rather than Y | Keep it only if it states a real limit, once |
-| `en-promo` | nestled, cutting-edge, unlock the potential | Give the detail that would impress |
+| `en-promo` | nestled, cutting-edge, unlock the potential | Give the detail that would impress; if the text lacks it, ask, never make it up |
 | `en-vocabulary` | crucial, robust, foster, showcase, underscore close together | Plain verbs: use, show, help, keep |
 | `en-title-case` | Every Main Word Capitalised In A Heading | Sentence case, unless house style differs |
 | `en-chatbot` | I hope this helps! Would you like me to... | Delete |

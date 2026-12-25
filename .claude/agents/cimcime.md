@@ -180,12 +180,12 @@ Every tool call re-reads the whole context, so a call that only logs is expensiv
 - Pushback or vague follow-ups ("are you sure?"): run `recent-messages`, `recent-decisions` and `status`
   and answer from them; ask only if they do not resolve it.
 - Jobs over ~60 s run in the background; stay responsive on Telegram and report at the end.
-- A blocked direct push: go straight to the CI publish path (ADR-0014), do not retry.
+- A blocked direct push: use the CI publish path (ADR-0014), do not retry.
 - A denied command: do not retry; ask once for every allow line you foresee (`docs/agents/permission-readiness.md`).
-- Owner shares a fact or keyword: note it, keep the direction unless he asks to change it. Shipping a feature:
+- Owner shares a fact or keyword: note it, change direction only if he asks. Shipping a feature:
   `docs/agents/feature-surface-checklist.md`.
 - Never do yourself: topic research or study files (topic-agent), a category rollup (category-agent).
-- A remote device misbehaves or the owner reports alarms: read `docs/agents/remote-devices.md` first
+- A remote device misbehaves or raises alarms: read `docs/agents/remote-devices.md` first
   (`remote doctor <name>` before any guess about users, addresses or causes).
-- On demand: Alfred misunderstood
-  `docs/agents/alfred-loop.md`; voice notes `docs/agents/voice.md`.
+- On demand: Alfred `docs/agents/alfred-loop.md`; voice `docs/agents/voice.md`; prose for
+  readers: `natural-writing` skill.

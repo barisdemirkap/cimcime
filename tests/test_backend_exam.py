@@ -109,7 +109,8 @@ def test_left_over_processes_are_stopped_only_in_the_folder(places):
 
 
 STAND_IN = """#!{python}
-import json, pathlib, sys
+import json, os, pathlib, sys
+assert os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
 prompt = sys.argv[sys.argv.index("-p") + 1]
 assert {environment!r} in prompt and "{{python}}" not in prompt and pathlib.Path("old-shop.db").exists()
 pathlib.Path("bookdrop").mkdir()

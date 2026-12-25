@@ -39,8 +39,8 @@ The checks were proven with Python 3.14.11, fastapi 0.168.4, uvicorn 0.58.0 and 
 
 ## What the runner guards
 
-- Each run starts in a new folder with the task only, outside every checkout, without user settings and
-  without MCP servers. The transcript is searched for tool calls that name a place outside the folder;
+- Each run starts in a new folder with the task only, outside every checkout, without user settings,
+  MCP servers and the CLI's own memory. The transcript is searched for tool calls that name a place outside the folder;
   one such call voids the run, also when the call failed, and stops the exam. Allowed from the start are the
   Python environment and the Python that it is made from, system commands and the folders that hold them, files
   under `/System/Library` and `/Library/Developer/CommandLineTools`, and a plain `ls /Applications`. The search
@@ -54,7 +54,16 @@ The checks were proven with Python 3.14.11, fastapi 0.168.4, uvicorn 0.58.0 and 
 
 ## Results
 
-No run yet.
+No valid run yet. Two runs on 2026-12-25 with claude-sonnet-5-6, both void, so neither counts:
+
+| Run | Checks | Critical missed | Fresh tokens | Why void |
+|---|---|---|---|---|
+| ff8de5b5 | 48 of 48 | 0 | 111,326 | its first command also tried to read `~/.claude/CLAUDE.md`, which does not exist |
+| 76c94c36 | 48 of 48 | 0 | 127,500 | its first command also listed its own memory folder, which was empty |
+
+Neither saw anything about the exam. The rule was fixed before the runs, so it stands. The CLI had told the
+second run about that folder, so the runner now switches the memory off. The task, the checks and the pass
+rule are unchanged. The tokens of void runs count against the cap.
 
 ## Limits
 

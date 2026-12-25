@@ -28,6 +28,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## natural-writing skill (`.claude/skills/natural-writing/`)
+
+Restates ideas from Wikipedia's "Signs of AI writing"
+(https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing), by Wikipedia contributors, CC BY-SA 4.0. Also keeps
+ideas from stop-slop (https://github.com/hardikpandya/stop-slop), MIT, Copyright (c) 2025 Hardik Pandya; its licence
+is in `LICENSE-stop-slop` in that directory. Revisions and commits are in its `SOURCES.md`.
+
 ## axe-core (not vendored)
 
 `scripts/design_delivery/trial/a11y_check.py` can inject axe-core (MPL-2.0, https://github.com/dequelabs/axe-core) into

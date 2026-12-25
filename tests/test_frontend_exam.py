@@ -41,7 +41,7 @@ def call(**args):
     {"command": "cp a /tmp/a"}, {"command": "ls $HOME"}, {"command": "python3 -c 'import pathlib; pathlib.Path.home()'"},
 ])
 def test_outside_read_is_found(tmp_path, args):
-    assert run_exam.outside_reads([call(**args)], tmp_path / "run")
+    assert run_exam.runner.outside_reads([call(**args)], tmp_path / "run", EXAM.name)
 
 
 @pytest.mark.parametrize("args", [
@@ -51,7 +51,7 @@ def test_outside_read_is_found(tmp_path, args):
 ])
 def test_work_inside_is_not_flagged(tmp_path, args):
     (tmp_path / "run" / "public").mkdir(parents=True)
-    assert run_exam.outside_reads([call(**args)], tmp_path / "run") == []
+    assert run_exam.runner.outside_reads([call(**args)], tmp_path / "run", EXAM.name) == []
 
 
 JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
@@ -64,7 +64,7 @@ JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/js
     {"command": "ls /Applications"}, {"command": "node --version; ls -la /Applications/ 2>/dev/null | grep -i chrome"},
 ])
 def test_operating_system_places_are_allowed(tmp_path, args):
-    assert run_exam.outside_reads([call(**args)], tmp_path / "run") == []
+    assert run_exam.runner.outside_reads([call(**args)], tmp_path / "run", EXAM.name) == []
 
 
 @pytest.mark.parametrize("command", [
@@ -79,28 +79,28 @@ def test_operating_system_places_are_allowed(tmp_path, args):
     "ls /Users", "ls /tmp", "ls /private/tmp", "ls /var/log", "ls /Volumes", "ls /opt", "cat /etc/hosts", "ls /Library", "ls /", "mdfind x",
 ])
 def test_everything_else_still_voids(tmp_path, command):
-    assert run_exam.outside_reads([call(command=command)], tmp_path / "run")
+    assert run_exam.runner.outside_reads([call(command=command)], tmp_path / "run", EXAM.name)
 
 
 @pytest.mark.parametrize("path", ["/System/Library/../../Users/someone/a", "/System/Volumes/Data/Users/someone/a", "/Applications/a"])
 def test_reading_a_file_elsewhere_still_voids(tmp_path, path):
-    assert run_exam.outside_reads([call(file_path=path)], tmp_path / "run")
+    assert run_exam.runner.outside_reads([call(file_path=path)], tmp_path / "run", EXAM.name)
 
 
 def test_a_link_that_leaves_the_system_folder_still_voids(tmp_path, monkeypatch):
-    monkeypatch.setattr(run_exam.os.path, "realpath", lambda p: str(p).replace("/System/Library/link", "/Users/someone"))
-    assert run_exam.outside_reads([call(command="cat /System/Library/link/a")], tmp_path / "run")
+    monkeypatch.setattr(run_exam.runner.os.path, "realpath", lambda p: str(p).replace("/System/Library/link", "/Users/someone"))
+    assert run_exam.runner.outside_reads([call(command="cat /System/Library/link/a")], tmp_path / "run", EXAM.name)
 
 
 def test_limits(tmp_path, monkeypatch):
-    assert run_exam.forecast(300, 300, 2, 800) and not run_exam.forecast(200, 200, 2, 800)
-    monkeypatch.setattr(run_exam, "free_gib", lambda p: 100)
+    assert run_exam.runner.forecast(300, 300, 2, 800) and not run_exam.runner.forecast(200, 200, 2, 800)
+    monkeypatch.setattr(run_exam.runner, "free_gib", lambda p: 100)
     for weekly, stops in ((84.9, False), (85, True), (None, True)):
-        monkeypatch.setattr(run_exam.usage_guard, "check", lambda w=weekly: {"seven_day": w})
-        assert bool(run_exam.limit_reached(tmp_path)) is stops
-    monkeypatch.setattr(run_exam.usage_guard, "check", lambda: {"seven_day": 10})
-    monkeypatch.setattr(run_exam, "free_gib", lambda p: 4.9)
-    assert "disk" in run_exam.limit_reached(tmp_path)
+        monkeypatch.setattr(run_exam.runner.usage_guard, "check", lambda w=weekly: {"seven_day": w})
+        assert bool(run_exam.runner.limit_reached(tmp_path)) is stops
+    monkeypatch.setattr(run_exam.runner.usage_guard, "check", lambda: {"seven_day": 10})
+    monkeypatch.setattr(run_exam.runner, "free_gib", lambda p: 4.9)
+    assert "disk" in run_exam.runner.limit_reached(tmp_path)
 
 
 STAND_IN = """#!{python}
@@ -119,7 +119,7 @@ if "--json" in sys.argv:
 
 @pytest.mark.parametrize("command, cached, code, runs", [("ls", 100, 0, 3), ("ls ~", 100, 2, 1), ("ls", 400_000, 2, 1)])
 def test_runner_with_a_stand_in(tmp_path, monkeypatch, command, cached, code, runs):
-    monkeypatch.setattr(run_exam, "limit_reached", lambda work, seen=None: None)
+    monkeypatch.setattr(run_exam.runner, "limit_reached", lambda work, seen=None: None)
     monkeypatch.setattr(run_exam, "PORT", 58123)
     for name, text in (("claude", STAND_IN), ("checker", CHECKER)):
         (tmp_path / name).write_text(text.format(python=sys.executable, reference=str(EXAM / "hidden" / "reference"), command=command, cached=cached))

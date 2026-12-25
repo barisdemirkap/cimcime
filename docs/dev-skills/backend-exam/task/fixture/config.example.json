@@ -1,0 +1,7 @@
+{
+  "wholesaler_url": "http://127.0.0.1:9001",
+  "wholesaler_key": "example-key-change-me",
+  "timeout_seconds": 5,
+  "retry_seconds": 10,
+  "session_minutes": 480
+}

@@ -11,7 +11,8 @@ up on a phone. Written and checked before any run (2026-12-24). It follows the s
 - `hidden/reference/`, `hidden/validate.py`: a hand-written good solution, one small fault per critical
   check, and an empty page. This proves the checks without a model.
 - `topics.md`: the checks by roadmap.sh topic.
-- `run_exam.py`: the runner. By hand only; it starts model sessions.
+- `run_exam.py`: the runner. By hand only; it starts model sessions. Since 2026-12-25 it shares its code with
+  the backend exam (`../exam_runner.py`).
 
 ## Pass rule
 
@@ -33,7 +34,7 @@ The checks need a Python with `playwright` and its headless Chromium already on 
 - Each run starts in a new folder with the task only, outside every checkout, without user settings and
   without MCP servers. The transcript is searched for tool calls that name a place outside the folder;
   one such call voids the run, also when the call failed, and stops the exam. Allowed are system
-  commands, files and programs under `/System/Library` and `/Library/Developer/CommandLineTools`, and a plain `ls /Applications`. The search reads commands
+  commands and the folders that hold them, files and programs under `/System/Library` and `/Library/Developer/CommandLineTools`, and a plain `ls /Applications`. The search reads commands
   as text: it can miss a path that a script puts together, so look at `outside_reads` and skim the
   transcript.
 - Tokens: the cap for all runs is 650,000 (0.8M less 0.15M for writing). After run 1 the runner stops if

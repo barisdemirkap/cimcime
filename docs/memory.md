@@ -246,7 +246,7 @@ nothing else: no rotation, no recall, no prompt change.
 
 - **Where the mode is rendered.** The live channel unit on the Mac is written by
   `scripts/install_telegram_launchd.sh` from `scripts/com.cimcime.telegram-channel.plist`, and every deploy
-  that restarts the session (and the daily Claude Code update) runs that script. The script asks
+  or daily Claude Code update that restarts the session runs that script. The script asks
   `cimcime service memory-flags` (from the repo's `.venv`) for the `--settings` JSON and the extra arguments,
   so a deploy keeps whatever `[memory] mode` says. In legacy the rendered command is the one from before
   memory modes. A bad `[memory]` section (compact without `hard_tokens >= 100000`) stops the installer

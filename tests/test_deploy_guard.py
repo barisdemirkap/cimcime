@@ -120,10 +120,10 @@ def test_busy_from_unfinished_background_agent(tmp_path):
 
 
 def test_defer_adds_one_queue_item(tmp_path):
-    first = dg.defer(SHA, tmp_path)
-    assert first["priority"] == 1 and first["task"].startswith(f"{dg.DEFER_PREFIX} {SHA[:12]}")
+    first = dg.defer(f"deploy {SHA[:12]}", "deploy", tmp_path)
+    assert first["priority"] == 1 and first["task"].startswith(f"{dg.DEFER_PREFIX} after deploy {SHA[:12]}")
     assert "com.cimcime.telegram-channel" in first["task"] and not first["reused"]
-    again = dg.defer("c" * 40, tmp_path)
+    again = dg.defer("deploy " + "c" * 12, "deploy", tmp_path)
     assert again["reused"] and again["id"] == first["id"]
     assert len(WorkQueue(tmp_path).list()) == 1
 

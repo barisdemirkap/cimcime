@@ -54,7 +54,26 @@ The runner's workspace is the running service's checkout, and since the update a
 workflow used it too. Now only `deploy.yml` moves it (`scripts/ci-sync-workspace.sh`, in place);
 it also still runs the test suite there. `tests.yml` and `publish-cimcime.yml` check out under
 `RUNNER_TEMP` and remove it afterwards. `update-claude-code.yml` checks out nothing: it upgrades the
-packages and reinstalls the service from the live checkout as the last deploy left it, so besides a push
-to `main` its daily run also restarts the service. `tests/test_ci_isolation.py` enforces this. It
+packages and may reinstall the service from the live checkout as the last deploy left it, so besides a push
+to `main` its daily run can also restart the service (when, see the next update). `tests/test_ci_isolation.py` enforces this. It
 separates checkouts, not privileges: a pull request's tests still run as the owner's user on the
 same machine.
+
+## Update (2026-12-25): the daily update asks the restart guard too
+
+A restart kills the session's turn and its background agents. `deploy.yml` therefore asks
+`src/cimcime/deploy_guard.py` (`cimcime deploy-restart`) whether to restart; the daily update did not, and on
+2026-12-25 it killed five agents with nothing upgraded. It now records the versions of claude and of the
+installed plugins before the upgrades and asks the same guard afterwards (`cimcime update-restart`):
+
+| State | Answer |
+|---|---|
+| service down | restart |
+| no version changed | no restart |
+| changed, no background work | restart |
+| changed, background work running | no restart; one queue item asks the session to restart when idle, shared with deploys |
+| versions unreadable | counts as changed, like a deploy whose diff cannot be read |
+| the guard itself fails | restart, as in `deploy.yml` |
+
+The record is deleted after the decision, so an upgrade in a run that was cut off is seen by the next run.
+`service verify` always runs: without a restart it checks that the session already running is alive.

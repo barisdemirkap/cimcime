@@ -17,7 +17,7 @@ concurrency:
 jobs:
   deploy-telegram-bridge:
     runs-on: self-hosted
-    timeout-minutes: 15
+    timeout-minutes: 60  # the full suite below took 24 min on a busy machine; at 15 a deploy stopped before its restart step (2026-12-25)
     steps:
       - name: Sync the live workspace in place (not actions/checkout, see scripts/ci-sync-workspace.sh)
         env:
